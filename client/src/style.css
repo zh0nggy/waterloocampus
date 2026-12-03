@@ -1,0 +1,13 @@
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #b9d3e8; font-family: system-ui, sans-serif; color: #fff; }
+#scene { display: block; width: 100vw; height: 100vh; }
+#hud { position: fixed; top: 16px; left: 16px; pointer-events: none; text-shadow: 0 1px 3px rgba(0,0,0,.6); }
+#place { font-size: 22px; font-weight: 600; }
+#coords { font-size: 12px; opacity: .8; margin-top: 4px; font-variant-numeric: tabular-nums; }
+#overlay { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  background: rgba(20, 24, 40, .55); cursor: pointer; text-align: center; }
+#overlay.hidden { display: none; }
+#overlay h1 { margin: 0 0 8px; font-size: 44px; letter-spacing: .5px; color: #ffd54f; }
+#overlay .keys { opacity: .8; font-size: 14px; }
+#attribution { position: fixed; right: 8px; bottom: 6px; font-size: 11px; opacity: .85; }
+#attribution a { color: #fff; }

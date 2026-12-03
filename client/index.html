@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Waterloo Campus</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <canvas id="scene"></canvas>
+    <div id="hud">
+      <div id="place"></div>
+      <div id="coords"></div>
+    </div>
+    <div id="overlay">
+      <h1>Waterloo Campus</h1>
+      <p id="status">Loading campus…</p>
+      <p class="keys">Click to walk · WASD move · Shift run · Space jump · Esc release mouse</p>
+    </div>
+    <div id="attribution">Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors</div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
