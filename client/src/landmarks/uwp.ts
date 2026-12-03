@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import type { Building, Path, Vec2, WorldData } from "@wc/shared";
+import type { Building, Entrance, ParkingLot, Path, Vec2, WorldData } from "@wc/shared";
 
 // University of Waterloo Place (UWP) OSM building IDs
 const UWP_IDS = {
@@ -13,12 +13,17 @@ const UWP_IDS = {
   woolwich: "w145078454",
 } as const;
 
-const COURT_IDS = new Set<string>([
-  UWP_IDS.wilmot,
-  UWP_IDS.wellesley,
-  UWP_IDS.waterloo,
-  UWP_IDS.woolwich,
-]);
+const COURT_META: Record<string, { code: string; name: string }> = {
+  [UWP_IDS.wilmot]: { code: "WMC", name: "WILMOT COURT" },
+  [UWP_IDS.wellesley]: { code: "WLC", name: "WELLESLEY COURT" },
+  [UWP_IDS.waterloo]: { code: "WAS", name: "WATERLOO COURT" },
+  [UWP_IDS.woolwich]: { code: "WWC", name: "WOOLWICH COURT" },
+};
+
+const COURT_IDS = new Set<string>(Object.keys(COURT_META));
+
+// Bounding box of UWP dorms + parking lots (local campus metres)
+const UWP_MIN_E = 430, UWP_MAX_E = 850, UWP_MIN_N = -125, UWP_MAX_N = 155;
 
 /** Deterministic PRNG (Mulberry32). */
 function rng(seed: number): () => number {
@@ -85,10 +90,8 @@ class Accum {
   }
 
   /**
-   * Push a 3D box aligned to a wall edge:
-   * - center at `(midE, midN)` in local metres
-   * - tangent `(tE, tN)` along wall edge, outward normal `(nE, nN) = (tN, -tE)` in (east, north)
-   * - extends `[-halfW, +halfW]` along tangent, `[y0, y1]` vertically, `[d0, d1]` outward from wall
+   * Push a 3D box aligned to a horizontal tangent `(tE, tN)` and outward normal `(nE, nN) = (tN, -tE)`.
+   * Extends `[-halfW, +halfW]` along tangent, `[y0, y1]` vertically, `[d0, d1]` along outward normal.
    */
   wallBox(
     midE: number, midN: number,
@@ -109,15 +112,15 @@ class Accum {
     const b0 = pt(-halfW, d0, y0), b1 = pt(halfW, d0, y0), b2 = pt(halfW, d0, y1), b3 = pt(-halfW, d0, y1);
     const w = halfW * 2, h = y1 - y0, depth = d1 - d0;
 
-    this.quad(f0, f1, f2, f3, col, w / 4, h / 4); // front (+n)
-    this.quad(b1, b0, b3, b2, col, w / 4, h / 4); // back (-n)
-    this.quad(f1, b1, b2, f2, col, depth / 4, h / 4); // right (+t)
-    this.quad(b0, f0, f3, b3, col, depth / 4, h / 4); // left (-t)
-    this.quad(f3, f2, b2, b3, topCol, w / 4, depth / 4); // top (+Y)
-    this.quad(b0, b1, f1, f0, col, w / 4, depth / 4); // bottom (-Y)
+    this.quad(f0, f1, f2, f3, col, w / 4, h / 4);
+    this.quad(b1, b0, b3, b2, col, w / 4, h / 4);
+    this.quad(f1, b1, b2, f2, col, depth / 4, h / 4);
+    this.quad(b0, f0, f3, b3, col, depth / 4, h / 4);
+    this.quad(f3, f2, b2, b3, topCol, w / 4, depth / 4);
+    this.quad(b0, b1, f1, f0, col, w / 4, depth / 4);
   }
 
-  /** Same as `wallBox` but omits the hidden back face (`d0`) flush against a solid building wall. */
+  /** Same as `wallBox` but omits the hidden back face (`d0`) flush against a solid wall. */
   wallRelief(
     midE: number, midN: number,
     tE: number, tN: number,
@@ -135,14 +138,16 @@ class Accum {
     ];
     const f0 = pt(-halfW, d1, y0), f1 = pt(halfW, d1, y0), f2 = pt(halfW, d1, y1), f3 = pt(-halfW, d1, y1);
     const b0 = pt(-halfW, d0, y0), b1 = pt(halfW, d0, y0), b2 = pt(halfW, d0, y1), b3 = pt(-halfW, d0, y1);
-    this.quad(f0, f1, f2, f3, col); // front (+n)
-    this.quad(f1, b1, b2, f2, col); // right (+t)
-    this.quad(b0, f0, f3, b3, col); // left (-t)
-    this.quad(f3, f2, b2, b3, topCol); // top (+Y)
-    this.quad(b0, b1, f1, f0, col); // bottom (-Y)
+    const w = halfW * 2, h = y1 - y0, depth = d1 - d0;
+
+    this.quad(f0, f1, f2, f3, col, w / 4, h / 4);
+    this.quad(f1, b1, b2, f2, col, depth / 4, h / 4);
+    this.quad(b0, f0, f3, b3, col, depth / 4, h / 4);
+    this.quad(f3, f2, b2, b3, topCol, w / 4, depth / 4);
+    this.quad(b0, b1, f1, f0, col, w / 4, depth / 4);
   }
 
-  /** Push a vertical tapered prism/cylinder centered at `(e, y0..y1, -n)`. */
+  /** Vertical tapered prism/cylinder centered at `(e, y0..y1, -n)`. */
   prism(
     e: number, n: number, y0: number, y1: number,
     rBot: number, rTop: number, segs: number,
@@ -155,19 +160,16 @@ class Accum {
       const a1 = ((i + 1) / segs) * Math.PI * 2;
       const c0 = Math.cos(a0), s0 = Math.sin(a0);
       const c1 = Math.cos(a1), s1 = Math.sin(a1);
-      // Wind CCW around +Y when viewed from outside: angle increases from +X toward -Z
       const p0: [number, number, number] = [e + c0 * rBot, y0, -(n + s0 * rBot)];
       const p1: [number, number, number] = [e + c1 * rBot, y0, -(n + s1 * rBot)];
       const p2: [number, number, number] = [e + c1 * rTop, y1, -(n + s1 * rTop)];
       const p3: [number, number, number] = [e + c0 * rTop, y1, -(n + s0 * rTop)];
       this.quad(p0, p1, p2, p3, col);
-      if (capTop && rTop > 0.01) {
-        this.tri(p3, p2, [e, y1, -n], topCol);
-      }
+      if (capTop && rTop > 0.01) this.tri(p3, p2, [e, y1, -n], topCol);
     }
   }
 
-  /** Push a stylized faceted low-poly foliage blob (icosahedron-like octahedral cluster). */
+  /** Stylized faceted low-poly foliage blob. */
   canopyBlob(e: number, y: number, n: number, rx: number, ry: number, rz: number, col: THREE.Color): void {
     const segs = 7;
     const rings = [
@@ -187,8 +189,7 @@ class Accum {
     });
 
     for (let r = 0; r < rings.length - 1; r++) {
-      const shade = 0.86 + (r / (rings.length - 1)) * 0.22;
-      const rc = col.clone().multiplyScalar(shade);
+      const rc = col.clone().multiplyScalar(0.86 + (r / (rings.length - 1)) * 0.22);
       for (let i = 0; i < segs; i++) {
         const j = (i + 1) % segs;
         this.quad(ringPts[r][i], ringPts[r][j], ringPts[r + 1][j], ringPts[r + 1][i], rc);
@@ -218,10 +219,14 @@ class Accum {
 
 interface UWPBuckets {
   brick: Accum;
-  panel: Accum;
+  siding: Accum; // Vertical ribbed metal/stucco siding (Courts, Beck/Eby spandrels & piers)
+  panel: Accum;  // Smooth architectural composite panels (CMH accents, Grand Commons)
   trim: Accum;
   glass: Accum;
   roof: Accum;
+  asphalt: Accum;
+  paint: Accum;  // Parking stall stripes & accessible bays
+  car: Accum;    // Glossy painted low-poly vehicle bodies
   foliage: Accum;
   glow: Accum;
 }
@@ -308,9 +313,54 @@ function centroid(ring: Vec2[]): Vec2 {
   return [cx / ring.length, cy / ring.length];
 }
 
-// ---------- Shared 3D architectural building primitives ----------
+interface WallHit {
+  edgeIdx: number;
+  projE: number;
+  projN: number;
+  tE: number;
+  tN: number;
+  edgeLen: number;
+  dist: number;
+}
 
-/** Extrude crisp solid walls of a CCW ring from `y0` to `y1` with metre-scale UVs and ground AO. */
+/** Project a point `(px, py)` onto the closest edge of `ring`. */
+function projectOntoRing(px: number, py: number, ring: Vec2[]): WallHit {
+  let best: WallHit = { edgeIdx: 0, projE: px, projN: py, tE: 1, tN: 0, edgeLen: 0, dist: Infinity };
+  for (let i = 0; i < ring.length; i++) {
+    const [x1, y1] = ring[i], [x2, y2] = ring[(i + 1) % ring.length];
+    const dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy);
+    if (len < 0.2) continue;
+    const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / (len * len)));
+    const projE = x1 + t * dx, projN = y1 + t * dy;
+    const dist = Math.hypot(px - projE, py - projN);
+    if (dist < best.dist) {
+      best = { edgeIdx: i, projE, projN, tE: dx / len, tN: dy / len, edgeLen: len, dist };
+    }
+  }
+  return best;
+}
+
+/** Find the best wall edge facing a target point `(targetE, targetN)`. */
+function findFacingEdge(ring: Vec2[], targetE: number, targetN: number, minLen = 4.5) {
+  let best = { idx: 0, midE: 0, midN: 0, tE: 1, tN: 0, len: 0, score: -Infinity };
+  for (let i = 0; i < ring.length; i++) {
+    const [x1, y1] = ring[i], [x2, y2] = ring[(i + 1) % ring.length];
+    const dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy);
+    if (len < minLen) continue;
+    const tE = dx / len, tN = dy / len;
+    const nE = tN, nN = -tE;
+    const midE = (x1 + x2) * 0.5, midN = (y1 + y2) * 0.5;
+    const toE = targetE - midE, toN = targetN - midN;
+    const d = Math.hypot(toE, toN) || 1;
+    const align = (nE * toE + nN * toN) / d;
+    const score = align * 2.0 - d * 0.008 + Math.min(len, 20) * 0.02;
+    if (score > best.score) best = { idx: i, midE, midN, tE, tN, len, score };
+  }
+  return best;
+}
+
+// ---------- Shared 3D building primitives ----------
+
 function addSolidWalls(
   acc: Accum,
   ring: Vec2[],
@@ -320,7 +370,7 @@ function addSolidWalls(
   tileSize = 4.0,
   groundAO = true,
 ): void {
-  const botAO = groundAO ? 0.86 : 0.95;
+  const botAO = groundAO ? 0.87 : 0.96;
   const n = ring.length;
   for (let i = 0; i < n; i++) {
     const [x1, y1n] = ring[i], [x2, y2n] = ring[(i + 1) % n];
@@ -339,12 +389,14 @@ function addSolidWalls(
   }
 }
 
-/** Triangulate flat cap at `y` facing up (`+Y`). */
-function addFlatCap(acc: Accum, ring: Vec2[], y: number, col: THREE.Color): void {
+function addFlatCap(acc: Accum, ring: Vec2[], y: number, col: THREE.Color, holes: Vec2[][] = []): void {
   const contour = ring.map(([x, ny]) => new THREE.Vector2(x, ny));
-  const faces = THREE.ShapeUtils.triangulateShape(contour, []);
+  const holeVecs = holes.map((h) => h.map(([x, ny]) => new THREE.Vector2(x, ny)));
+  const faces = THREE.ShapeUtils.triangulateShape(contour, holeVecs);
+  const pts: Vec2[] = [...ring];
+  for (const h of holes) pts.push(...h);
   for (const [ia, ib, ic] of faces) {
-    const a = ring[ia], b = ring[ib], c = ring[ic];
+    const a = pts[ia], b = pts[ib], c = pts[ic];
     acc.tri(
       [a[0], y, -a[1]],
       [b[0], y, -b[1]],
@@ -357,7 +409,6 @@ function addFlatCap(acc: Accum, ring: Vec2[], y: number, col: THREE.Color): void
   }
 }
 
-/** Wrap a protruding 3D band/ledge/cornice/fascia completely around a CCW polygon perimeter. */
 function addPerimeterBand(
   acc: Accum,
   ring: Vec2[],
@@ -375,9 +426,7 @@ function addPerimeterBand(
     const [ox1, oy1] = outer[i], [ox2, oy2] = outer[j];
     if (Math.hypot(ox2 - ox1, oy2 - oy1) < 0.05) continue;
     acc.quad([ox1, y0, -oy1], [ox2, y0, -oy2], [ox2, y1, -oy2], [ox1, y1, -oy1], col);
-    // Top cap
     acc.quad([ox1, y1, -oy1], [ox2, y1, -oy2], [ix2, y1, -iy2], [ix1, y1, -iy1], topCol);
-    // Underside cap if above ground
     if (y0 > 0.05) {
       const under = col.clone().multiplyScalar(0.74);
       acc.quad([ix1, y0, -iy1], [ix2, y0, -iy2], [ox2, y0, -oy2], [ox1, y0, -oy1], under);
@@ -385,7 +434,6 @@ function addPerimeterBand(
   }
 }
 
-/** Raised roof parapet coping rim around a flat roof. */
 function addParapet(acc: Accum, ring: Vec2[], roofY: number, height: number, width: number, col: THREE.Color): void {
   const inner = offsetRing(ring, -width);
   const topY = roofY + height;
@@ -403,10 +451,7 @@ function addParapet(acc: Accum, ring: Vec2[], roofY: number, height: number, wid
   }
 }
 
-/**
- * Add a crisp 3D Stanford-style recessed window assembly on a wall edge:
- * projecting sill, dark surround frame, mullions, and glossy glass pane.
- */
+/** Crisp 3D recessed window assembly (frame relief + glossy glass + mullions + optional sill). */
 function addWindow3D(
   buckets: UWPBuckets,
   midE: number, midN: number,
@@ -415,14 +460,17 @@ function addWindow3D(
   width: number,
   opts: {
     frameCol: THREE.Color;
+    mullionCol?: THREE.Color;
     sillCol?: THREE.Color;
     glassCol: THREE.Color;
     cols?: number;
     hasTransom?: boolean;
+    baseOffset?: number;
   },
 ): void {
   const hw = width * 0.5;
-  const f = 0.09;
+  const f = 0.085;
+  const dBase = opts.baseOffset ?? 0.0;
   const nE = tN, nN = -tE;
   const pt = (s: number, d: number, y: number): [number, number, number] => [
     midE + s * tE + d * nE,
@@ -430,90 +478,100 @@ function addWindow3D(
     -(midN + s * tN + d * nN),
   ];
 
-  // Single protruding frame relief backing (front + 4 sides = 30 verts instead of 144)
-  buckets.trim.wallRelief(midE, midN, tE, tN, y0, y1, hw, 0.0, 0.07, opts.frameCol);
+  buckets.trim.wallRelief(midE, midN, tE, tN, y0, y1, hw, dBase, dBase + 0.07, opts.frameCol);
 
-  // Glossy glass pane set cleanly proud of frame face (+0.085m)
   const ghw = hw - f;
   const gy0 = y0 + f, gy1 = y1 - f;
-  buckets.glass.quad(pt(-ghw, 0.085, gy0), pt(ghw, 0.085, gy0), pt(ghw, 0.085, gy1), pt(-ghw, 0.085, gy1), opts.glassCol);
+  buckets.glass.quad(
+    pt(-ghw, dBase + 0.085, gy0),
+    pt(ghw, dBase + 0.085, gy0),
+    pt(ghw, dBase + 0.085, gy1),
+    pt(-ghw, dBase + 0.085, gy1),
+    opts.glassCol,
+  );
 
-  // Crisp mullions directly over the glass (+0.10m)
+  const mCol = opts.mullionCol ?? opts.frameCol;
   const cols = opts.cols ?? 2;
   for (let c = 1; c < cols; c++) {
     const off = -hw + (width * c) / cols;
     buckets.trim.quad(
-      pt(off - 0.032, 0.10, gy0),
-      pt(off + 0.032, 0.10, gy0),
-      pt(off + 0.032, 0.10, gy1),
-      pt(off - 0.032, 0.10, gy1),
-      opts.frameCol,
+      pt(off - 0.032, dBase + 0.10, gy0),
+      pt(off + 0.032, dBase + 0.10, gy0),
+      pt(off + 0.032, dBase + 0.10, gy1),
+      pt(off - 0.032, dBase + 0.10, gy1),
+      mCol,
     );
   }
   if (opts.hasTransom) {
-    const ym = y0 + (y1 - y0) * 0.62;
+    const ym = y0 + (y1 - y0) * 0.65;
     buckets.trim.quad(
-      pt(-ghw, 0.10, ym - 0.032),
-      pt(ghw, 0.10, ym - 0.032),
-      pt(ghw, 0.10, ym + 0.032),
-      pt(-ghw, 0.10, ym + 0.032),
-      opts.frameCol,
+      pt(-ghw, dBase + 0.10, ym - 0.032),
+      pt(ghw, dBase + 0.10, ym - 0.032),
+      pt(ghw, dBase + 0.10, ym + 0.032),
+      pt(-ghw, dBase + 0.10, ym + 0.032),
+      mCol,
     );
   }
 
-  // Projecting stone/concrete sill underneath
   if (opts.sillCol) {
-    buckets.trim.wallRelief(midE, midN, tE, tN, y0 - 0.13, y0, hw + 0.08, 0.0, 0.17, opts.sillCol, opts.sillCol.clone().multiplyScalar(1.08));
+    buckets.trim.wallRelief(
+      midE, midN, tE, tN,
+      y0 - 0.12, y0,
+      hw + 0.07, dBase, dBase + 0.16,
+      opts.sillCol, opts.sillCol.clone().multiplyScalar(1.08),
+    );
   }
 }
 
-/** Add a 3D entrance canopy + glazed double doors + support posts on a chosen wall edge. */
-function addEntranceCanopy(
+/** Crisp glazed double entrance doors (white/silver aluminum frame + transom + concrete landing pad). */
+function addGlazedDoubleDoor(
   buckets: UWPBuckets,
   midE: number, midN: number,
   tE: number, tN: number,
   width: number,
-  depth: number,
   height: number,
-  canopyCol: THREE.Color,
-  postCol: THREE.Color,
+  baseOffset: number,
+  frameCol: THREE.Color,
   glassCol: THREE.Color,
+  landingDepth = 2.0,
 ): void {
-  const hw = width * 0.5;
-  // Glazed vestibule doors & sidelights
-  addWindow3D(buckets, midE, midN, tE, tN, 0.08, height - 0.3, Math.min(width - 0.6, 4.6), {
-    frameCol: postCol,
+  addWindow3D(buckets, midE, midN, tE, tN, 0.10, height, width, {
+    frameCol,
+    mullionCol: frameCol,
     glassCol,
     cols: 4,
     hasTransom: true,
+    baseOffset,
   });
-
-  // Protruding canopy roof slab
-  buckets.trim.wallBox(
-    midE, midN, tE, tN,
-    height - 0.28, height,
-    hw, 0.0, depth,
-    canopyCol, canopyCol.clone().multiplyScalar(1.1),
-  );
-
-  // Warm illuminated under-canopy light strip
-  buckets.glow.wallBox(
-    midE, midN, tE, tN,
-    height - 0.31, height - 0.27,
-    hw * 0.65, depth * 0.25, depth * 0.55,
-    new THREE.Color(0xfff1c8),
-  );
-
-  // Two slim front support columns
+  // Horizontal push-bar handles on the central double doors
   const nE = tN, nN = -tE;
-  for (const s of [-hw + 0.28, hw - 0.28]) {
-    const pe = midE + s * tE + (depth - 0.22) * nE;
-    const pn = midN + s * tN + (depth - 0.22) * nN;
-    buckets.trim.prism(pe, pn, 0, height - 0.26, 0.11, 0.11, 6, postCol, false);
+  const pt = (s: number, d: number, y: number): [number, number, number] => [
+    midE + s * tE + d * nE, y, -(midN + s * tN + d * nN),
+  ];
+  const barCol = new THREE.Color(0xdadce0);
+  const doorW = width * 0.22;
+  for (const side of [-1, 1]) {
+    const cx = side * doorW * 0.52;
+    buckets.trim.quad(
+      pt(cx - doorW * 0.38, baseOffset + 0.12, 1.02),
+      pt(cx + doorW * 0.38, baseOffset + 0.12, 1.02),
+      pt(cx + doorW * 0.38, baseOffset + 0.12, 1.08),
+      pt(cx - doorW * 0.38, baseOffset + 0.12, 1.08),
+      barCol,
+    );
+  }
+  // Concrete entrance landing stoop connecting door cleanly to walkways
+  if (landingDepth > 0) {
+    buckets.trim.wallBox(
+      midE, midN, tE, tN,
+      0.0, 0.11,
+      width * 0.65, baseOffset, baseOffset + landingDepth,
+      new THREE.Color(0xd4d0c7), new THREE.Color(0xe0ddd5),
+    );
   }
 }
 
-/** Create a crisp canvas-rendered architectural signage plaque mounted on a wall or canopy fascia. */
+/** Canvas-rendered UW black-and-gold architectural plaque or monument sign. */
 function createSignPlaque(
   text: string,
   subtext: string | null,
@@ -523,189 +581,242 @@ function createSignPlaque(
   distOut: number,
   width: number,
   height: number,
-  bgHex: string,
-  fgHex: string,
-  accentHex: string,
   maxAnisotropy: number,
+  bgHex = "#1e2024",
+  fgHex = "#f5f2ea",
+  accentHex = "#e2b234",
 ): THREE.Mesh {
   const c = document.createElement("canvas");
   c.width = 512;
-  c.height = 128;
+  c.height = 144;
   const g = c.getContext("2d")!;
   g.fillStyle = bgHex;
   g.fillRect(0, 0, c.width, c.height);
   g.fillStyle = accentHex;
-  g.fillRect(0, 0, 14, c.height);
-  g.fillRect(0, c.height - 6, c.width, 6);
+  g.fillRect(0, 0, 18, c.height);
+  g.fillRect(0, c.height - 8, c.width, 8);
   g.fillStyle = fgHex;
   g.textAlign = "center";
   g.textBaseline = "middle";
   if (subtext) {
-    g.font = "700 40px system-ui, -apple-system, sans-serif";
-    g.fillText(text, c.width / 2 + 6, 48);
-    g.font = "600 22px system-ui, -apple-system, sans-serif";
+    g.font = "700 42px system-ui, -apple-system, sans-serif";
+    g.fillText(text, c.width / 2 + 8, 52);
+    g.font = "600 24px system-ui, -apple-system, sans-serif";
     g.fillStyle = accentHex;
-    g.fillText(subtext, c.width / 2 + 6, 92);
+    g.fillText(subtext, c.width / 2 + 8, 102);
   } else {
-    g.font = "700 44px system-ui, -apple-system, sans-serif";
-    g.fillText(text, c.width / 2 + 6, 62);
+    g.font = "700 48px system-ui, -apple-system, sans-serif";
+    g.fillText(text, c.width / 2 + 8, 68);
   }
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = Math.min(maxAnisotropy, 8);
-  const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.55 });
+  const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.5 });
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(width, height), mat);
 
   const nE = tN, nN = -tE;
   mesh.position.set(midE + distOut * nE, centerY, -(midN + distOut * nN));
-  // Face along outward normal (nE, 0, -nN) -> plane's +Z faces outward
   mesh.rotation.y = Math.atan2(nE, -nN);
   return mesh;
 }
 
-/** Find the best entrance edge on `ring` whose midpoint & outward normal point closest to `target`. */
-function findFacingEdge(ring: Vec2[], targetE: number, targetN: number, minLen = 5.0) {
-  let best = { idx: 0, midE: 0, midN: 0, tE: 1, tN: 0, len: 0, score: -Infinity };
-  for (let i = 0; i < ring.length; i++) {
-    const [x1, y1] = ring[i], [x2, y2] = ring[(i + 1) % ring.length];
-    const dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy);
-    if (len < minLen) continue;
-    const tE = dx / len, tN = dy / len;
-    const nE = tN, nN = -tE;
-    const midE = (x1 + x2) * 0.5, midN = (y1 + y2) * 0.5;
-    const toE = targetE - midE, toN = targetN - midN;
-    const d = Math.hypot(toE, toN) || 1;
-    const align = (nE * toE + nN * toN) / d;
-    const score = align * 2.0 - d * 0.008 + Math.min(len, 22) * 0.02;
-    if (score > best.score) best = { idx: i, midE, midN, tE, tN, len, score };
-  }
-  return best;
+/** Freestanding black-and-gold UW monument pillar sign (matches Street View lawn signs). */
+function addLawnMonumentSign(
+  buckets: UWPBuckets,
+  signs: THREE.Group,
+  e: number, n: number,
+  tE: number, tN: number,
+  code: string,
+  title: string,
+  aniso: number,
+): void {
+  const darkCol = new THREE.Color(0x1f2125);
+  const goldCol = new THREE.Color(0xe2b234);
+  buckets.trim.wallBox(e, n, tE, tN, 0, 1.95, 0.34, -0.10, 0.10, darkCol);
+  buckets.trim.wallBox(e, n, tE, tN, 1.78, 1.95, 0.35, -0.11, 0.11, goldCol);
+  signs.add(createSignPlaque(code, title, e, n, tE, tN, 1.32, 0.115, 0.64, 0.42, aniso));
 }
 
-// ---------- 1. Claudette Millar Hall (CMH) ----------
+// ---------- 1. Claudette Millar Hall (CMH) — Street View matched ----------
 
-function buildCMH(b: Building, buckets: UWPBuckets, signs: THREE.Group, aniso: number): void {
-  const parts = b.parts && b.parts.length >= 2 ? b.parts : [{ footprint: b.footprint, height: 4.8 }, { footprint: b.footprint, height: b.height }];
+function buildCMH(
+  b: Building,
+  entrances: Entrance[],
+  buckets: UWPBuckets,
+  signs: THREE.Group,
+  aniso: number,
+): void {
+  const parts = b.parts && b.parts.length >= 2
+    ? b.parts
+    : [{ footprint: b.footprint, height: 4.8 }, { footprint: b.footprint, height: b.height }];
   const podium = parts[0].height < parts[1].height ? parts[0] : parts[1];
   const tower = parts[0].height >= parts[1].height ? parts[0] : parts[1];
 
-  const podiumH = 5.2;
+  const podiumH = 5.6;
   const towerH = tower.height; // 46.6 m (12 storeys)
 
-  const charcoal = new THREE.Color(0x42474e);
-  const darkMetal = new THREE.Color(0x2f343b);
-  const coolGray = new THREE.Color(0xcfd3d6);
-  const offWhite = new THREE.Color(0xe5e3de);
-  const uwGold = new THREE.Color(0xd9a82b);
-  const plinthCol = new THREE.Color(0x4b4e54);
-  const glassCol = new THREE.Color(0x3a566b);
-  const lobbyGlass = new THREE.Color(0x52758a);
-  const roofCol = new THREE.Color(0x6d7178);
+  // Street-View-verified CMH palette: dark chocolate brick + warm tan brick + precast gray + silver composite panels
+  const darkBrick = new THREE.Color(0x6e4237);
+  const tanBrick = new THREE.Color(0xb6936b);
+  const precastGray = new THREE.Color(0xcfcac0);
+  const silverPanel = new THREE.Color(0xdce0e4);
+  const canopySilver = new THREE.Color(0xd0d5dc);
+  const concreteCol = new THREE.Color(0xa6a8aa);
+  const charcoal = new THREE.Color(0x3c4146);
+  const silverMullion = new THREE.Color(0xd6dadf);
+  const slateCore = new THREE.Color(0x5b626b);
+  const glassCol = new THREE.Color(0x385266);
+  const marketGlass = new THREE.Color(0x4f7288);
+  const roofCol = new THREE.Color(0x6b6f75);
 
-  // Podium base + transparent ground-floor Market curtain wall (offset +0.04m to prevent z-fighting with tower)
-  const podiumRing = offsetRing(podium.footprint, 0.04);
-  addSolidWalls(buckets.panel, podiumRing, 0, podiumH, charcoal, 4.0, true);
+  // Podium (offset +0.05m to cleanly wrap tower base with zero z-fighting)
+  const podiumRing = offsetRing(podium.footprint, 0.05);
+  addSolidWalls(buckets.brick, podiumRing, 0.45, podiumH, darkBrick, 3.6, true);
+  addPerimeterBand(buckets.trim, podiumRing, 0, 0.48, 0.10, concreteCol);
+  addPerimeterBand(buckets.trim, podiumRing, podiumH - 0.35, podiumH + 0.05, 0.14, precastGray);
   addFlatCap(buckets.roof, podiumRing, podiumH, roofCol);
-  addParapet(buckets.trim, podiumRing, podiumH, 0.5, 0.35, darkMetal);
-  addPerimeterBand(buckets.trim, podiumRing, 0, 0.55, 0.1, plinthCol);
+  addParapet(buckets.trim, podiumRing, podiumH, 0.45, 0.35, charcoal);
 
-  // Tall podium Market curtain-wall windows along all podium edges >= 3.5 m
+  // Podium: alternating warm tan brick bays + tall charcoal-framed Market windows with silver mullions
   for (let i = 0; i < podiumRing.length; i++) {
     const [x1, y1] = podiumRing[i], [x2, y2] = podiumRing[(i + 1) % podiumRing.length];
     const dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy);
-    if (len < 3.5) continue;
+    if (len < 3.4) continue;
     const tE = dx / len, tN = dy / len;
+
+    // Warm tan brick upper accent panel on alternating podium walls
+    if (i % 2 === 1) {
+      buckets.brick.wallRelief((x1 + x2) * 0.5, (y1 + y2) * 0.5, tE, tN, 3.2, podiumH - 0.35, len * 0.48, 0, 0.05, tanBrick);
+    }
+
     const bays = Math.max(1, Math.floor((len - 1.2) / 3.0));
     const step = (len - 1.2) / bays;
     for (let k = 0; k < bays; k++) {
       const s = 0.6 + (k + 0.5) * step;
-      addWindow3D(buckets, x1 + s * tE, y1 + s * tN, tE, tN, 0.7, podiumH - 0.65, step - 0.36, {
-        frameCol: darkMetal,
-        glassCol: lobbyGlass,
+      addWindow3D(buckets, x1 + s * tE, y1 + s * tN, tE, tN, 0.65, podiumH - 0.6, step - 0.36, {
+        frameCol: charcoal,
+        mullionCol: silverMullion,
+        sillCol: precastGray,
+        glassCol: marketGlass,
         cols: 2,
         hasTransom: true,
       });
     }
   }
 
-  // 12-storey modern residential tower (contemporary gray + charcoal + off-white + gold accent)
-  addSolidWalls(buckets.panel, tower.footprint, 0, towerH, coolGray, 4.4, true);
+  // Upper 12-storey tower: two-tone brick (dark chocolate + warm tan) + crisp off-white/silver vertical panel bands
+  addSolidWalls(buckets.brick, tower.footprint, 0, towerH, tanBrick, 3.8, true);
   addFlatCap(buckets.roof, tower.footprint, towerH, roofCol);
-  addParapet(buckets.trim, tower.footprint, towerH, 0.75, 0.4, charcoal);
-  addPerimeterBand(buckets.trim, tower.footprint, towerH - 0.5, towerH + 0.75, 0.18, charcoal);
+  addParapet(buckets.trim, tower.footprint, towerH, 0.72, 0.40, charcoal);
+  addPerimeterBand(buckets.trim, tower.footprint, towerH - 0.4, towerH + 0.72, 0.16, charcoal);
 
-  // Crisp 3D horizontal floor slab ribbons every floor from floor 2 to 12
-  const floorH = 3.55;
-  const numFloors = Math.floor((towerH - 5.2) / floorH);
-  for (let fl = 0; fl <= numFloors; fl++) {
-    const fy = 5.0 + fl * floorH;
-    const isBand = fl % 3 === 0;
-    addPerimeterBand(buckets.trim, tower.footprint, fy - 0.14, fy + (isBand ? 0.24 : 0.14), isBand ? 0.16 : 0.11, isBand ? offWhite : charcoal);
+  const floorH = 3.50;
+  const numFloors = Math.floor((towerH - 5.6) / floorH);
+  // Precast horizontal bands every 3 floors + main podium transition band
+  for (let fl = 0; fl <= numFloors; fl += 3) {
+    const fy = 5.6 + fl * floorH;
+    addPerimeterBand(buckets.trim, tower.footprint, fy - 0.16, fy + 0.18, 0.14, precastGray);
   }
 
-  // 3D vertical architectural fins, UW gold corner accent strips, and recessed suite windows
+  // Two-tone vertical bays + crisp silver/off-white vertical accent strips + slate stairwell bay
   for (let i = 0; i < tower.footprint.length; i++) {
     const [x1, y1] = tower.footprint[i], [x2, y2] = tower.footprint[(i + 1) % tower.footprint.length];
     const dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy);
-    if (len < 3.0) continue;
+    if (len < 2.8) continue;
     const tE = dx / len, tN = dy / len;
+    const midE = (x1 + x2) * 0.5, midN = (y1 + y2) * 0.5;
 
-    // Corner charcoal pilasters
-    buckets.trim.wallBox(x1 + 0.28 * tE, y1 + 0.28 * tN, tE, tN, 5.0, towerH, 0.26, 0, 0.18, charcoal);
-    buckets.trim.wallBox(x2 - 0.28 * tE, y2 - 0.28 * tN, tE, tN, 5.0, towerH, 0.26, 0, 0.18, charcoal);
-
-    // Subtle vertical UW gold architectural accent strip on prominent long facades
-    if (len > 14 && i % 2 === 0) {
-      buckets.trim.wallBox(x1 + 1.0 * tE, y1 + 1.0 * tN, tE, tN, 5.2, towerH - 0.4, 0.22, 0, 0.20, uwGold);
+    // Alternating dark chocolate brick bays on every other facade / half-bay (exact Street View two-tone CMH look)
+    if (len > 12) {
+      buckets.brick.wallRelief(x1 + len * 0.24 * tE, y1 + len * 0.24 * tN, tE, tN, 5.6, towerH - 0.4, len * 0.23, 0, 0.05, darkBrick);
+      // Crisp off-white/silver composite metal vertical stripe dividing the brick tones!
+      buckets.panel.wallRelief(midE, midN, tE, tN, 5.6, towerH - 0.35, 1.05, 0, 0.10, silverPanel);
+      if (i % 3 === 0) {
+        // Dark slate glazed/metal stairwell core bay on NE/north flank
+        buckets.panel.wallRelief(x2 - 2.4 * tE, y2 - 2.4 * tN, tE, tN, 5.6, towerH, 1.7, 0, 0.12, slateCore);
+      }
+    } else if (i % 2 === 0) {
+      buckets.brick.wallRelief(midE, midN, tE, tN, 5.6, towerH - 0.4, len * 0.48, 0, 0.05, darkBrick);
     }
 
     const usable = len - 1.4;
     const bays = Math.max(1, Math.floor(usable / 3.4));
     const step = usable / bays;
     for (let fl = 0; fl < numFloors; fl++) {
-      const fy = 5.0 + fl * floorH;
+      const fy = 5.6 + fl * floorH;
       for (let k = 0; k < bays; k++) {
         const s = 0.7 + (k + 0.5) * step;
-        const mx = x1 + s * tE, my = y1 + s * tN;
-        addWindow3D(buckets, mx, my, tE, tN, fy + 0.75, fy + floorH - 0.55, Math.min(step - 0.55, 2.3), {
-          frameCol: darkMetal,
-          sillCol: offWhite,
+        // Skip window directly over the narrow silver accent stripe on long walls
+        if (len > 12 && Math.abs(s - len * 0.5) < 1.15) continue;
+        addWindow3D(buckets, x1 + s * tE, y1 + s * tN, tE, tN, fy + 0.75, fy + floorH - 0.55, Math.min(step - 0.58, 2.2), {
+          frameCol: charcoal,
+          mullionCol: silverMullion,
+          sillCol: precastGray,
           glassCol,
           cols: 2,
           hasTransom: true,
+          baseOffset: 0.05,
         });
       }
     }
   }
 
-  // Stepped rooftop mechanical penthouse centered inside tower
+  // Rooftop mechanical penthouse
   const ob = orientedBounds(tower.footprint);
   const [tcx, tcy] = centroid(tower.footprint);
   if (pointInRing(tcx, tcy, tower.footprint) && distToRing(tcx, tcy, tower.footprint) > 4.5) {
-    buckets.panel.wallBox(tcx, tcy, ob.ux, ob.uy, towerH, towerH + 3.8, 6.5, -4.0, 4.0, charcoal, roofCol);
-    buckets.trim.wallBox(tcx, tcy, ob.ux, ob.uy, towerH + 3.6, towerH + 4.1, 6.7, -4.2, 4.2, offWhite);
+    buckets.panel.wallBox(tcx, tcy, ob.ux, ob.uy, towerH, towerH + 3.8, 6.2, -3.8, 3.8, slateCore, roofCol);
+    buckets.trim.wallBox(tcx, tcy, ob.ux, ob.uy, towerH + 3.6, towerH + 4.1, 6.45, -4.05, 4.05, silverPanel);
   }
 
-  // Main entrance canopy + signage facing Eby Hall / UWP ring road (600, 10)
-  const front = findFacingEdge(podiumRing, 600, 10, 6.0);
-  addEntranceCanopy(buckets, front.midE, front.midN, front.tE, front.tN, Math.min(front.len - 1.5, 9.0), 2.8, 3.8, darkMetal, charcoal, lobbyGlass);
-  signs.add(createSignPlaque(
-    "CLAUDETTE MILLAR HALL",
-    "CMH  •  THE MARKET",
-    front.midE, front.midN, front.tE, front.tN,
-    3.66, 2.86, 5.4, 1.15,
-    "#262b31", "#f4f2ec", "#e2b234",
-    aniso,
-  ));
+  // Real Entrances from OSM entrance nodes (NW main at 540.7,-12.3 & SE at 608.5,-40.1)
+  const cmhEntrances = entrances.filter((e) => distToRing(e.pos[0], e.pos[1], podiumRing) < 3.5);
+  const mainNode = cmhEntrances.find((e) => e.kind === "main") ?? cmhEntrances[0];
+  const mainHit = mainNode
+    ? projectOntoRing(mainNode.pos[0], mainNode.pos[1], podiumRing)
+    : (() => {
+        const f = findFacingEdge(podiumRing, 540, -10, 5.0);
+        return { edgeIdx: f.idx, projE: f.midE, projN: f.midN, tE: f.tE, tN: f.tN, edgeLen: f.len, dist: 0 };
+      })();
+
+  // CMH NW Main Entrance: silver composite canopy + concrete support column + steps + ramp + tactile strip + monument sign
+  const canopyW = 8.4, canopyD = 3.2, canopyH = 3.85;
+  addGlazedDoubleDoor(buckets, mainHit.projE, mainHit.projN, mainHit.tE, mainHit.tN, 4.4, 3.25, 0.04, silverMullion, marketGlass, 3.0);
+  buckets.panel.wallBox(mainHit.projE, mainHit.projN, mainHit.tE, mainHit.tN, canopyH - 0.34, canopyH, canopyW * 0.5, 0, canopyD, canopySilver, silverPanel);
+  buckets.glow.wallBox(mainHit.projE, mainHit.projN, mainHit.tE, mainHit.tN, canopyH - 0.37, canopyH - 0.33, canopyW * 0.36, 0.7, 1.8, new THREE.Color(0xfff1cc));
+  const mnE = mainHit.tN, mnN = -mainHit.tE;
+  // Raw gray concrete support column on right + slim steel post on left
+  buckets.trim.prism(mainHit.projE + (canopyW * 0.42) * mainHit.tE + (canopyD - 0.35) * mnE, mainHit.projN + (canopyW * 0.42) * mainHit.tN + (canopyD - 0.35) * mnN, 0, canopyH - 0.34, 0.24, 0.24, 8, concreteCol, false);
+  buckets.trim.prism(mainHit.projE - (canopyW * 0.42) * mainHit.tE + (canopyD - 0.35) * mnE, mainHit.projN - (canopyW * 0.42) * mainHit.tN + (canopyD - 0.35) * mnN, 0, canopyH - 0.34, 0.14, 0.14, 8, charcoal, false);
+  // Wide concrete steps + accessibility tactile strip
+  buckets.trim.wallBox(mainHit.projE, mainHit.projN, mainHit.tE, mainHit.tN, 0.0, 0.12, canopyW * 0.52, 0, 3.8, precastGray);
+  buckets.trim.wallBox(mainHit.projE, mainHit.projN, mainHit.tE, mainHit.tN, 0.11, 0.14, 1.8, 3.2, 3.7, new THREE.Color(0xe6c133)); // yellow tactile strip
+  // Wall plaque + freestanding black-and-gold monument sign
+  signs.add(createSignPlaque("CLAUDETTE MILLAR HALL", "165 UNIVERSITY AVE W", mainHit.projE, mainHit.projN, mainHit.tE, mainHit.tN, canopyH - 0.17, canopyD + 0.05, 5.2, 0.95, aniso));
+  addLawnMonumentSign(
+    buckets, signs,
+    mainHit.projE - 5.2 * mainHit.tE + 4.4 * mnE,
+    mainHit.projN - 5.2 * mainHit.tN + 4.4 * mnN,
+    mainHit.tE, mainHit.tN, "CMH", "CLAUDETTE MILLAR HALL", aniso,
+  );
+
+  // Secondary CMH entrances (e.g. SE door at 608.5,-40.1)
+  for (const ent of cmhEntrances) {
+    if (ent === mainNode) continue;
+    const h = projectOntoRing(ent.pos[0], ent.pos[1], podiumRing);
+    addGlazedDoubleDoor(buckets, h.projE, h.projN, h.tE, h.tN, 3.6, 3.0, 0.04, silverMullion, marketGlass, 2.2);
+    buckets.panel.wallBox(h.projE, h.projN, h.tE, h.tN, 3.15, 3.45, 2.5, 0, 2.1, canopySilver, silverPanel);
+  }
 }
 
-// ---------- 2. Beck Hall & Eby Hall (Twin 13-storey 1970s UWP towers) ----------
+// ---------- 2. Beck Hall & Eby Hall — Street View matched (cream piers + khaki spandrels + brick ground base) ----------
 
 function buildTowerHall(
   b: Building,
+  code: string,
   label: string,
-  faceTarget: Vec2,
+  entranceTargets: Vec2[],
   buckets: UWPBuckets,
   signs: THREE.Group,
   aniso: number,
@@ -713,227 +824,309 @@ function buildTowerHall(
   const ring = b.footprint;
   const h = b.height; // 50.4 m (13 storeys)
 
-  const brickCol = new THREE.Color(0xa66f56);
-  const concreteCol = new THREE.Color(0xcfc8bc);
-  const darkConcrete = new THREE.Color(0x88837b);
-  const frameCol = new THREE.Color(0x3a3e44);
-  const glassCol = new THREE.Color(0x354b5c);
-  const lobbyGlass = new THREE.Color(0x4c6b7e);
+  // Exact Street View palette from 104 Seagram Dr (final_step_92.png)
+  const baseBrick = new THREE.Color(0x6e4539);      // 1-storey reddish-brown brick ground base
+  const darkFascia = new THREE.Color(0x3d342e);     // dark brown/charcoal fascia over base
+  const creamPier = new THREE.Color(0xe9e3d2);      // warm off-white/cream vertical concrete end piers & top cap
+  const khakiSpandrel = new THREE.Color(0xa38560);  // warm tan/khaki-brown vertical-ribbed spandrel panels
+  const cornerNotch = new THREE.Color(0x6d4539);    // small reddish-brown floor-level corner blocks
+  const whiteMullion = new THREE.Color(0xe4e6e8);   // crisp white/light-gray mullions
+  const darkFrame = new THREE.Color(0x3a3e44);
+  const glassCol = new THREE.Color(0x344958);
+  const lobbyGlass = new THREE.Color(0x4f7185);
   const roofCol = new THREE.Color(0x73767b);
 
-  // Solid brick tower shaft + exposed concrete plinth
-  addSolidWalls(buckets.brick, ring, 0.7, h, brickCol, 3.8, true);
-  addPerimeterBand(buckets.trim, ring, 0, 0.75, 0.14, darkConcrete);
+  const baseH = 4.2;
+
+  // 1-storey reddish-brown brick base + dark brown fascia
+  addSolidWalls(buckets.brick, ring, 0.35, baseH - 0.55, baseBrick, 3.6, true);
+  addPerimeterBand(buckets.trim, ring, 0, 0.38, 0.10, new THREE.Color(0x8a857c));
+  addPerimeterBand(buckets.trim, ring, baseH - 0.60, baseH + 0.05, 0.24, darkFascia);
+
+  // Upper 12-storey shaft: warm khaki-tan vertical-ribbed siding + cream concrete crown & roof
+  addSolidWalls(buckets.siding, ring, baseH, h - 1.3, khakiSpandrel, 4.0, false);
+  addSolidWalls(buckets.siding, ring, h - 1.3, h, creamPier, 4.0, false);
   addFlatCap(buckets.roof, ring, h, roofCol);
-  addParapet(buckets.trim, ring, h, 0.85, 0.42, concreteCol);
+  addParapet(buckets.trim, ring, h, 0.75, 0.42, creamPier);
+  addPerimeterBand(buckets.trim, ring, h - 0.25, h + 0.75, 0.20, creamPier);
 
-  // Iconic horizontal exposed concrete floor slab bands on all 13 floors
-  const floors = 13;
-  const lobbyH = 4.2;
-  const floorH = (h - lobbyH - 0.6) / (floors - 1);
+  const upperFloors = 12;
+  const floorH = (h - baseH - 1.4) / upperFloors;
 
-  addPerimeterBand(buckets.trim, ring, lobbyH - 0.18, lobbyH + 0.24, 0.22, concreteCol);
-  for (let fl = 1; fl < floors; fl++) {
-    const fy = lobbyH + fl * floorH;
-    addPerimeterBand(buckets.trim, ring, fy - 0.14, fy + 0.16, 0.18, concreteCol);
+  // Vertical cream concrete end piers, tiny dark-brown floor corner blocks, & ribbon windows with white mullions
+  for (let i = 0; i < ring.length; i++) {
+    const [x1, y1] = ring[i], [x2, y2] = ring[(i + 1) % ring.length];
+    const dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy);
+    if (len < 1.0) continue;
+    const tE = dx / len, tN = dy / len;
+    const midE = (x1 + x2) * 0.5, midN = (y1 + y2) * 0.5;
+
+    // Short notch/corner walls (< 5 m) get the iconic cream vertical concrete end pier + tiny dark-brown corner blocks!
+    if (len < 5.0) {
+      buckets.siding.wallRelief(midE, midN, tE, tN, baseH, h, len * 0.5, 0, 0.14, creamPier);
+      for (let fl = 0; fl < upperFloors; fl++) {
+        const fy = baseH + fl * floorH;
+        buckets.trim.wallRelief(midE, midN, tE, tN, fy + 0.15, fy + 0.75, Math.min(len * 0.32, 0.55), 0.12, 0.20, cornerNotch);
+      }
+      continue;
+    }
+
+    // Long suite walls: wide cream vertical concrete corner piers at each end + continuous ribbon windows across every floor!
+    const pierW = Math.min(2.1, len * 0.13);
+    buckets.siding.wallRelief(x1 + pierW * 0.5 * tE, y1 + pierW * 0.5 * tN, tE, tN, baseH, h, pierW * 0.5, 0, 0.16, creamPier);
+    buckets.siding.wallRelief(x2 - pierW * 0.5 * tE, y2 - pierW * 0.5 * tN, tE, tN, baseH, h, pierW * 0.5, 0, 0.16, creamPier);
+
+    // Center cream concrete divider pier on very long facades (>= 18 m)
+    const hasCenterPier = len >= 18;
+    const segments: [number, number][] = hasCenterPier
+      ? [[pierW + 0.25, len * 0.5 - 0.65], [len * 0.5 + 0.65, len - pierW - 0.25]]
+      : [[pierW + 0.25, len - pierW - 0.25]];
+
+    if (hasCenterPier) {
+      buckets.siding.wallRelief(midE, midN, tE, tN, baseH, h, 0.55, 0, 0.15, creamPier);
+    }
+
+    for (let fl = 0; fl < upperFloors; fl++) {
+      const fy = baseH + fl * floorH;
+      for (const [s0, s1] of segments) {
+        const segW = s1 - s0;
+        if (segW < 1.6) continue;
+        const sm = (s0 + s1) * 0.5;
+        addWindow3D(buckets, x1 + sm * tE, y1 + sm * tN, tE, tN, fy + 1.45, fy + floorH - 0.22, segW, {
+          frameCol: darkFrame,
+          mullionCol: whiteMullion,
+          sillCol: creamPier,
+          glassCol,
+          cols: Math.max(2, Math.round(segW / 1.85)),
+          hasTransom: false,
+        });
+      }
+    }
   }
-  // Bold top concrete cornice band
-  addPerimeterBand(buckets.trim, ring, h - 0.35, h + 0.25, 0.24, concreteCol);
 
-  // Vertical concrete corner piers + uniform 3D dorm window grid across all 13 floors
+  // Rooftop mechanical penthouse (cream/khaki matching the tower crown)
+  const ob = orientedBounds(ring);
+  const [cx, cy] = centroid(ring);
+  buckets.siding.wallBox(cx, cy, ob.ux, ob.uy, h, h + 4.2, 5.2, -4.4, 4.4, creamPier, roofCol);
+  buckets.trim.wallBox(cx, cy, ob.ux, ob.uy, h + 4.0, h + 4.5, 5.45, -4.65, 4.65, darkFascia);
+
+  // Real Ground-Floor Entrances on the reddish-brown brick base
+  entranceTargets.forEach((target, idx) => {
+    const face = findFacingEdge(ring, target[0], target[1], 8.0);
+    addGlazedDoubleDoor(buckets, face.midE, face.midN, face.tE, face.tN, 4.2, 3.0, 0.05, whiteMullion, lobbyGlass, 2.6);
+    // Wall-mounted black-and-gold BH/EH plaque right beside the entrance door (exact Street View match!)
+    signs.add(createSignPlaque(
+      code, label,
+      face.midE + 2.85 * face.tE, face.midN + 2.85 * face.tN,
+      face.tE, face.tN, 2.05, 0.08, 1.35, 0.72, aniso,
+    ));
+    if (idx === 0) {
+      const nE = face.tN, nN = -face.tE;
+      addLawnMonumentSign(
+        buckets, signs,
+        face.midE - 3.6 * face.tE + 3.6 * nE,
+        face.midN - 3.6 * face.tN + 3.6 * nN,
+        face.tE, face.tN, code, label, aniso,
+      );
+    }
+  });
+}
+
+// ---------- 3. UW Place Grand Commons — Street View matched ----------
+
+function buildGrandCommons(b: Building, buckets: UWPBuckets, signs: THREE.Group, aniso: number): void {
+  const ring = b.footprint;
+  const h = 5.0;
+
+  const brickCol = new THREE.Color(0x6e4539);     // reddish-brown brick connector wings
+  const creamFascia = new THREE.Color(0xd8d2c0);  // thick light-cream precast roof fascia
+  const darkTrim = new THREE.Color(0x3a3e44);
+  const silverFrame = new THREE.Color(0xd6dadf);
+  const glassCol = new THREE.Color(0x4b6e82);
+  const roofCol = new THREE.Color(0x6d7076);
+
+  addSolidWalls(buckets.brick, ring, 0.35, h - 1.1, brickCol, 3.6, true);
+  addPerimeterBand(buckets.trim, ring, 0, 0.38, 0.10, new THREE.Color(0x88847c));
+  addFlatCap(buckets.roof, ring, h, roofCol);
+
+  // Thick light-cream precast concrete roof fascia band (Street View hallmark of Grand Commons)
+  addPerimeterBand(buckets.panel, ring, h - 1.15, h + 0.12, 0.35, creamFascia, roofCol);
+  addPerimeterBand(buckets.trim, ring, h + 0.08, h + 0.22, 0.38, darkTrim);
+
+  // Storefront glass curtain walls on long facades
+  for (let i = 0; i < ring.length; i++) {
+    const [x1, y1] = ring[i], [x2, y2] = ring[(i + 1) % ring.length];
+    const dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy);
+    if (len < 4.5) continue;
+    const tE = dx / len, tN = dy / len;
+    const midE = (x1 + x2) * 0.5, midN = (y1 + y2) * 0.5;
+    addWindow3D(buckets, midE, midN, tE, tN, 0.55, h - 1.25, len - 2.2, {
+      frameCol: silverFrame,
+      mullionCol: silverFrame,
+      glassCol,
+      cols: Math.max(2, Math.round((len - 2.2) / 1.9)),
+      hasTransom: true,
+    });
+  }
+
+  // Real glazed double entrance doors facing NW (Eby/driveway) and SE (courtyard)
+  const frontNW = findFacingEdge(ring, 622, 42, 6.0);
+  addGlazedDoubleDoor(buckets, frontNW.midE, frontNW.midN, frontNW.tE, frontNW.tN, 3.8, 3.0, 0.06, silverFrame, glassCol, 2.4);
+  signs.add(createSignPlaque("UW PLACE", "GRAND COMMONS", frontNW.midE, frontNW.midN, frontNW.tE, frontNW.tN, h - 0.55, 0.39, 4.4, 0.86, aniso));
+
+  const frontSW = findFacingEdge(ring, 595, -5, 6.0);
+  addGlazedDoubleDoor(buckets, frontSW.midE, frontSW.midN, frontSW.tE, frontSW.tN, 3.8, 3.0, 0.06, silverFrame, glassCol, 2.4);
+
+  // Iconic small muted-purple mechanical rooftop unit visible on Street View
+  const ob = orientedBounds(ring);
+  const [cx, cy] = centroid(ring);
+  buckets.panel.wallBox(cx, cy, ob.ux, ob.uy, h, h + 1.85, 3.2, -2.2, 2.2, new THREE.Color(0x6a5273), new THREE.Color(0x5a4562));
+}
+
+// ---------- 4. The 4 UWP Courts — Street View matched (cream ribbed siding + brick entrance links + mustard accents) ----------
+
+function buildUWPCourt(
+  b: Building,
+  entrances: Entrance[],
+  nearFootways: Path[],
+  buckets: UWPBuckets,
+  signs: THREE.Group,
+  aniso: number,
+): void {
+  const ring = b.footprint;
+  const h = b.height; // 12.4 m (3 storeys)
+  const [cx, cy] = centroid(ring);
+  const meta = COURT_META[b.id] ?? { code: "UWP", name: (b.name ?? "UWP COURT").toUpperCase() };
+
+  // Exact Street View palette from 104 Seagram Dr (final_step_92.png)
+  const creamSiding = new THREE.Color(0xdfd7bd);   // warm cream/beige vertical ribbed cladding
+  const mustardAccent = new THREE.Color(0xbfa858); // mustard-ochre stairwell accent bands
+  const bronzeCoping = new THREE.Color(0x3f352e);  // thin dark-bronze roof coping fascia
+  const bronzeFrame = new THREE.Color(0x3a322c);   // dark bronze window frames
+  const linkBrick = new THREE.Color(0x6e4539);     // 1-storey reddish-brown brick entrance links
+  const linkFascia = new THREE.Color(0x3d342e);    // dark brown/charcoal metal fascia on brick links
+  const whiteFrame = new THREE.Color(0xe5e7ea);    // white/silver glazed entrance doors
+  const plinthCol = new THREE.Color(0x9b968d);
+  const glassCol = new THREE.Color(0x2d3f4d);
+  const doorGlass = new THREE.Color(0x527387);
+  const roofCol = new THREE.Color(0x74777c);
+
+  const floors = 3;
+  const plinthH = 0.42;
+  const copingH = 0.34;
+  const floorH = (h - plinthH - copingH) / floors;
+
+  // Warm cream vertical ribbed metal siding on all 3 storeys + concrete plinth + thin dark bronze roof coping
+  addSolidWalls(buckets.siding, ring, plinthH - 0.04, h - copingH + 0.04, creamSiding, 3.6, true);
+  addPerimeterBand(buckets.trim, ring, 0, plinthH, 0.09, plinthCol);
+  addFlatCap(buckets.roof, ring, h, roofCol);
+  addPerimeterBand(buckets.trim, ring, h - copingH, h + 0.08, 0.14, bronzeCoping, roofCol);
+  addParapet(buckets.trim, ring, h, 0.25, 0.24, bronzeCoping);
+
+  // Collect real entrance positions: OSM entrance nodes + footway endpoints touching this Court
+  const entryHits: WallHit[] = [];
+  const pushUniqueEntry = (hit: WallHit) => {
+    if (hit.edgeLen < 2.4) return;
+    if (entryHits.some((e) => Math.hypot(e.projE - hit.projE, e.projN - hit.projN) < 9.0)) return;
+    entryHits.push(hit);
+  };
+
+  for (const ent of entrances) {
+    const h0 = projectOntoRing(ent.pos[0], ent.pos[1], ring);
+    if (h0.dist < 3.0) pushUniqueEntry(h0);
+  }
+  for (const p of nearFootways) {
+    for (const endPt of [p.points[0], p.points[p.points.length - 1]]) {
+      const h0 = projectOntoRing(endPt[0], endPt[1], ring);
+      if (h0.dist < 2.8) pushUniqueEntry(h0);
+    }
+  }
+  // Ensure Waterloo Court South always has its iconic Seagram Dr brick entrance link (visible in final_step_92.png!)
+  if (b.id === UWP_IDS.waterloo) {
+    const seagramFace = findFacingEdge(ring, 710, -82, 5.0);
+    pushUniqueEntry({
+      edgeIdx: seagramFace.idx,
+      projE: seagramFace.midE,
+      projN: seagramFace.midN,
+      tE: seagramFace.tE,
+      tN: seagramFace.tN,
+      edgeLen: seagramFace.len,
+      dist: 0,
+    });
+  }
+  // Fallback if any court has fewer than 2 entries: add courtyard-facing alcove entries
+  if (entryHits.length < 2) {
+    const fallback = findFacingEdge(ring, cx, cy, 3.0);
+    pushUniqueEntry({
+      edgeIdx: fallback.idx,
+      projE: fallback.midE,
+      projN: fallback.midN,
+      tE: fallback.tE,
+      tN: fallback.tN,
+      edgeLen: fallback.len,
+      dist: 0,
+    });
+  }
+
+  const entryEdgeSet = new Set(entryHits.map((e) => e.edgeIdx));
+
+  // Build 1-storey reddish-brown brick entrance links with dark brown fascia & white-framed glazed double doors
+  entryHits.forEach((eh, idx) => {
+    const linkW = Math.min(eh.edgeLen - 0.6, 8.6);
+    const linkH = 3.65;
+    const linkD = 1.45;
+    // Protruding 1-storey reddish-brown brick entrance link box
+    buckets.brick.wallRelief(eh.projE, eh.projN, eh.tE, eh.tN, 0, linkH - 0.55, linkW * 0.5, 0, linkD, linkBrick);
+    // Thick dark brown/charcoal metal fascia overhang cap
+    buckets.trim.wallBox(eh.projE, eh.projN, eh.tE, eh.tN, linkH - 0.60, linkH, linkW * 0.5 + 0.16, 0, linkD + 0.24, linkFascia, roofCol);
+    // Crisp white-framed glazed double doors + transom
+    addGlazedDoubleDoor(buckets, eh.projE, eh.projN, eh.tE, eh.tN, Math.min(linkW - 1.2, 3.2), 2.75, linkD, whiteFrame, doorGlass, 2.2);
+    // Black-and-gold court code plaque mounted on brick beside door (matches `WAS` in final_step_92.png!)
+    if (linkW >= 4.6) {
+      signs.add(createSignPlaque(
+        meta.code, null,
+        eh.projE + 2.15 * eh.tE, eh.projN + 2.15 * eh.tN,
+        eh.tE, eh.tN, 1.85, linkD + 0.05, 0.72, 0.92, aniso,
+      ));
+    }
+    // Freestanding black-and-gold UWP pillar sign on the lawn by the main entrance
+    if (idx === 0) {
+      const nE = eh.tN, nN = -eh.tE;
+      addLawnMonumentSign(
+        buckets, signs,
+        eh.projE - (linkW * 0.5 + 2.2) * eh.tE + 3.4 * nE,
+        eh.projN - (linkW * 0.5 + 2.2) * eh.tN + 3.4 * nN,
+        eh.tE, eh.tN, meta.code, meta.name, aniso,
+      );
+    }
+  });
+
+  // Grouped dark-bronze windows + occasional mustard-ochre stairwell accent bands on all 3 storeys
   for (let i = 0; i < ring.length; i++) {
     const [x1, y1] = ring[i], [x2, y2] = ring[(i + 1) % ring.length];
     const dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy);
     if (len < 2.6) continue;
     const tE = dx / len, tN = dy / len;
-
-    // Vertical concrete structural ribs at corners
-    buckets.trim.wallBox(x1 + 0.24 * tE, y1 + 0.24 * tN, tE, tN, 0.75, h, 0.22, 0, 0.14, concreteCol);
-    buckets.trim.wallBox(x2 - 0.24 * tE, y2 - 0.24 * tN, tE, tN, 0.75, h, 0.22, 0, 0.14, concreteCol);
-
-    if (len < 3.4) continue;
-    const usable = len - 1.3;
-    const bays = Math.max(1, Math.floor(usable / 3.4));
-    const step = usable / bays;
-
-    for (let fl = 0; fl < floors - 1; fl++) {
-      const fy = lobbyH + fl * floorH;
-      for (let k = 0; k < bays; k++) {
-        const s = 0.65 + (k + 0.5) * step;
-        addWindow3D(buckets, x1 + s * tE, y1 + s * tN, tE, tN, fy + 0.72, fy + floorH - 0.55, Math.min(step - 0.65, 2.25), {
-          frameCol,
-          sillCol: concreteCol,
-          glassCol,
-          cols: 2,
-          hasTransom: false,
-        });
-      }
-    }
-  }
-
-  // Iconic rooftop elevator / HVAC mechanical penthouse
-  const ob = orientedBounds(ring);
-  const [cx, cy] = centroid(ring);
-  buckets.brick.wallBox(cx, cy, ob.ux, ob.uy, h, h + 4.4, 5.2, -4.4, 4.4, brickCol, roofCol);
-  buckets.trim.wallBox(cx, cy, ob.ux, ob.uy, h + 4.2, h + 4.7, 5.45, -4.65, 4.65, concreteCol);
-
-  // Ground-floor entrance canopy + plaque facing Grand Commons / UWP plaza
-  const front = findFacingEdge(ring, faceTarget[0], faceTarget[1], 8.0);
-  addEntranceCanopy(buckets, front.midE, front.midN, front.tE, front.tN, Math.min(front.len - 2.0, 7.2), 2.5, 3.6, concreteCol, frameCol, lobbyGlass);
-  signs.add(createSignPlaque(
-    label,
-    "UNIVERSITY OF WATERLOO PLACE",
-    front.midE, front.midN, front.tE, front.tN,
-    3.52, 2.55, 4.4, 1.0,
-    "#3a3734", "#f5f1e8", "#d4a843",
-    aniso,
-  ));
-}
-
-// ---------- 3. UW Place Grand Commons ----------
-
-function buildGrandCommons(b: Building, buckets: UWPBuckets, signs: THREE.Group, aniso: number): void {
-  const ring = b.footprint;
-  const h = 5.2; // crisp tall single-storey commons
-
-  const brickCol = new THREE.Color(0xa86f56);
-  const fasciaCol = new THREE.Color(0x3a3634);
-  const trimCol = new THREE.Color(0xd2cbc0);
-  const glassCol = new THREE.Color(0x4b6e82);
-  const roofCol = new THREE.Color(0x6d7076);
-
-  addSolidWalls(buckets.brick, ring, 0.5, h - 0.85, brickCol, 3.6, true);
-  addPerimeterBand(buckets.trim, ring, 0, 0.55, 0.12, new THREE.Color(0x7c7871));
-  addFlatCap(buckets.roof, ring, h, roofCol);
-
-  // Deep overhanging dark fascia eaves around the entire Grand Commons
-  addPerimeterBand(buckets.trim, ring, h - 0.9, h + 0.15, 0.65, fasciaCol, roofCol);
-  addPerimeterBand(buckets.trim, ring, h + 0.05, h + 0.22, 0.70, trimCol);
-
-  // Generous glazed commons walls + exterior brick/steel columns on long faces
-  for (let i = 0; i < ring.length; i++) {
-    const [x1, y1] = ring[i], [x2, y2] = ring[(i + 1) % ring.length];
-    const dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy);
-    if (len < 3.6) continue;
-    const tE = dx / len, tN = dy / len;
-    const bays = Math.max(1, Math.floor((len - 1.2) / 3.2));
-    const step = (len - 1.2) / bays;
-    for (let k = 0; k < bays; k++) {
-      const s = 0.6 + (k + 0.5) * step;
-      addWindow3D(buckets, x1 + s * tE, y1 + s * tN, tE, tN, 0.65, h - 1.05, step - 0.45, {
-        frameCol: fasciaCol,
-        sillCol: trimCol,
-        glassCol,
-        cols: 2,
-        hasTransom: true,
-      });
-    }
-  }
-
-  // Entrance sign facing CMH / south-west plaza
-  const front = findFacingEdge(ring, 585, -10, 6.0);
-  signs.add(createSignPlaque(
-    "UW PLACE COMMONS",
-    "RESIDENCE FRONT DESK",
-    front.midE, front.midN, front.tE, front.tN,
-    h - 0.38, 0.70, 4.8, 0.95,
-    "#2f2c2a", "#f5f1e8", "#d4a843",
-    aniso,
-  ));
-}
-
-// ---------- 4. The 4 UWP Courts (Wilmot, Wellesley, Waterloo, Woolwich) ----------
-
-function buildUWPCourt(b: Building, idx: number, buckets: UWPBuckets, signs: THREE.Group, aniso: number): void {
-  const ring = b.footprint;
-  const h = b.height; // 12.4 m (3 storeys)
-  const [cx, cy] = centroid(ring);
-
-  // Subtle warm brick variation across the 4 courts so they feel cohesive yet distinct
-  const brickPalette = [0xa86c52, 0xb07458, 0xa26850, 0xac7155];
-  const brickCol = new THREE.Color(brickPalette[idx % brickPalette.length]);
-  const plinthCol = new THREE.Color(0x76726b);
-  const concreteCol = new THREE.Color(0xd5cec2);
-  const fasciaCol = new THREE.Color(0x463d38); // classic UWP dark bronze/charcoal roof fascia
-  const frameCol = new THREE.Color(0x3a3e44);
-  const glassCol = new THREE.Color(0x385063);
-  const doorGlass = new THREE.Color(0x4f7185);
-  const roofCol = new THREE.Color(0x6e7176);
-
-  const floors = 3;
-  const plinthH = 0.65;
-  const fasciaH = 0.95;
-  const floorH = (h - plinthH - fasciaH) / floors;
-
-  // Brick walls + stone plinth + flat roof
-  addSolidWalls(buckets.brick, ring, plinthH - 0.04, h - fasciaH + 0.05, brickCol, 3.6, true);
-  addPerimeterBand(buckets.trim, ring, 0, plinthH, 0.11, plinthCol);
-  addFlatCap(buckets.roof, ring, h, roofCol);
-
-  // Signature UWP horizontal concrete floor slab bands between the 3 storeys
-  for (let fl = 1; fl < floors; fl++) {
-    const fy = plinthH + fl * floorH;
-    addPerimeterBand(buckets.trim, ring, fy - 0.12, fy + 0.12, 0.14, concreteCol);
-  }
-
-  // Signature UWP chunky dark-bronze overhanging top roof fascia + coping
-  addPerimeterBand(buckets.trim, ring, h - fasciaH, h, 0.34, fasciaCol, roofCol);
-  addParapet(buckets.trim, ring, h, 0.35, 0.28, concreteCol);
-
-  // 3D windows on suite walls + courtyard entry overhangs on recessed entrance alcoves
-  let signPlaced = false;
-  let bestSignEdge = { midE: cx, midN: cy, tE: 1, tN: 0, score: -Infinity };
-
-  for (let i = 0; i < ring.length; i++) {
-    const [x1, y1] = ring[i], [x2, y2] = ring[(i + 1) % ring.length];
-    const dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy);
-    if (len < 2.2) continue;
-
-    const tE = dx / len, tN = dy / len;
-    const nE = tN, nN = -tE;
     const midE = (x1 + x2) * 0.5, midN = (y1 + y2) * 0.5;
 
-    // Does this wall face inward toward the court's central green courtyard?
-    const toCenterE = cx - midE, toCenterN = cy - midN;
-    const distC = Math.hypot(toCenterE, toCenterN) || 1;
-    const facesCourtyard = (nE * toCenterE + nN * toCenterN) / distC > 0.35;
-
-    if (!facesCourtyard && len > 8 && len > bestSignEdge.score) {
-      bestSignEdge = { midE, midN, tE, tN, score: len };
+    // Subtle vertical mustard-ochre accent strip on narrow corner stairwell wings (Street View detail!)
+    if (len >= 3.2 && len <= 5.8 && i % 5 === 0 && !entryEdgeSet.has(i)) {
+      buckets.siding.wallRelief(midE, midN, tE, tN, plinthH, h - copingH, 0.85, 0, 0.06, mustardAccent);
     }
 
-    // Courtyard stairwell/entry alcove doors (short recessed segments 2.8-5.6m facing the courtyard)
-    const isEntryAlcove = facesCourtyard && len >= 2.8 && len <= 5.6;
-    if (isEntryAlcove) {
-      addEntranceCanopy(buckets, midE, midN, tE, tN, Math.min(len - 0.4, 3.2), 1.5, 2.9, fasciaCol, frameCol, doorGlass);
-      // Upper-floor stairwell vertical windows above the entry door
-      for (let fl = 1; fl < floors; fl++) {
-        const fy = plinthH + fl * floorH;
-        addWindow3D(buckets, midE, midN, tE, tN, fy + 0.55, fy + floorH - 0.45, Math.min(len - 1.1, 1.8), {
-          frameCol,
-          sillCol: concreteCol,
-          glassCol,
-          cols: 2,
-          hasTransom: true,
-        });
-      }
-      continue;
-    }
-
-    // Standard townhouse suite facade: repeating 3D punched windows with concrete sills across all 3 storeys
-    if (len < 2.8) continue;
-    const usable = len - 1.1;
-    const bays = Math.max(1, Math.floor(usable / 3.4));
+    const usable = len - 1.2;
+    const bays = Math.max(1, Math.floor(usable / 3.3));
     const step = usable / bays;
-    const winW = Math.min(step - 0.7, 2.15);
+    const winW = Math.min(step - 0.85, 1.95);
+    const startFloor = entryEdgeSet.has(i) ? 1 : 0; // don't overlap 1-storey brick entrance links
 
-    for (let fl = 0; fl < floors; fl++) {
+    for (let fl = startFloor; fl < floors; fl++) {
       const fy = plinthH + fl * floorH;
       for (let k = 0; k < bays; k++) {
-        const s = 0.55 + (k + 0.5) * step;
-        addWindow3D(buckets, x1 + s * tE, y1 + s * tN, tE, tN, fy + 0.7, fy + floorH - 0.52, winW, {
-          frameCol,
-          sillCol: concreteCol,
+        const s = 0.6 + (k + 0.5) * step;
+        addWindow3D(buckets, x1 + s * tE, y1 + s * tN, tE, tN, fy + 1.05, fy + floorH - 0.55, winW, {
+          frameCol: bronzeFrame,
+          mullionCol: bronzeFrame,
           glassCol,
           cols: 2,
           hasTransom: false,
@@ -941,47 +1134,240 @@ function buildUWPCourt(b: Building, idx: number, buckets: UWPBuckets, signs: THR
       }
     }
   }
-
-  // Mount crisp UWP Court entrance sign on prominent exterior face
-  if (bestSignEdge.score > 0 && b.name) {
-    signPlaced = true;
-    signs.add(createSignPlaque(
-      b.name.toUpperCase(),
-      "UW PLACE",
-      bestSignEdge.midE, bestSignEdge.midN, bestSignEdge.tE, bestSignEdge.tN,
-      h - fasciaH * 0.5, 0.39, 4.4, 0.88,
-      "#36302d", "#f5f1e8", "#d4a843",
-      aniso,
-    ));
-  }
-  void signPlaced;
 }
 
-// ---------- 5. UWP Courtyards: Trees, Lamp Posts, Benches, Bike Racks ----------
+// ---------- 5. Stylized Low-Poly Parked Cars & UWP Parking Lots ----------
+
+/**
+ * Push a crisp stylized low-poly parked vehicle (sedan, hatchback, or SUV) at `(e, n)`
+ * facing unit direction `(fE, fN)` in `(east, north)` local metres.
+ */
+function addParkedCar(
+  buckets: UWPBuckets,
+  e: number, n: number,
+  fE: number, fN: number,
+  style: "sedan" | "hatch" | "suv",
+  bodyCol: THREE.Color,
+): void {
+  // Use `f` (forward) as outward normal `n` and `r = (-fN, fE)` as tangent `t` so wallBox aligns cleanly:
+  // wallBox: tangent `(tE, tN)`, outward normal `(tN, -tE)`. Setting `tE = -fN, tN = fE` gives outward normal `(fE, fN)`!
+  const tE = -fN, tN = fE;
+
+  const isSUV = style === "suv";
+  const isHatch = style === "hatch";
+  const halfW = isSUV ? 0.94 : 0.88;
+  const halfL = isSUV ? 2.25 : isHatch ? 1.92 : 2.18;
+  const chassisY0 = isSUV ? 0.30 : 0.24;
+  const beltY = isSUV ? 0.94 : 0.78;
+  const roofY = isSUV ? 1.58 : isHatch ? 1.36 : 1.32;
+  const roofCol = bodyCol.clone().multiplyScalar(1.06);
+  const glassCol = new THREE.Color(0x283642);
+  const tireCol = new THREE.Color(0x222428);
+  const rimCol = new THREE.Color(0xbcc0c6);
+  const bumperCol = new THREE.Color(0x2e3136);
+  const headLight = new THREE.Color(0xf7f5e8);
+  const tailLight = new THREE.Color(0xc8322c);
+
+  // Subtle dark contact shadow pad under the car
+  buckets.asphalt.wallBox(e, n, tE, tN, 0.032, 0.04, halfW + 0.08, -(halfL + 0.08), halfL + 0.08, new THREE.Color(0x3a3c40));
+
+  // Main lower body + subtle dark bumpers
+  buckets.car.wallBox(e, n, tE, tN, chassisY0, beltY, halfW, -halfL, halfL, bodyCol, roofCol);
+  buckets.trim.wallBox(e, n, tE, tN, chassisY0 - 0.04, chassisY0 + 0.20, halfW + 0.02, halfL - 0.14, halfL + 0.04, bumperCol);
+  buckets.trim.wallBox(e, n, tE, tN, chassisY0 - 0.04, chassisY0 + 0.20, halfW + 0.02, -(halfL + 0.04), -(halfL - 0.14), bumperCol);
+
+  // Upper greenhouse cabin (inset slightly from hood & trunk)
+  const cabBack = isSUV ? -halfL + 0.22 : isHatch ? -halfL + 0.26 : -halfL + 0.62;
+  const cabFront = isSUV ? halfL - 0.95 : halfL - 0.92;
+  const cabHalfW = halfW - 0.11;
+  buckets.glass.wallBox(e, n, tE, tN, beltY - 0.02, roofY - 0.08, cabHalfW, cabBack, cabFront, glassCol);
+  // Roof cap
+  buckets.car.wallBox(e, n, tE, tN, roofY - 0.09, roofY, cabHalfW - 0.02, cabBack + 0.08, cabFront - 0.08, roofCol, roofCol);
+
+  // Headlights (front) & taillights (rear)
+  for (const side of [-1, 1]) {
+    const lx = side * (halfW - 0.24);
+    buckets.glow.wallBox(e + lx * tE, n + lx * tN, tE, tN, beltY - 0.26, beltY - 0.10, 0.18, halfL - 0.02, halfL + 0.03, headLight);
+    buckets.trim.wallBox(e + lx * tE, n + lx * tN, tE, tN, beltY - 0.26, beltY - 0.10, 0.20, -(halfL + 0.03), -(halfL - 0.02), tailLight);
+  }
+
+  // 4 tires + hubcaps
+  const wheelY = isSUV ? 0.34 : 0.29;
+  const wheelX = halfW - 0.06;
+  const wheelFront = halfL - 0.68;
+  const wheelRear = -(halfL - 0.68);
+  for (const wy of [wheelFront, wheelRear]) {
+    for (const side of [-1, 1]) {
+      const we = e + side * wheelX * tE + wy * fE;
+      const wn = n + side * wheelX * tN + wy * fN;
+      buckets.trim.wallBox(we, wn, tE, tN, 0.03, wheelY * 2, 0.12, -wheelY, wheelY, tireCol);
+      buckets.trim.wallBox(we + side * 0.05 * tE, wn + side * 0.05 * tN, tE, tN, wheelY * 0.55, wheelY * 1.45, 0.09, -wheelY * 0.45, wheelY * 0.45, rimCol);
+    }
+  }
+}
+
+/**
+ * Render all UWP parking lots with curbed gray asphalt pads, yellow/white painted stall lines,
+ * concrete wheel stops, accessible blue bays, and stylized low-poly parked cars!
+ */
+function buildUWPParking(
+  world: WorldData,
+  uwpLots: ParkingLot[],
+  nearBuildings: Building[],
+  nearRoads: Path[],
+  buckets: UWPBuckets,
+): void {
+  const rand = rng(202505);
+  const asphaltCol = new THREE.Color(0x65686d);
+  const curbCol = new THREE.Color(0xcfcbc2);
+  const yellowLine = new THREE.Color(0xe5c349);
+  const whiteLine = new THREE.Color(0xeeece4);
+  const blueBay = new THREE.Color(0x2f74c0);
+  const stopCol = new THREE.Color(0xd0ccc3);
+
+  const carPalette = [
+    new THREE.Color(0x32373e), // dark charcoal (like SUV in final_step_92.png)
+    new THREE.Color(0x4b5868), // slate blue-gray (like crossover in final_step_92.png)
+    new THREE.Color(0xd5d8dc), // metallic silver
+    new THREE.Color(0xedece6), // pearl white
+    new THREE.Color(0x1f2226), // obsidian black
+    new THREE.Color(0x8e2d2c), // deep crimson
+    new THREE.Color(0x2d4a6e), // midnight blue
+    new THREE.Color(0x3f5745), // dark forest green
+    new THREE.Color(0xa69b88), // warm champagne
+  ];
+  const carStyles: ("sedan" | "hatch" | "suv")[] = ["suv", "sedan", "hatch", "suv", "sedan"];
+
+  const parkedCars: Vec2[] = [];
+
+  for (let li = 0; li < uwpLots.length; li++) {
+    const lot = uwpLots[li];
+    const ring = lot.footprint;
+    const holes = lot.holes ?? [];
+
+    // 1. Asphalt pad + raised concrete perimeter curb
+    addFlatCap(buckets.asphalt, ring, 0.025, asphaltCol, holes);
+    addPerimeterBand(buckets.trim, ring, 0, 0.11, 0.22, curbCol);
+
+    // Yellow stripes for central Seagram & Wilmot west lots (Street View match), white on smaller bays
+    const stripeCol = li % 3 === 0 ? whiteLine : yellowLine;
+
+    // 2. Walk perimeter edges >= 6.5 m and paint perpendicular parking stalls inward
+    for (let i = 0; i < ring.length; i++) {
+      const [x1, y1] = ring[i], [x2, y2] = ring[(i + 1) % ring.length];
+      const dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy);
+      if (len < 6.5) continue;
+
+      const tE = dx / len, tN = dy / len;
+      // Ring is CCW, so inward normal is left normal: (-tN, tE)
+      const inE = -tN, inN = tE;
+      const stallW = 2.65;
+      const stallD = 4.9;
+      const count = Math.floor((len - 1.6) / stallW);
+      if (count < 2) continue;
+
+      // Paint stall stripes & place cars for stalls whose interior stays inside the lot and clear of drive aisles/buildings
+      const startOff = (len - count * stallW) * 0.5;
+      let drewAnyOnEdge = false;
+
+      for (let k = 0; k < count; k++) {
+        const sCenter = startOff + (k + 0.5) * stallW;
+        const cE = x1 + sCenter * tE + (stallD * 0.52) * inE;
+        const cN = y1 + sCenter * tN + (stallD * 0.52) * inN;
+        const deepE = x1 + sCenter * tE + (stallD + 0.4) * inE;
+        const deepN = y1 + sCenter * tN + (stallD + 0.4) * inN;
+
+        // Verify stall fits cleanly inside the lot polygon and doesn't overlap a building or road centerline
+        if (!pointInRing(cE, cN, ring) || !pointInRing(deepE, deepN, ring)) continue;
+        if (holes.some((h) => pointInRing(cE, cN, h))) continue;
+        if (nearBuildings.some((b) => pointInRing(cE, cN, b.footprint) || distToRing(cE, cN, b.footprint) < 1.8)) continue;
+        if (nearRoads.some((r) => (r.kind === "arterial" || r.kind === "road") && distToPolyline(cE, cN, r.points) < 6.2)) continue;
+        if (nearRoads.some((r) => r.kind === "service" && distToPolyline(cE, cN, r.points) < 3.4)) continue;
+
+        drewAnyOnEdge = true;
+
+        // Paint left stall divider line (wallBox: tangent=t, outward=-in -> use d from -stallD to -0.15)
+        const sLeft = startOff + k * stallW;
+        buckets.paint.wallBox(
+          x1 + sLeft * tE, y1 + sLeft * tN,
+          tE, tN,
+          0.030, 0.036,
+          0.055,
+          -stallD, -0.18,
+          stripeCol,
+        );
+        // Right boundary line on last stall
+        if (k === count - 1) {
+          const sRight = startOff + (k + 1) * stallW;
+          buckets.paint.wallBox(
+            x1 + sRight * tE, y1 + sRight * tN,
+            tE, tN,
+            0.030, 0.036,
+            0.055,
+            -stallD, -0.18,
+            stripeCol,
+          );
+        }
+
+        // Low concrete wheel stop near the curb
+        buckets.trim.wallBox(
+          x1 + sCenter * tE, y1 + sCenter * tN,
+          tE, tN,
+          0.025, 0.13,
+          0.85,
+          -0.88, -0.68,
+          stopCol,
+        );
+
+        // Occasional blue accessible stall marker (like Street View SW Waterloo / CMH!)
+        if (k === 0 && li % 3 === 1) {
+          buckets.paint.wallBox(
+            x1 + sCenter * tE, y1 + sCenter * tN,
+            tE, tN,
+            0.029, 0.035,
+            0.72,
+            -3.1, -1.6,
+            blueBay,
+          );
+        }
+
+        // Park a stylized low-poly car in ~26% of stalls (realistic sparse UWP occupancy, showing painted stalls clearly)
+        if (rand() < 0.26 && parkedCars.every(([pe, pn]) => Math.hypot(pe - cE, pn - cN) > 3.1)) {
+          parkedCars.push([cE, cN]);
+          const backedIn = rand() < 0.42;
+          const fE = backedIn ? inE : -inE;
+          const fN = backedIn ? inN : -inN;
+          const col = carPalette[Math.floor(rand() * carPalette.length)];
+          const style = carStyles[Math.floor(rand() * carStyles.length)];
+          addParkedCar(buckets, cE, cN, fE, fN, style, col);
+        }
+      }
+      void drewAnyOnEdge;
+    }
+  }
+  void world;
+}
+
+// ---------- 6. UWP Courtyards: Trees, Lamp Posts, Benches ----------
 
 function buildUWPProps(
-  world: WorldData,
   uwpBuildings: Building[],
+  nearBuildings: Building[],
+  nearPaths: Path[],
+  uwpLots: ParkingLot[],
   buckets: UWPBuckets,
 ): void {
   const rand = rng(772026);
 
-  // Collect nearby buildings & paths in UWP zone for strict clearance checks
-  const minE = 430, maxE = 840, minN = -130, maxN = 175;
-  const nearBuildings = world.buildings.filter((b) => {
-    const [cx, cy] = centroid(b.footprint);
-    return cx >= minE - 60 && cx <= maxE + 60 && cy >= minN - 60 && cy <= maxN + 60;
-  });
-  const nearPaths: Path[] = world.paths.filter((p) =>
-    p.points.some(([x, y]) => x >= minE - 30 && x <= maxE + 30 && y >= minN - 30 && y <= maxN + 30),
-  );
-
-  const isClear = (e: number, n: number, bldgClear: number, pathClear: number): boolean => {
+  const isClear = (e: number, n: number, bldgClear: number, pathClear: number, lotClear = 2.0): boolean => {
     for (const b of nearBuildings) {
       if (pointInRing(e, n, b.footprint) || distToRing(e, n, b.footprint) < bldgClear) return false;
     }
+    for (const lot of uwpLots) {
+      if (pointInRing(e, n, lot.footprint) || distToRing(e, n, lot.footprint) < lotClear) return false;
+    }
     for (const p of nearPaths) {
-      const clear = p.kind === "road" ? pathClear + 3.2 : pathClear;
+      const clear = p.kind === "arterial" ? pathClear + 6.8 : p.kind === "road" ? pathClear + 4.5 : p.kind === "service" ? pathClear + 3.0 : pathClear;
       if (distToPolyline(e, n, p.points) < clear) return false;
     }
     return true;
@@ -993,15 +1379,13 @@ function buildUWPProps(
     new THREE.Color(0x5a8644),
     new THREE.Color(0x3f6b35),
     new THREE.Color(0x6c9049),
-    new THREE.Color(0x8a8742), // subtle warm olive accent
+    new THREE.Color(0x8a8742),
   ];
 
   const placedTrees: Vec2[] = [];
-  const tryPlaceTree = (e: number, n: number, minTreeSpacing = 9.0): boolean => {
-    if (!isClear(e, n, 4.6, 2.8)) return false;
-    for (const [te, tn] of placedTrees) {
-      if (Math.hypot(e - te, n - tn) < minTreeSpacing) return false;
-    }
+  const tryPlaceTree = (e: number, n: number, minTreeSpacing = 8.8): boolean => {
+    if (!isClear(e, n, 4.5, 2.5, 2.4)) return false;
+    if (placedTrees.some(([te, tn]) => Math.hypot(e - te, n - tn) < minTreeSpacing)) return false;
     placedTrees.push([e, n]);
 
     const scale = 0.85 + rand() * 0.55;
@@ -1009,7 +1393,6 @@ function buildUWPProps(
     buckets.trim.prism(e, n, 0, trunkH, 0.22 * scale, 0.14 * scale, 6, trunkCol, false);
 
     const baseCol = foliagePalette[Math.floor(rand() * foliagePalette.length)];
-    // Multi-cluster Stanford-style painterly low-poly canopy
     const rMain = 2.4 * scale;
     buckets.foliage.canopyBlob(e, trunkH + rMain * 0.85, n, rMain, rMain * 0.82, rMain, baseCol);
     const subCount = 2 + Math.floor(rand() * 2);
@@ -1028,73 +1411,72 @@ function buildUWPProps(
     return true;
   };
 
-  // 1. Seed trees inside each of the 4 UWP Court courtyards + central UWP green quad + CMH perimeter
   const courtZones: { c: Vec2; radius: number; target: number }[] = [];
   for (const b of uwpBuildings) {
     if (COURT_IDS.has(b.id)) courtZones.push({ c: centroid(b.footprint), radius: 34, target: 11 });
   }
-  // Central green lawn east of Beck Hall (visible as the green square in the UWP map!) + CMH green
   courtZones.push({ c: [705, 58], radius: 28, target: 12 });
-  courtZones.push({ c: [615, -18], radius: 36, target: 10 });
-  courtZones.push({ c: [535, -35], radius: 38, target: 10 });
+  courtZones.push({ c: [615, -18], radius: 34, target: 9 });
+  courtZones.push({ c: [535, -35], radius: 36, target: 9 });
 
   for (const zone of courtZones) {
     let placed = 0;
     for (let tries = 0; tries < 140 && placed < zone.target; tries++) {
       const ang = rand() * Math.PI * 2;
       const rad = Math.sqrt(rand()) * zone.radius;
-      if (tryPlaceTree(zone.c[0] + Math.cos(ang) * rad, zone.c[1] + Math.sin(ang) * rad, 8.5)) {
-        placed++;
-      }
+      if (tryPlaceTree(zone.c[0] + Math.cos(ang) * rad, zone.c[1] + Math.sin(ang) * rad, 8.5)) placed++;
     }
   }
 
-  // 2. Campus lamp posts & benches along UWP footways
-  const poleCol = new THREE.Color(0x2f3439);
+  // Tall black campus pole lights on cylindrical concrete bases (matches final_step_92.png!) + benches
+  const poleCol = new THREE.Color(0x282c31);
+  const baseCol = new THREE.Color(0xc9c6be);
   const warmGlow = new THREE.Color(0xfff0be);
   const woodCol = new THREE.Color(0x8e6140);
   const placedLamps: Vec2[] = [];
   const placedBenches: Vec2[] = [];
 
   for (const p of nearPaths) {
-    if (p.kind !== "footway") continue;
+    if (p.kind !== "footway" && p.kind !== "sidewalk") continue;
     for (let i = 0; i < p.points.length - 1; i++) {
       const [x1, y1] = p.points[i], [x2, y2] = p.points[i + 1];
       const dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy);
       if (len < 6) continue;
       const midE = (x1 + x2) * 0.5, midN = (y1 + y2) * 0.5;
-      if (midE < minE + 25 || midE > maxE - 25 || midN < minN + 20 || midN > maxN - 20) continue;
+      if (midE < UWP_MIN_E + 15 || midE > UWP_MAX_E - 15 || midN < UWP_MIN_N + 15 || midN > UWP_MAX_N - 15) continue;
 
       const tE = dx / len, tN = dy / len;
       const nE = tN, nN = -tE;
       const side = i % 2 === 0 ? 1 : -1;
       const lx = midE + nE * 2.1 * side, ly = midN + nN * 2.1 * side;
 
-      // Lamp post every ~26 m
-      if (placedLamps.every(([e, n]) => Math.hypot(e - lx, n - ly) > 24) && isClear(lx, ly, 2.2, 1.5)) {
+      if (placedLamps.every(([e, n]) => Math.hypot(e - lx, n - ly) > 24) && isClear(lx, ly, 2.2, 1.4, 0.8)) {
         placedLamps.push([lx, ly]);
-        buckets.trim.prism(lx, ly, 0, 3.7, 0.08, 0.055, 6, poleCol, false);
-        buckets.trim.prism(lx, ly, 0, 0.45, 0.14, 0.11, 6, poleCol, true);
-        buckets.glow.prism(lx, ly, 3.65, 3.92, 0.16, 0.18, 6, warmGlow, true);
-        buckets.trim.prism(lx, ly, 3.92, 4.04, 0.34, 0.14, 6, poleCol, true);
+        // Cylindrical concrete base + black pole + modern arm fixture (matches Street View)
+        buckets.trim.prism(lx, ly, 0, 0.72, 0.24, 0.22, 8, baseCol, true);
+        buckets.trim.prism(lx, ly, 0.72, 4.6, 0.085, 0.065, 6, poleCol, false);
+        const armA = Math.min(0, 0.65 * side), armB = Math.max(0, 0.65 * side);
+        const glowA = Math.min(0.30 * side, 0.62 * side), glowB = Math.max(0.30 * side, 0.62 * side);
+        buckets.trim.wallBox(lx, ly, tE, tN, 4.48, 4.62, 0.14, armA, armB, poleCol);
+        buckets.glow.wallBox(lx, ly, tE, tN, 4.44, 4.50, 0.12, glowA, glowB, warmGlow);
       }
 
-      // Wooden bench beside courtyard walkways every ~34 m
-      const bx = midE - nE * 2.2 * side, by = midN - nN * 2.2 * side;
-      if (placedBenches.every(([e, n]) => Math.hypot(e - bx, n - by) > 32) && isClear(bx, by, 2.4, 1.5)) {
-        placedBenches.push([bx, by]);
-        // Seat & backrest aligned along the walkway
-        buckets.trim.wallBox(bx, by, tE, tN, 0.42, 0.50, 0.85, -0.24, 0.24, woodCol);
-        buckets.trim.wallBox(bx, by, tE, tN, 0.54, 0.86, 0.85, -0.24 * side - 0.04, -0.24 * side + 0.04, woodCol);
-        for (const s of [-0.68, 0.68]) {
-          buckets.trim.wallBox(bx + s * tE, by + s * tN, tE, tN, 0, 0.44, 0.06, -0.22, 0.22, poleCol);
+      if (p.kind === "footway") {
+        const bx = midE - nE * 2.2 * side, by = midN - nN * 2.2 * side;
+        if (placedBenches.every(([e, n]) => Math.hypot(e - bx, n - by) > 32) && isClear(bx, by, 2.4, 1.5, 1.8)) {
+          placedBenches.push([bx, by]);
+          buckets.trim.wallBox(bx, by, tE, tN, 0.42, 0.50, 0.85, -0.24, 0.24, woodCol);
+          buckets.trim.wallBox(bx, by, tE, tN, 0.54, 0.86, 0.85, -0.24 * side - 0.04, -0.24 * side + 0.04, woodCol);
+          for (const s of [-0.68, 0.68]) {
+            buckets.trim.wallBox(bx + s * tE, by + s * tN, tE, tN, 0, 0.44, 0.06, -0.22, 0.22, poleCol);
+          }
         }
       }
     }
   }
 }
 
-// ---------- Subtle procedural materials for UWP masonry & panels ----------
+// ---------- Subtle procedural materials ----------
 
 function createSubtleBrickTexture(aniso: number): THREE.CanvasTexture {
   const S = 256;
@@ -1103,19 +1485,46 @@ function createSubtleBrickTexture(aniso: number): THREE.CanvasTexture {
   const g = c.getContext("2d")!;
   const rand = rng(1970);
 
-  // Neutral-light brick pattern so vertex colors control the warm brick hue cleanly
-  g.fillStyle = "#cfc8be";
+  g.fillStyle = "#cbc3b8";
   g.fillRect(0, 0, S, S);
   const rows = 24, cols = 8;
   const bh = S / rows, bw = S / cols;
   for (let r = 0; r < rows; r++) {
     const off = (r % 2) * (bw * 0.5);
     for (let col = -1; col <= cols; col++) {
-      const v = Math.round(234 + (rand() - 0.5) * 26);
+      const v = Math.round(234 + (rand() - 0.5) * 28);
       g.fillStyle = `rgb(${v},${v - 4},${v - 8})`;
       g.fillRect(col * bw + off + 1.2, r * bh + 1.2, bw - 2.4, bh - 2.4);
     }
   }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = Math.min(aniso, 8);
+  return tex;
+}
+
+/** Vertical ribbed metal/composite siding texture (exact match to UWP Courts & Beck/Eby spandrels). */
+function createVerticalRibbedSidingTexture(aniso: number): THREE.CanvasTexture {
+  const S = 256;
+  const c = document.createElement("canvas");
+  c.width = c.height = S;
+  const g = c.getContext("2d")!;
+  g.fillStyle = "#efefef";
+  g.fillRect(0, 0, S, S);
+
+  const rib = 12;
+  for (let x = 0; x < S; x += rib) {
+    g.fillStyle = "rgba(255,255,255,0.22)";
+    g.fillRect(x, 0, 3, S);
+    g.fillStyle = "rgba(65,58,48,0.16)";
+    g.fillRect(x + 5, 0, 3, S);
+  }
+  // Subtle horizontal panel seam
+  g.fillStyle = "rgba(65,58,48,0.12)";
+  g.fillRect(0, 0, S, 2);
+  g.fillRect(0, S / 2, S, 2);
+
   const tex = new THREE.CanvasTexture(c);
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -1130,15 +1539,15 @@ function createSubtlePanelTexture(aniso: number): THREE.CanvasTexture {
   const g = c.getContext("2d")!;
   const rand = rng(2017);
 
-  g.fillStyle = "#e8e8e8";
+  g.fillStyle = "#ececec";
   g.fillRect(0, 0, S, S);
   const step = 64;
   for (let y = 0; y < S; y += step) {
     for (let x = 0; x < S; x += step) {
-      const v = Math.round(240 + (rand() - 0.5) * 14);
+      const v = Math.round(242 + (rand() - 0.5) * 12);
       g.fillStyle = `rgb(${v},${v},${v})`;
       g.fillRect(x + 1, y + 1, step - 2, step - 2);
-      g.strokeStyle = "rgba(80, 84, 90, 0.22)";
+      g.strokeStyle = "rgba(75, 80, 86, 0.20)";
       g.lineWidth = 2;
       g.strokeRect(x + 1, y + 1, step - 2, step - 2);
     }
@@ -1160,7 +1569,6 @@ function createGlassSheenTexture(aniso: number): THREE.CanvasTexture {
   grad.addColorStop(1, "#a6bccf");
   g.fillStyle = grad;
   g.fillRect(0, 0, S, S);
-  // Crisp diagonal sky reflection band
   g.fillStyle = "rgba(255, 255, 255, 0.26)";
   g.beginPath();
   g.moveTo(-20, S * 0.78);
@@ -1180,19 +1588,39 @@ function createGlassSheenTexture(aniso: number): THREE.CanvasTexture {
 export function buildUWPLandmarks(
   world: WorldData,
   maxAnisotropy = 8,
-): { group: THREE.Group; handledIds: Set<string> } {
-  const handledIds = new Set<string>(Object.values(UWP_IDS));
+): { group: THREE.Group; handledIds: Set<string>; handledParkingIds: Set<string> } {
+  const wantedIds = new Set<string>(Object.values(UWP_IDS));
   const byId = new Map<string, Building>();
   for (const b of world.buildings) {
-    if (handledIds.has(b.id)) byId.set(b.id, b);
+    if (wantedIds.has(b.id)) byId.set(b.id, b);
   }
+
+  const nearBuildings = world.buildings.filter((b) => {
+    const [cx, cy] = centroid(b.footprint);
+    return cx >= UWP_MIN_E - 60 && cx <= UWP_MAX_E + 60 && cy >= UWP_MIN_N - 60 && cy <= UWP_MAX_N + 60;
+  });
+  const nearPaths = world.paths.filter((p) =>
+    p.points.some(([x, y]) => x >= UWP_MIN_E - 30 && x <= UWP_MAX_E + 30 && y >= UWP_MIN_N - 30 && y <= UWP_MAX_N + 30),
+  );
+  const nearFootways = nearPaths.filter((p) => p.kind === "footway" || p.kind === "sidewalk");
+  const uwpEntrances = (world.entrances ?? []).filter(
+    (e) => e.pos[0] >= UWP_MIN_E && e.pos[0] <= UWP_MAX_E && e.pos[1] >= UWP_MIN_N && e.pos[1] <= UWP_MAX_N,
+  );
+  const uwpLots = (world.parking ?? []).filter((lot) => {
+    const [cx, cy] = centroid(lot.footprint);
+    return cx >= UWP_MIN_E && cx <= UWP_MAX_E && cy >= UWP_MIN_N && cy <= UWP_MAX_N;
+  });
 
   const buckets: UWPBuckets = {
     brick: new Accum(),
+    siding: new Accum(),
     panel: new Accum(),
     trim: new Accum(),
     glass: new Accum(),
     roof: new Accum(),
+    asphalt: new Accum(),
+    paint: new Accum(),
+    car: new Accum(),
     foliage: new Accum(),
     glow: new Accum(),
   };
@@ -1200,24 +1628,24 @@ export function buildUWPLandmarks(
   signs.name = "uwp-signs";
 
   const cmh = byId.get(UWP_IDS.cmh);
-  if (cmh) buildCMH(cmh, buckets, signs, maxAnisotropy);
+  if (cmh) buildCMH(cmh, uwpEntrances, buckets, signs, maxAnisotropy);
 
   const eby = byId.get(UWP_IDS.eby);
-  if (eby) buildTowerHall(eby, "EBY HALL", [633, 23], buckets, signs, maxAnisotropy);
+  if (eby) buildTowerHall(eby, "EH", "EBY HALL", [[625, 30], [580, 15]], buckets, signs, maxAnisotropy);
 
   const beck = byId.get(UWP_IDS.beck);
-  if (beck) buildTowerHall(beck, "BECK HALL", [633, 23], buckets, signs, maxAnisotropy);
+  if (beck) buildTowerHall(beck, "BH", "BECK HALL", [[690, 5], [645, 25]], buckets, signs, maxAnisotropy);
 
   const commons = byId.get(UWP_IDS.grandCommons);
   if (commons) buildGrandCommons(commons, buckets, signs, maxAnisotropy);
 
-  const courtOrder = [UWP_IDS.wilmot, UWP_IDS.wellesley, UWP_IDS.waterloo, UWP_IDS.woolwich];
-  courtOrder.forEach((id, idx) => {
+  for (const id of [UWP_IDS.wilmot, UWP_IDS.wellesley, UWP_IDS.waterloo, UWP_IDS.woolwich]) {
     const court = byId.get(id);
-    if (court) buildUWPCourt(court, idx, buckets, signs, maxAnisotropy);
-  });
+    if (court) buildUWPCourt(court, uwpEntrances, nearFootways, buckets, signs, maxAnisotropy);
+  }
 
-  buildUWPProps(world, [...byId.values()], buckets);
+  buildUWPParking(world, uwpLots, nearBuildings, nearPaths, buckets);
+  buildUWPProps([...byId.values()], nearBuildings, nearPaths, uwpLots, buckets);
 
   const group = new THREE.Group();
   group.name = "uwp-dorms-district";
@@ -1228,10 +1656,16 @@ export function buildUWPLandmarks(
       roughness: 0.92,
       vertexColors: true,
     }),
+    siding: new THREE.MeshStandardMaterial({
+      map: createVerticalRibbedSidingTexture(maxAnisotropy),
+      roughness: 0.85,
+      metalness: 0.05,
+      vertexColors: true,
+    }),
     panel: new THREE.MeshStandardMaterial({
       map: createSubtlePanelTexture(maxAnisotropy),
       roughness: 0.82,
-      metalness: 0.06,
+      metalness: 0.08,
       vertexColors: true,
     }),
     trim: new THREE.MeshStandardMaterial({
@@ -1247,6 +1681,25 @@ export function buildUWPLandmarks(
     }),
     roof: new THREE.MeshStandardMaterial({
       roughness: 0.95,
+      vertexColors: true,
+    }),
+    asphalt: new THREE.MeshStandardMaterial({
+      roughness: 0.96,
+      vertexColors: true,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    }),
+    paint: new THREE.MeshStandardMaterial({
+      roughness: 0.84,
+      vertexColors: true,
+      polygonOffset: true,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -4,
+    }),
+    car: new THREE.MeshStandardMaterial({
+      roughness: 0.34,
+      metalness: 0.28,
       vertexColors: true,
     }),
     foliage: new THREE.MeshStandardMaterial({
@@ -1267,12 +1720,15 @@ export function buildUWPLandmarks(
     if (!geo) continue;
     const mesh = new THREE.Mesh(geo, mats[key]);
     mesh.name = `uwp-${key}`;
-    mesh.castShadow = key !== "glow";
+    mesh.castShadow = key !== "glow" && key !== "asphalt" && key !== "paint";
     mesh.receiveShadow = true;
     group.add(mesh);
   }
   group.add(signs);
 
-  // Only return IDs that actually existed in world.json
-  return { group, handledIds: new Set(byId.keys()) };
+  return {
+    group,
+    handledIds: new Set(byId.keys()),
+    handledParkingIds: new Set(uwpLots.map((l) => l.id)),
+  };
 }

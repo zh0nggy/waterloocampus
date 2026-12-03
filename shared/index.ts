@@ -61,15 +61,43 @@ export interface Building extends BuildingStyle {
   parts?: BuildingPart[];
 }
 
+export type PathKind =
+  | "road"
+  | "arterial"
+  | "service"
+  | "footway"
+  | "sidewalk"
+  | "crossing"
+  | "cycleway";
+
 export interface Path {
-  kind: "footway" | "road";
+  kind: PathKind;
   points: Vec2[];
+  /** Optional street name (e.g. "University Avenue West", "Seagram Drive"). */
+  name?: string;
+}
+
+export interface ParkingLot {
+  id: string;
+  /** Outer ring, counter-clockwise, first point not repeated. */
+  footprint: Vec2[];
+  /** Optional interior curbed islands (clockwise rings). */
+  holes?: Vec2[][];
+}
+
+export interface Entrance {
+  /** Local campus coords [east, north] in metres. */
+  pos: Vec2;
+  /** OSM entrance value ("main", "yes", "staircase", etc.). */
+  kind: string;
 }
 
 export interface WorldData {
   origin: { lat: number; lon: number };
   buildings: Building[];
   paths: Path[];
+  parking?: ParkingLot[];
+  entrances?: Entrance[];
 }
 
 /** What a player broadcasts each network tick. x/z are Three.js world coords (z = -north). */

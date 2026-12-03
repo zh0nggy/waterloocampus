@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import type { Building, BuildingPart, Path, RoofShape, Vec2, WorldData } from "@wc/shared";
+import type { Building, BuildingPart, ParkingLot, Path, PathKind, RoofShape, Vec2, WorldData } from "@wc/shared";
 import {
   createBuildingMaterials,
   FACADE_TILE_H,
@@ -22,10 +22,26 @@ const PLINTH_OFFSET = 0.09;
 const PARAPET_HEIGHT = 0.42;
 const PARAPET_WIDTH = 0.32;
 
-const PATH_STYLE = {
-  footway: { width: 2.6, color: 0xd9d2c3, y: 0.03 },
-  road: { width: 7, color: 0x5b5d60, y: 0.02 },
-} as const;
+const PATH_STYLE: Record<
+  PathKind,
+  {
+    width: number;
+    color: number;
+    y: number;
+    curbW?: number;
+    curbH?: number;
+    skirt?: boolean;
+    offset: number;
+  }
+> = {
+  arterial: { width: 12.4, color: 0x4b4f56, y: 0.02, curbW: 0.30, curbH: 0.11, offset: -1 },
+  road: { width: 8.0, color: 0x54585f, y: 0.024, curbW: 0.26, curbH: 0.10, offset: -1 },
+  service: { width: 5.2, color: 0x676a6f, y: 0.028, curbW: 0.20, curbH: 0.07, offset: -1 },
+  cycleway: { width: 2.8, color: 0x5d666c, y: 0.045, offset: -2 },
+  footway: { width: 2.1, color: 0xd9d5cb, y: 0.07, skirt: true, offset: -3 },
+  sidewalk: { width: 2.0, color: 0xe2e0d9, y: 0.09, skirt: true, offset: -4 },
+  crossing: { width: 3.2, color: 0xefeee8, y: 0.042, offset: -5 },
+};
 
 export async function loadWorld(url: string): Promise<WorldData> {
   const res = await fetch(url);
@@ -605,43 +621,229 @@ function buildBuildings(buildings: Building[], maxAnisotropy: number, skipIds: S
   return group;
 }
 
-/** Flat ribbon along a polyline, one quad per segment. */
-function ribbon(points: Vec2[], width: number, y: number, out: number[]): void {
-  const hw = width / 2;
-  for (let i = 0; i < points.length - 1; i++) {
-    const [x1, n1] = points[i];
-    const [x2, n2] = points[i + 1];
-    const dx = x2 - x1, dn = n2 - n1;
-    const len = Math.hypot(dx, dn);
-    if (len < 0.01) continue;
-    // Perpendicular in (east, north), extended slightly so segment joints overlap.
-    const px = (-dn / len) * hw, pn = (dx / len) * hw;
-    const ex = (dx / len) * hw * 0.5, en = (dn / len) * hw * 0.5;
-    const a = [x1 - ex + px, n1 - en + pn], b = [x1 - ex - px, n1 - en - pn];
-    const c = [x2 + ex + px, n2 + en + pn], d = [x2 + ex - px, n2 + en - pn];
-    // Convert to world (x, y, -north); wind so the face points up.
-    for (const [e, n] of [a, b, c, c, b, d]) out.push(e, y, -n);
+/** Push a flat ribbon quad along a polyline segment into a `MeshAccumulator`. */
+function pushRibbonSegment(
+  acc: MeshAccumulator,
+  x1: number, n1: number,
+  x2: number, n2: number,
+  halfW: number,
+  y: number,
+  col: THREE.Color,
+  extend = 0.45,
+  lateralOffset = 0,
+): void {
+  const dx = x2 - x1, dn = n2 - n1;
+  const len = Math.hypot(dx, dn);
+  if (len < 0.05) return;
+  const tx = dx / len, tn = dn / len;
+  const px = -tn, pn = tx; // left perpendicular in (east, north)
+  const ex = tx * halfW * extend, en = tn * halfW * extend;
+  const ox = px * lateralOffset, on = pn * lateralOffset;
+
+  const a: [number, number, number] = [x1 - ex + ox + px * halfW, y, -(n1 - en + on + pn * halfW)];
+  const b: [number, number, number] = [x1 - ex + ox - px * halfW, y, -(n1 - en + on - pn * halfW)];
+  const c: [number, number, number] = [x2 + ex + ox - px * halfW, y, -(n2 + en + on - pn * halfW)];
+  const d: [number, number, number] = [x2 + ex + ox + px * halfW, y, -(n2 + en + on + pn * halfW)];
+  // Wind upward (+Y)
+  acc.pushFlatQuad(a, b, c, d, col);
+}
+
+/** Push a raised concrete curb or sidewalk edge skirt along one side of a segment. */
+function pushEdgeBar(
+  acc: MeshAccumulator,
+  x1: number, n1: number,
+  x2: number, n2: number,
+  lateralOffset: number,
+  barW: number,
+  y0: number,
+  y1: number,
+  col: THREE.Color,
+): void {
+  const dx = x2 - x1, dn = n2 - n1;
+  const len = Math.hypot(dx, dn);
+  if (len < 0.2) return;
+  const tx = dx / len, tn = dn / len;
+  const px = -tn, pn = tx;
+  const hw = barW * 0.5;
+  const p = (x: number, n: number, lat: number, y: number): [number, number, number] => [
+    x + px * lat,
+    y,
+    -(n + pn * lat),
+  ];
+  const topCol = col.clone().multiplyScalar(1.06);
+  const sideCol = col.clone().multiplyScalar(0.84);
+  const lOut = lateralOffset + hw, lIn = lateralOffset - hw;
+  // Top face (+Y)
+  acc.pushFlatQuad(p(x1, n1, lOut, y1), p(x1, n1, lIn, y1), p(x2, n2, lIn, y1), p(x2, n2, lOut, y1), topCol);
+  // Left & right vertical faces
+  acc.pushFlatQuad(p(x1, n1, lOut, y0), p(x1, n1, lOut, y1), p(x2, n2, lOut, y1), p(x2, n2, lOut, y0), sideCol);
+  acc.pushFlatQuad(p(x2, n2, lIn, y0), p(x2, n2, lIn, y1), p(x1, n1, lIn, y1), p(x1, n1, lIn, y0), sideCol);
+}
+
+/** Paint dashed or solid lane lines along a polyline segment. */
+function pushDashedStripe(
+  acc: MeshAccumulator,
+  x1: number, n1: number,
+  x2: number, n2: number,
+  lateralOffset: number,
+  width: number,
+  y: number,
+  dashLen: number,
+  gapLen: number,
+  col: THREE.Color,
+): void {
+  const dx = x2 - x1, dn = n2 - n1;
+  const len = Math.hypot(dx, dn);
+  if (len < 0.5) return;
+  const tx = dx / len, tn = dn / len;
+  if (gapLen <= 0) {
+    pushRibbonSegment(acc, x1, n1, x2, n2, width * 0.5, y, col, 0, lateralOffset);
+    return;
+  }
+  const period = dashLen + gapLen;
+  for (let d = 0.4; d < len - 0.4; d += period) {
+    const dEnd = Math.min(len - 0.2, d + dashLen);
+    if (dEnd - d < 0.3) break;
+    pushRibbonSegment(acc, x1 + tx * d, n1 + tn * d, x1 + tx * dEnd, n1 + tn * dEnd, width * 0.5, y, col, 0, lateralOffset);
   }
 }
 
 function buildPaths(paths: Path[]): THREE.Group {
   const group = new THREE.Group();
-  for (const kind of ["road", "footway"] as const) {
-    const style = PATH_STYLE[kind];
-    const verts: number[] = [];
-    for (const p of paths) if (p.kind === kind) ribbon(p.points, style.width, style.y, verts);
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute("position", new THREE.Float32BufferAttribute(verts, 3));
-    geo.computeVertexNormals();
+  group.name = "campus-roads-and-sidewalks";
+
+  const surfaceAcc = new MeshAccumulator();
+  const curbAcc = new MeshAccumulator();
+  const markingAcc = new MeshAccumulator();
+
+  const curbCol = new THREE.Color(0xcbc7be);
+  const sidewalkEdgeCol = new THREE.Color(0xc5c1b8);
+  const jointCol = new THREE.Color(0xbdb9b0);
+  const yellowPaint = new THREE.Color(0xe5c247);
+  const whitePaint = new THREE.Color(0xf0efe9);
+
+  for (const p of paths) {
+    const style = PATH_STYLE[p.kind] ?? PATH_STYLE.footway;
+    const surfCol = new THREE.Color(style.color);
+    const hw = style.width * 0.5;
+
+    for (let i = 0; i < p.points.length - 1; i++) {
+      const [x1, n1] = p.points[i];
+      const [x2, n2] = p.points[i + 1];
+      const len = Math.hypot(x2 - x1, n2 - n1);
+      if (len < 0.05) continue;
+
+      if (p.kind === "crossing") {
+        // Painted white zebra crosswalk bars perpendicular to crossing path
+        const tx = (x2 - x1) / len, tn = (n2 - n1) / len;
+        const px = -tn, pn = tx;
+        const barW = 0.45, step = 0.95;
+        for (let d = 0.6; d < len - 0.5; d += step) {
+          const cx = x1 + tx * d, cn = n1 + tn * d;
+          pushRibbonSegment(
+            markingAcc,
+            cx - px * 1.45, cn - pn * 1.45,
+            cx + px * 1.45, cn + pn * 1.45,
+            barW * 0.5, style.y, whitePaint, 0,
+          );
+        }
+        continue;
+      }
+
+      // Road / sidewalk / walkway surface
+      pushRibbonSegment(surfaceAcc, x1, n1, x2, n2, hw, style.y, surfCol, p.kind === "sidewalk" ? 0.25 : 0.45);
+
+      // Raised concrete curbs separating asphalt roads from boulevards/sidewalks
+      if (style.curbW && style.curbH && len >= 1.0) {
+        const cLat = hw + style.curbW * 0.5;
+        pushEdgeBar(curbAcc, x1, n1, x2, n2, cLat, style.curbW, 0, style.curbH, curbCol);
+        pushEdgeBar(curbAcc, x1, n1, x2, n2, -cLat, style.curbW, 0, style.curbH, curbCol);
+      }
+
+      // Elevated concrete sidewalk/footway edge skirt + crisp slab expansion joints
+      if (style.skirt && len >= 0.8) {
+        pushEdgeBar(curbAcc, x1, n1, x2, n2, hw, 0.08, 0, style.y, sidewalkEdgeCol);
+        pushEdgeBar(curbAcc, x1, n1, x2, n2, -hw, 0.08, 0, style.y, sidewalkEdgeCol);
+        if (p.kind === "sidewalk") {
+          const tx = (x2 - x1) / len, tn = (n2 - n1) / len;
+          const px = -tn, pn = tx;
+          for (let d = 1.8; d < len - 0.4; d += 1.8) {
+            const cx = x1 + tx * d, cn = n1 + tn * d;
+            pushRibbonSegment(
+              markingAcc,
+              cx - px * (hw - 0.05), cn - pn * (hw - 0.05),
+              cx + px * (hw - 0.05), cn + pn * (hw - 0.05),
+              0.025, style.y + 0.006, jointCol, 0,
+            );
+          }
+        }
+      }
+
+      // Painted road markings (University Ave W arterial, Seagram Dr / Ring Rd local roads, cycleways)
+      if (p.kind === "arterial") {
+        // Double yellow centerline + dashed white lane lines + solid white edge lines
+        pushDashedStripe(markingAcc, x1, n1, x2, n2, -0.14, 0.12, style.y + 0.015, 0, 0, yellowPaint);
+        pushDashedStripe(markingAcc, x1, n1, x2, n2, 0.14, 0.12, style.y + 0.015, 0, 0, yellowPaint);
+        pushDashedStripe(markingAcc, x1, n1, x2, n2, 3.1, 0.12, style.y + 0.015, 3.0, 4.5, whitePaint);
+        pushDashedStripe(markingAcc, x1, n1, x2, n2, -3.1, 0.12, style.y + 0.015, 3.0, 4.5, whitePaint);
+        pushDashedStripe(markingAcc, x1, n1, x2, n2, hw - 0.35, 0.12, style.y + 0.015, 0, 0, whitePaint);
+        pushDashedStripe(markingAcc, x1, n1, x2, n2, -(hw - 0.35), 0.12, style.y + 0.015, 0, 0, whitePaint);
+      } else if (p.kind === "road") {
+        // Yellow centerline + white edge lines (matches Seagram Dr Street View)
+        pushDashedStripe(markingAcc, x1, n1, x2, n2, 0, 0.12, style.y + 0.014, 3.2, 3.2, yellowPaint);
+        pushDashedStripe(markingAcc, x1, n1, x2, n2, hw - 0.30, 0.11, style.y + 0.014, 0, 0, whitePaint);
+        pushDashedStripe(markingAcc, x1, n1, x2, n2, -(hw - 0.30), 0.11, style.y + 0.014, 0, 0, whitePaint);
+      } else if (p.kind === "cycleway") {
+        pushDashedStripe(markingAcc, x1, n1, x2, n2, 0, 0.08, style.y + 0.01, 2.0, 2.8, whitePaint);
+      }
+    }
+  }
+
+  const add = (acc: MeshAccumulator, name: string, roughness: number, polyOffset: number) => {
+    const geo = acc.toGeometry();
+    if (!geo) return;
     const mat = new THREE.MeshStandardMaterial({
-      color: style.color, roughness: 1, side: THREE.DoubleSide,
-      polygonOffset: true, polygonOffsetFactor: kind === "footway" ? -2 : -1, polygonOffsetUnits: -1,
+      vertexColors: true,
+      roughness,
+      polygonOffset: true,
+      polygonOffsetFactor: polyOffset,
+      polygonOffsetUnits: polyOffset,
     });
     const mesh = new THREE.Mesh(geo, mat);
+    mesh.name = name;
     mesh.receiveShadow = true;
     group.add(mesh);
-  }
+  };
+
+  add(surfaceAcc, "paths-surfaces", 0.96, -1);
+  add(curbAcc, "paths-curbs", 0.9, -2);
+  add(markingAcc, "paths-markings", 0.85, -4);
   return group;
+}
+
+/** Generic campus parking lots (non-UWP lots; UWP lots get full stalls + parked cars in landmarks/uwp.ts). */
+function buildParkingLots(lots: ParkingLot[], skipIds: Set<string>): THREE.Mesh | null {
+  const acc = new MeshAccumulator();
+  const asphalt = new THREE.Color(0x63666b);
+  for (const lot of lots) {
+    if (skipIds.has(lot.id)) continue;
+    addCap(acc, lot.footprint, lot.holes ?? [], () => 0.022, true, asphalt);
+  }
+  const geo = acc.toGeometry();
+  if (!geo) return null;
+  const mesh = new THREE.Mesh(
+    geo,
+    new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.96,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    }),
+  );
+  mesh.name = "campus-parking-lots";
+  mesh.receiveShadow = true;
+  return mesh;
 }
 
 export function buildScene(scene: THREE.Scene, world: WorldData, maxAnisotropy = 8): void {
@@ -662,6 +864,10 @@ export function buildScene(scene: THREE.Scene, world: WorldData, maxAnisotropy =
   scene.add(landmarks.group);
   scene.add(buildBuildings(world.buildings, maxAnisotropy, landmarks.handledIds));
   scene.add(buildPaths(world.paths));
+  if (world.parking?.length) {
+    const parkingMesh = buildParkingLots(world.parking, landmarks.handledParkingIds);
+    if (parkingMesh) scene.add(parkingMesh);
+  }
 }
 
 /** Sun whose shadow frustum follows the player, so shadows stay sharp near you. */

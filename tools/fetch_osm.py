@@ -106,6 +106,9 @@ def query() -> dict[str, Any]:
       relation["building:part"]["type"="multipolygon"]({s},{w},{n},{e});
       relation["type"="building"]({s},{w},{n},{e});
       way["highway"~"^(footway|path|pedestrian|cycleway|steps|service|residential|tertiary|secondary|primary|unclassified)$"]({s},{w},{n},{e});
+      way["amenity"="parking"]({s},{w},{n},{e});
+      relation["amenity"="parking"]["type"="multipolygon"]({s},{w},{n},{e});
+      node["entrance"]({s},{w},{n},{e});
     );
     out geom;
     """
@@ -527,11 +530,38 @@ def build_world(data: dict[str, Any]) -> dict[str, Any]:
     building_meta: list[tuple[str, tuple[float, float, float, float], float]] = []
     raw_parts: list[tuple[str, dict[str, Any]]] = []
     paths: list[dict[str, Any]] = []
+    parking: list[dict[str, Any]] = []
+    entrances: list[dict[str, Any]] = []
 
-    # 2. Extract building outlines, building:part polygons, and paths.
+    # 2. Extract building outlines, building:part polygons, paths, parking lots, and entrances.
     for el in elements:
         tags = el.get("tags", {})
         osm_key = f"{el['type'][0]}{el['id']}"
+
+        if el["type"] == "node" and "entrance" in tags:
+            ent_val = tags.get("entrance", "yes")
+            if ent_val != "no" and "lat" in el and "lon" in el:
+                entrances.append({
+                    "pos": to_local(el["lat"], el["lon"]),
+                    "kind": ent_val,
+                })
+            continue
+
+        if tags.get("amenity") == "parking" and el["type"] in ("way", "relation"):
+            if el["type"] == "relation" and tags.get("type") != "multipolygon":
+                continue
+            if tags.get("parking") in ("underground", "multi-storey"):
+                continue
+            polys = extract_polygons(el, min_area=25.0)
+            for i, (outer, holes) in enumerate(polys):
+                lot: dict[str, Any] = {
+                    "id": osm_key + (f"-{i}" if i else ""),
+                    "footprint": outer,
+                }
+                if holes:
+                    lot["holes"] = holes
+                parking.append(lot)
+            continue
 
         if "building" in tags and tags["building"] != "no" and el["type"] in ("way", "relation"):
             if el["type"] == "relation" and tags.get("type") != "multipolygon":
@@ -587,10 +617,27 @@ def build_world(data: dict[str, Any]) -> dict[str, Any]:
 
         elif "highway" in tags and el["type"] == "way":
             hw = tags["highway"]
-            kind = "footway" if hw in ("footway", "path", "pedestrian", "cycleway", "steps") else "road"
+            fw_sub = tags.get("footway", "")
+            if hw in ("primary", "secondary"):
+                kind = "arterial"
+            elif hw in ("tertiary", "residential", "unclassified"):
+                kind = "road"
+            elif hw == "service":
+                kind = "service"
+            elif hw == "cycleway":
+                kind = "cycleway"
+            elif fw_sub == "crossing":
+                kind = "crossing"
+            elif fw_sub == "sidewalk":
+                kind = "sidewalk"
+            else:
+                kind = "footway"
             pts = [to_local(p["lat"], p["lon"]) for p in el.get("geometry", [])]
             if len(pts) >= 2:
-                paths.append({"kind": kind, "points": pts})
+                path_obj: dict[str, Any] = {"kind": kind, "points": pts}
+                if tags.get("name"):
+                    path_obj["name"] = tags["name"]
+                paths.append(path_obj)
 
     # 3. Attach each building:part to its enclosing parent building (or emit standalone if outside all buildings, e.g. skybridges).
     outline_index: dict[str, list[int]] = {}
@@ -674,6 +721,8 @@ def build_world(data: dict[str, Any]) -> dict[str, Any]:
         "origin": {"lat": ORIGIN[0], "lon": ORIGIN[1]},
         "buildings": buildings,
         "paths": paths,
+        "parking": parking,
+        "entrances": entrances,
         "_stats": {
             "attached_buildings": len(attached_parts),
             "attached_parts": sum(len(v) for v in attached_parts.values()),
@@ -683,6 +732,8 @@ def build_world(data: dict[str, Any]) -> dict[str, Any]:
                 for b in buildings
             ),
             "overrides": n_overrides,
+            "parking": len(parking),
+            "entrances": len(entrances),
         },
     }
 
@@ -717,6 +768,7 @@ def main() -> None:
         f"{stats['attached_buildings']} multi-part buildings ({stats['attached_parts']} OSM parts), "
         f"{stats['standalone_parts']} standalone parts, {skybridges} elevated spans, "
         f"{stats['holes']} courtyard holes, {stats['overrides']} overrides, "
+        f"{stats['parking']} parking lots, {stats['entrances']} entrances, "
         f"{len(world['paths'])} paths"
     )
 

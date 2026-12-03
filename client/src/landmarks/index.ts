@@ -6,20 +6,24 @@ export interface LandmarkBuildResult {
   group: THREE.Group;
   /** Building IDs replaced by bespoke 3D landmarks (skipped by generic extrusion). */
   handledIds: Set<string>;
+  /** Parking lot IDs rendered with detailed stalls/cars by a landmark district. */
+  handledParkingIds: Set<string>;
 }
 
 /**
- * Build all hand-crafted procedural Waterloo landmark districts and return the set of
- * OSM building IDs they replace so `world.ts` skips generic extrusion for them.
+ * Build all hand-crafted procedural Waterloo landmark districts and return the sets of
+ * OSM building & parking IDs they replace so `world.ts` skips generic rendering for them.
  */
 export function buildLandmarks(world: WorldData, maxAnisotropy = 8): LandmarkBuildResult {
   const group = new THREE.Group();
   group.name = "campus-landmarks";
   const handledIds = new Set<string>();
+  const handledParkingIds = new Set<string>();
 
   const uwp = buildUWPLandmarks(world, maxAnisotropy);
   group.add(uwp.group);
   for (const id of uwp.handledIds) handledIds.add(id);
+  for (const id of uwp.handledParkingIds) handledParkingIds.add(id);
 
-  return { group, handledIds };
+  return { group, handledIds, handledParkingIds };
 }

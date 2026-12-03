@@ -81,7 +81,8 @@ export class CampusMap {
     this.roadPath = new Path2D();
     this.footwayPath = new Path2D();
     for (const p of world.paths) {
-      const path = p.kind === "road" ? this.roadPath : this.footwayPath;
+      const isRoad = p.kind === "arterial" || p.kind === "road" || p.kind === "service";
+      const path = isRoad ? this.roadPath : this.footwayPath;
       p.points.forEach(([x, y], i) => (i ? path.lineTo(x, y) : path.moveTo(x, y)));
     }
 
