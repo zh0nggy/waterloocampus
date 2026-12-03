@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "url": "/data/terrain.bin",
+  "cols": 970,
+  "rows": 802,
+  "minE": -1050.25,
+  "maxE": 888.67,
+  "minN": -773.78,
+  "maxN": 829.05,
+  "minY": -8.039,
+  "maxY": 22.927,
+  "borderY": 5.693,
+  "baseElevationM": 331.8,
+  "source": "NRCan HRDEM 1 m LiDAR DTM (VILLE_WATERLOO-VILLE_WATERLOO-1m)"
+}

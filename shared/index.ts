@@ -92,6 +92,27 @@ export interface Entrance {
   kind: string;
 }
 
+export interface TerrainMeta {
+  version: number;
+  source?: string;
+  /** URL of the row-major (south-to-north, west-to-east) little-endian Uint16 heightmap binary. */
+  url: string;
+  cols: number;
+  rows: number;
+  /** Local campus bounds in metres (x = east, y = north). */
+  minE: number;
+  maxE: number;
+  minN: number;
+  maxN: number;
+  /** Relative elevation range in metres (0 = elevation at campus origin). */
+  minY: number;
+  maxY: number;
+  /** Constant feathered elevation along the outer boundary (for horizon skirt). */
+  borderY: number;
+  /** Real elevation above sea level (metres ASL) at campus origin. */
+  baseElevationM: number;
+}
+
 export interface WorldData {
   origin: { lat: number; lon: number };
   buildings: Building[];

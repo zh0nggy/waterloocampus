@@ -1,4 +1,5 @@
-import type { Building, Vec2 } from "@wc/shared";
+import type { Building, Entrance, Vec2 } from "@wc/shared";
+import { Terrain } from "./terrain";
 
 interface SolidVolume {
   building: Building;
@@ -24,7 +25,12 @@ export class FootprintCollider {
   private buildingCells = new Map<string, number[]>();
   private buildingBoxes: { minX: number; minY: number; maxX: number; maxY: number }[] = [];
 
-  constructor(private buildings: Building[], private cellSize = 50) {
+  constructor(
+    private buildings: Building[],
+    terrain: Terrain = Terrain.flat(),
+    entrances?: Entrance[],
+    private cellSize = 50,
+  ) {
     buildings.forEach((b, bi) => {
       // Index building outlines for fast nearestNamed / map queries.
       const bBox = polyBox(b.footprint);
@@ -35,19 +41,25 @@ export class FootprintCollider {
           (this.buildingCells.get(key) ?? this.buildingCells.set(key, []).get(key)!).push(bi);
         }
 
+      // Compute the exact same building floor datum used by world.ts so elevated spans & walls align.
+      const stats = terrain.buildingStats(b, entrances);
+
       // Index physical collision volumes (parts when present, otherwise outer footprint).
       const sources = b.parts && b.parts.length > 0
-        ? b.parts.map((p) => ({
-            footprint: p.footprint,
-            holes: p.holes ?? [],
-            minY: p.minHeight ?? 0,
-            maxY: p.height,
-          }))
+        ? b.parts.map((p) => {
+            const rawMin = p.minHeight ?? 0;
+            return {
+              footprint: p.footprint,
+              holes: p.holes ?? [],
+              minY: rawMin <= 0.1 ? -Infinity : stats.datumY + rawMin,
+              maxY: stats.datumY + p.height,
+            };
+          })
         : [{
             footprint: b.footprint,
             holes: b.holes ?? [],
-            minY: b.minHeight ?? 0,
-            maxY: b.height,
+            minY: (b.minHeight ?? 0) <= 0.1 ? -Infinity : stats.datumY + (b.minHeight ?? 0),
+            maxY: stats.datumY + b.height,
           }];
 
       for (const s of sources) {

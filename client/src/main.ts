@@ -3,6 +3,7 @@ import { buildScene, createSun, loadWorld } from "./world";
 import { FootprintCollider } from "./collision";
 import { Player } from "./player";
 import { CampusMap } from "./map";
+import { Terrain } from "./terrain";
 
 const canvas = document.getElementById("scene") as HTMLCanvasElement;
 const overlay = document.getElementById("overlay")!;
@@ -29,11 +30,17 @@ addEventListener("resize", () => {
 });
 
 async function start(): Promise<void> {
-  const world = await loadWorld("/data/world.json");
-  buildScene(scene, world, renderer.capabilities.getMaxAnisotropy());
+  const [world, terrain] = await Promise.all([
+    loadWorld("/data/world.json"),
+    Terrain.load("/data/terrain.json").catch((err) => {
+      console.warn("Terrain load failed, falling back to flat ground:", err);
+      return Terrain.flat();
+    }),
+  ]);
+  buildScene(scene, world, terrain, renderer.capabilities.getMaxAnisotropy());
   const followSun = createSun(scene);
-  const collider = new FootprintCollider(world.buildings);
-  const player = new Player(camera, canvas, collider, scene);
+  const collider = new FootprintCollider(world.buildings, terrain, world.entrances);
+  const player = new Player(camera, canvas, collider, terrain, scene);
   const map = new CampusMap(
     world,
     collider,
@@ -69,7 +76,7 @@ async function start(): Promise<void> {
   canvas.addEventListener("player-lock", () => overlay.classList.add("hidden"));
   canvas.addEventListener("player-unlock", () => { if (!map.open) overlay.classList.remove("hidden"); });
 
-  if (import.meta.env.DEV) Object.assign(window, { __game: { camera, player, scene, map } });
+  if (import.meta.env.DEV) Object.assign(window, { __game: { camera, player, scene, map, terrain } });
 
   const clock = new THREE.Clock();
   let hudTimer = 0;
@@ -83,7 +90,9 @@ async function start(): Promise<void> {
       hudTimer = 0;
       const east = player.position.x, north = -player.position.z;
       placeEl.textContent = collider.nearestNamed(east, north, 25)?.name ?? "";
-      coordsEl.textContent = `${east.toFixed(0)} m E, ${north.toFixed(0)} m N`;
+      coordsEl.textContent = terrain.isFlat
+        ? `${east.toFixed(0)} m E, ${north.toFixed(0)} m N`
+        : `${east.toFixed(0)} m E, ${north.toFixed(0)} m N, ${terrain.elevationASL(east, north).toFixed(0)} m ASL`;
     }
     map.update(player.position.x, -player.position.z, player.yaw);
     renderer.render(scene, camera);

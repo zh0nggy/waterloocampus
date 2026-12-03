@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import type { Building, BuildingPart, ParkingLot, Path, PathKind, RoofShape, Vec2, WorldData } from "@wc/shared";
+import type { Building, BuildingPart, Entrance, ParkingLot, Path, PathKind, RoofShape, Vec2, WorldData } from "@wc/shared";
 import {
   createBuildingMaterials,
   FACADE_TILE_H,
@@ -17,6 +17,7 @@ import {
   isWalkway,
   PavementIndex,
 } from "./pavement";
+import { Terrain } from "./terrain";
 
 // Local data coords are (x = east, y = north). Three.js world is (x = east, y = up, z = -north).
 
@@ -254,6 +255,7 @@ function addWallRing(
   topYAt: (x: number, y: number) => number,
   tintColor: THREE.Color,
   hasGroundAO: boolean,
+  uvOriginY = wallBase,
 ): void {
   const n = ring.length;
   const botAO = hasGroundAO ? 0.84 : 0.93;
@@ -284,9 +286,9 @@ function addWallRing(
     const u1 = (uCursor + len) / FACADE_TILE_W;
     uCursor += len;
 
-    const v0 = 0;
-    const v1a = (top1 - wallBase) / FACADE_TILE_H;
-    const v1b = (top2 - wallBase) / FACADE_TILE_H;
+    const v0 = (wallBase - uvOriginY) / FACADE_TILE_H;
+    const v1a = (top1 - uvOriginY) / FACADE_TILE_H;
+    const v1b = (top2 - uvOriginY) / FACADE_TILE_H;
 
     const br = tintColor.r * botAO, bg = tintColor.g * botAO, bb = tintColor.b * botAO;
     const tr = tintColor.r, tg = tintColor.g, tb = tintColor.b;
@@ -334,13 +336,13 @@ function addCap(
   }
 }
 
-/** Ground-level stone/concrete plinth around outer walls with a clean top bevel. */
-function addBasePlinth(acc: MeshAccumulator, ring: Vec2[], tint: number): void {
+/** Ground-level stone/concrete plinth & hillside foundation skirt with a clean top bevel. */
+function addBasePlinth(acc: MeshAccumulator, ring: Vec2[], bottomY: number, topY: number, tint: number): void {
   const outer = offsetRing(ring, PLINTH_OFFSET);
   const col = new THREE.Color(PLINTH_COLOR).offsetHSL(0, 0, (tint - 0.5) * 0.08);
   const topCol = col.clone().multiplyScalar(1.12);
   const n = ring.length;
-  const bevelY = PLINTH_HEIGHT - 0.08;
+  const bevelY = topY - 0.08;
 
   for (let i = 0; i < n; i++) {
     const j = (i + 1) % n;
@@ -348,10 +350,10 @@ function addBasePlinth(acc: MeshAccumulator, ring: Vec2[], tint: number): void {
     const [ox1, oy1] = outer[i], [ox2, oy2] = outer[j];
     if (Math.hypot(ox2 - ox1, oy2 - oy1) < 0.05) continue;
 
-    // Outer vertical face
+    // Outer vertical face extending down below the lowest terrain under the footprint
     acc.pushFlatQuad(
-      [ox1, 0, -oy1],
-      [ox2, 0, -oy2],
+      [ox1, bottomY, -oy1],
+      [ox2, bottomY, -oy2],
       [ox2, bevelY, -oy2],
       [ox1, bevelY, -oy1],
       col,
@@ -360,8 +362,8 @@ function addBasePlinth(acc: MeshAccumulator, ring: Vec2[], tint: number): void {
     acc.pushFlatQuad(
       [ox1, bevelY, -oy1],
       [ox2, bevelY, -oy2],
-      [ix2, PLINTH_HEIGHT, -iy2],
-      [ix1, PLINTH_HEIGHT, -iy1],
+      [ix2, topY, -iy2],
+      [ix1, topY, -iy1],
       topCol,
     );
   }
@@ -519,7 +521,13 @@ function addRoofCap(
   }
 }
 
-function buildBuildings(buildings: Building[], maxAnisotropy: number, skipIds: Set<string>): THREE.Group {
+function buildBuildings(
+  buildings: Building[],
+  terrain: Terrain,
+  entrances: Entrance[] | undefined,
+  maxAnisotropy: number,
+  skipIds: Set<string>,
+): THREE.Group {
   const materials = createBuildingMaterials(maxAnisotropy);
   const facadeBuckets: Record<FacadeArchetype, MeshAccumulator> = {
     brutalist: new MeshAccumulator(),
@@ -537,6 +545,10 @@ function buildBuildings(buildings: Building[], maxAnisotropy: number, skipIds: S
   for (const b of buildings) {
     if (skipIds.has(b.id)) continue;
     const tint = hash01(b.id);
+    const stats = terrain.buildingStats(b, entrances);
+    const datumY = stats.datumY;
+    const foundationBottomY = terrain.isFlat ? 0 : Math.min(datumY, stats.minY) - 1.5;
+
     const parts: BuildingPart[] =
       b.parts && b.parts.length > 0
         ? b.parts
@@ -544,8 +556,11 @@ function buildBuildings(buildings: Building[], maxAnisotropy: number, skipIds: S
 
     for (let pi = 0; pi < parts.length; pi++) {
       const part = parts[pi];
-      const baseY = part.minHeight ?? 0;
-      const totalDepth = Math.max(0.5, part.height - baseY);
+      const partMinOffset = part.minHeight ?? 0;
+      const isGroundPart = partMinOffset <= 0.1;
+      const baseY = datumY + partMinOffset;
+      const topY = datumY + part.height;
+      const totalDepth = Math.max(0.5, topY - baseY);
       const holes = part.holes ?? [];
       const hasHoles = holes.length > 0;
       const roofShape = part.roofShape ?? b.roofShape;
@@ -562,8 +577,10 @@ function buildBuildings(buildings: Building[], maxAnisotropy: number, skipIds: S
       const isFlatRoof = !isPitchedCap && !isSkillion;
 
       const wallTop = isPitchedCap ? baseY + Math.max(1.5, totalDepth - roofH) : baseY + totalDepth;
-      const hasPlinth = baseY === 0 && wallTop >= 3.2;
-      const wallBase = hasPlinth ? PLINTH_HEIGHT - 0.04 : baseY;
+      const hasPlinth = isGroundPart && (wallTop - baseY) >= 3.2;
+      const plinthTopY = baseY + PLINTH_HEIGHT;
+      const wallBase = hasPlinth ? plinthTopY - 0.04 : (isGroundPart ? foundationBottomY : baseY);
+      const uvOriginY = hasPlinth ? plinthTopY - 0.04 : baseY;
 
       const archetype = pickArchetype(b, part, tint);
       const wallAcc = facadeBuckets[archetype];
@@ -577,14 +594,15 @@ function buildBuildings(buildings: Building[], maxAnisotropy: number, skipIds: S
         : () => wallTop;
 
       // 1. Exterior & courtyard walls with metre-scale UVs
-      addWallRing(wallAcc, part.footprint, wallBase, topYAt, wallTint, baseY === 0);
+      addWallRing(wallAcc, part.footprint, wallBase, topYAt, wallTint, isGroundPart, uvOriginY);
+      const holeWallBase = isGroundPart ? Math.min(wallBase, foundationBottomY) : baseY;
       for (const hole of holes) {
-        addWallRing(wallAcc, hole, wallBase, topYAt, wallTint, baseY === 0);
+        addWallRing(wallAcc, hole, holeWallBase, topYAt, wallTint, isGroundPart, uvOriginY);
       }
 
-      // 2. Ground-level architectural plinth
+      // 2. Ground-level architectural plinth extending down into hillsides (zero floating corners)
       if (hasPlinth) {
-        addBasePlinth(trimAcc, part.footprint, tint);
+        addBasePlinth(trimAcc, part.footprint, foundationBottomY, plinthTopY, tint);
       }
 
       // 3. Roof (flat membrane + parapet + HVAC, skillion cap, or pitched/barrel-vault cap)
@@ -603,7 +621,7 @@ function buildBuildings(buildings: Building[], maxAnisotropy: number, skipIds: S
       }
 
       // 4. Shaded underside cap for elevated skybridges & cantilevered upper floors
-      if (baseY > 0.1) {
+      if (partMinOffset > 0.1) {
         const underCol = new THREE.Color(0x6d6c69).offsetHSL(0, 0, (tint - 0.5) * 0.06);
         addCap(trimAcc, part.footprint, holes, () => baseY, false, underCol);
       }
@@ -631,14 +649,15 @@ function buildBuildings(buildings: Building[], maxAnisotropy: number, skipIds: S
   return group;
 }
 
-/** Push a flat ribbon quad along a polyline segment into a `MeshAccumulator`. */
+/** Push a terrain-draped ribbon quad along a polyline segment into a `MeshAccumulator`. */
 function pushRibbonSegment(
   acc: MeshAccumulator,
   x1: number, n1: number,
   x2: number, n2: number,
   halfW: number,
-  y: number,
+  yOff: number,
   col: THREE.Color,
+  terrain: Terrain,
   extend = 0.45,
   lateralOffset = 0,
 ): void {
@@ -650,10 +669,15 @@ function pushRibbonSegment(
   const ex = tx * halfW * extend, en = tn * halfW * extend;
   const ox = px * lateralOffset, on = pn * lateralOffset;
 
-  const a: [number, number, number] = [x1 - ex + ox + px * halfW, y, -(n1 - en + on + pn * halfW)];
-  const b: [number, number, number] = [x1 - ex + ox - px * halfW, y, -(n1 - en + on - pn * halfW)];
-  const c: [number, number, number] = [x2 + ex + ox - px * halfW, y, -(n2 + en + on - pn * halfW)];
-  const d: [number, number, number] = [x2 + ex + ox + px * halfW, y, -(n2 + en + on + pn * halfW)];
+  const ax = x1 - ex + ox + px * halfW, an = n1 - en + on + pn * halfW;
+  const bx = x1 - ex + ox - px * halfW, bn = n1 - en + on - pn * halfW;
+  const cx = x2 + ex + ox - px * halfW, cn = n2 + en + on - pn * halfW;
+  const dxp = x2 + ex + ox + px * halfW, dnp = n2 + en + on + pn * halfW;
+
+  const a: [number, number, number] = [ax, terrain.heightAt(ax, an) + yOff, -an];
+  const b: [number, number, number] = [bx, terrain.heightAt(bx, bn) + yOff, -bn];
+  const c: [number, number, number] = [cx, terrain.heightAt(cx, cn) + yOff, -cn];
+  const d: [number, number, number] = [dxp, terrain.heightAt(dxp, dnp) + yOff, -dnp];
   // Wind upward (+Y)
   acc.pushFlatQuad(a, b, c, d, col);
 }
@@ -692,70 +716,99 @@ function lerp2(a: Vec2, b: Vec2, t: number): Vec2 {
   return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
 }
 
-/** Push a flat mitered quad from `(l0, r0)` to `(l1, r1)` facing +Y. */
+/**
+ * Push a terrain-draped mitered quad from `(l0, r0)` to `(l1, r1)` facing +Y.
+ * `lateralSubdivs > 1` splits wide roads across their cross-section so they hug hills without poking or sagging.
+ */
 function pushMiterQuad(
   acc: MeshAccumulator,
   l0: Vec2, r0: Vec2,
   l1: Vec2, r1: Vec2,
-  y0: number, y1: number,
+  yOff0: number, yOff1: number,
   col: THREE.Color,
+  terrain: Terrain,
+  lateralSubdivs = 1,
 ): void {
-  acc.pushFlatQuad(
-    [l0[0], y0, -l0[1]],
-    [r0[0], y0, -r0[1]],
-    [r1[0], y1, -r1[1]],
-    [l1[0], y1, -l1[1]],
-    col,
-  );
+  if (lateralSubdivs <= 1 || terrain.isFlat) {
+    acc.pushFlatQuad(
+      [l0[0], terrain.heightAt(l0[0], l0[1]) + yOff0, -l0[1]],
+      [r0[0], terrain.heightAt(r0[0], r0[1]) + yOff0, -r0[1]],
+      [r1[0], terrain.heightAt(r1[0], r1[1]) + yOff1, -r1[1]],
+      [l1[0], terrain.heightAt(l1[0], l1[1]) + yOff1, -l1[1]],
+      col,
+    );
+    return;
+  }
+
+  for (let s = 0; s < lateralSubdivs; s++) {
+    const f0 = s / lateralSubdivs;
+    const f1 = (s + 1) / lateralSubdivs;
+    const sl0 = lerp2(l0, r0, f0), sr0 = lerp2(l0, r0, f1);
+    const sl1 = lerp2(l1, r1, f0), sr1 = lerp2(l1, r1, f1);
+    acc.pushFlatQuad(
+      [sl0[0], terrain.heightAt(sl0[0], sl0[1]) + yOff0, -sl0[1]],
+      [sr0[0], terrain.heightAt(sr0[0], sr0[1]) + yOff0, -sr0[1]],
+      [sr1[0], terrain.heightAt(sr1[0], sr1[1]) + yOff1, -sr1[1]],
+      [sl1[0], terrain.heightAt(sl1[0], sl1[1]) + yOff1, -sl1[1]],
+      col,
+    );
+  }
 }
 
-/** Push a 3D mitered curb / skirt bar between inner edge `(in0..in1)` and outer edge `(out0..out1)`. */
+/** Push a terrain-draped 3D mitered curb / skirt bar between inner and outer edges. */
 function pushMiterBar(
   acc: MeshAccumulator,
   left0: Vec2, right0: Vec2,
   left1: Vec2, right1: Vec2,
-  yBot: number, yTop: number,
+  yBotOff: number, yTopOff: number,
   col: THREE.Color,
+  terrain: Terrain,
 ): void {
   const topCol = col.clone().multiplyScalar(1.06);
   const sideCol = col.clone().multiplyScalar(0.84);
+  const gl0 = terrain.heightAt(left0[0], left0[1]);
+  const gr0 = terrain.heightAt(right0[0], right0[1]);
+  const gl1 = terrain.heightAt(left1[0], left1[1]);
+  const gr1 = terrain.heightAt(right1[0], right1[1]);
+
   // Top face (+Y)
   acc.pushFlatQuad(
-    [left0[0], yTop, -left0[1]],
-    [right0[0], yTop, -right0[1]],
-    [right1[0], yTop, -right1[1]],
-    [left1[0], yTop, -left1[1]],
+    [left0[0], gl0 + yTopOff, -left0[1]],
+    [right0[0], gr0 + yTopOff, -right0[1]],
+    [right1[0], gr1 + yTopOff, -right1[1]],
+    [left1[0], gl1 + yTopOff, -left1[1]],
     topCol,
   );
   // Left vertical face
   acc.pushFlatQuad(
-    [left0[0], yBot, -left0[1]],
-    [left0[0], yTop, -left0[1]],
-    [left1[0], yTop, -left1[1]],
-    [left1[0], yBot, -left1[1]],
+    [left0[0], gl0 + yBotOff, -left0[1]],
+    [left0[0], gl0 + yTopOff, -left0[1]],
+    [left1[0], gl1 + yTopOff, -left1[1]],
+    [left1[0], gl1 + yBotOff, -left1[1]],
     sideCol,
   );
   // Right vertical face
   acc.pushFlatQuad(
-    [right1[0], yBot, -right1[1]],
-    [right1[0], yTop, -right1[1]],
-    [right0[0], yTop, -right0[1]],
-    [right0[0], yBot, -right0[1]],
+    [right1[0], gr1 + yBotOff, -right1[1]],
+    [right1[0], gr1 + yTopOff, -right1[1]],
+    [right0[0], gr0 + yTopOff, -right0[1]],
+    [right0[0], gr0 + yBotOff, -right0[1]],
     sideCol,
   );
 }
 
-/** Paint dashed or solid lane lines cleanly following mitered curves. */
+/** Paint dashed or solid lane lines cleanly following mitered curves and terrain height. */
 function pushMiterStripe(
   acc: MeshAccumulator,
   p0: Vec2, p1: Vec2,
   m0: Vec2, m1: Vec2,
   lat: number,
   width: number,
-  y: number,
+  yOff: number,
   dashLen: number,
   gapLen: number,
   col: THREE.Color,
+  terrain: Terrain,
   shouldSkip: (cx: number, cn: number) => boolean,
 ): void {
   const len = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]);
@@ -773,7 +826,7 @@ function pushMiterStripe(
       const cx = p0[0] + (p1[0] - p0[0]) * tm + (m0[0] + (m1[0] - m0[0]) * tm) * lat;
       const cn = p0[1] + (p1[1] - p0[1]) * tm + (m0[1] + (m1[1] - m0[1]) * tm) * lat;
       if (shouldSkip(cx, cn)) continue;
-      pushMiterQuad(acc, lerp2(l0, l1, t0), lerp2(r0, r1, t0), lerp2(l0, l1, t1), lerp2(r0, r1, t1), y, y, col);
+      pushMiterQuad(acc, lerp2(l0, l1, t0), lerp2(r0, r1, t0), lerp2(l0, l1, t1), lerp2(r0, r1, t1), yOff, yOff, col, terrain);
     }
     return;
   }
@@ -786,7 +839,7 @@ function pushMiterStripe(
     const cx = p0[0] + (p1[0] - p0[0]) * tm + (m0[0] + (m1[0] - m0[0]) * tm) * lat;
     const cn = p0[1] + (p1[1] - p0[1]) * tm + (m0[1] + (m1[1] - m0[1]) * tm) * lat;
     if (shouldSkip(cx, cn)) continue;
-    pushMiterQuad(acc, lerp2(l0, l1, t0), lerp2(r0, r1, t0), lerp2(l0, l1, t1), lerp2(r0, r1, t1), y, y, col);
+    pushMiterQuad(acc, lerp2(l0, l1, t0), lerp2(r0, r1, t0), lerp2(l0, l1, t1), lerp2(r0, r1, t1), yOff, yOff, col, terrain);
   }
 }
 
@@ -796,12 +849,14 @@ function pushClippedMiterBar(
   left0: Vec2, right0: Vec2,
   left1: Vec2, right1: Vec2,
   segLen: number,
-  yBot: number, yTop: number,
+  yBotOff: number, yTopOff: number,
   col: THREE.Color,
+  terrain: Terrain,
   shouldSkip: (tMid: number, cx: number, cn: number) => boolean,
 ): void {
   if (segLen < 0.2) return;
   const steps = Math.max(1, Math.ceil(segLen / 0.85));
+  const maxRunSteps = terrain.isFlat ? steps : 1; // <= 0.85 m per curb span so curbs follow hills tightly
   let runStart = -1;
 
   const flush = (runEnd: number) => {
@@ -812,7 +867,7 @@ function pushClippedMiterBar(
         acc,
         lerp2(left0, left1, t0), lerp2(right0, right1, t0),
         lerp2(left0, left1, t1), lerp2(right0, right1, t1),
-        yBot, yTop, col,
+        yBotOff, yTopOff, col, terrain,
       );
     }
     runStart = -1;
@@ -822,13 +877,17 @@ function pushClippedMiterBar(
     const tm = (k + 0.5) / steps;
     const ml = lerp2(left0, left1, tm), mr = lerp2(right0, right1, tm);
     const cx = (ml[0] + mr[0]) * 0.5, cn = (ml[1] + mr[1]) * 0.5;
-    if (shouldSkip(tm, cx, cn)) flush(k);
-    else if (runStart < 0) runStart = k;
+    if (shouldSkip(tm, cx, cn)) {
+      flush(k);
+    } else {
+      if (runStart < 0) runStart = k;
+      if (k + 1 - runStart >= maxRunSteps) flush(k + 1);
+    }
   }
   flush(steps);
 }
 
-function buildPaths(paths: Path[], pavement: PavementIndex): THREE.Group {
+function buildPaths(paths: Path[], pavement: PavementIndex, terrain: Terrain): THREE.Group {
   const group = new THREE.Group();
   group.name = "campus-roads-and-sidewalks";
 
@@ -842,11 +901,17 @@ function buildPaths(paths: Path[], pavement: PavementIndex): THREE.Group {
   const yellowPaint = new THREE.Color(0xe5c247);
   const whitePaint = new THREE.Color(0xf0efe9);
 
+  // Minimal clearance above exact triangulated terrain mesh; downward curb/edge skirts seat solidly into grass.
+  const lift = terrain.isFlat ? 0 : 0.035;
+  const skirtBotOff = terrain.isFlat ? 0 : -0.32;
+
   for (let pathIdx = 0; pathIdx < paths.length; pathIdx++) {
     const p = paths[pathIdx];
     const style = PATH_STYLE[p.kind] ?? PATH_STYLE.footway;
+    const styleY = style.y + lift;
     const surfCol = new THREE.Color(style.color);
     const hw = style.width * 0.5;
+    const lateralSubdivs = p.kind === "arterial" ? 4 : p.kind === "road" ? 2 : 1;
 
     // Deduplicate near-identical consecutive points so miters stay clean
     const pts: Vec2[] = [];
@@ -892,9 +957,16 @@ function buildPaths(paths: Path[], pavement: PavementIndex): THREE.Group {
           if (pavement.inPath(cx, cn, isAnyRoad, 0.02)) continue;
           const cl0 = clampOffRoad(lerp2(l0, l1, t0)), cr0 = clampOffRoad(lerp2(r0, r1, t0));
           const cl1 = clampOffRoad(lerp2(l0, l1, t1)), cr1 = clampOffRoad(lerp2(r0, r1, t1));
-          const yAt = (ax: number, an: number) =>
-            pavement.inPath(ax, an, isAnyRoad, 0.85) ? 0.044 : PATH_STYLE.sidewalk.y;
-          pushMiterQuad(surfaceAcc, cl0, cr0, cl1, cr1, yAt((cl0[0] + cr0[0]) * 0.5, (cl0[1] + cr0[1]) * 0.5), yAt((cl1[0] + cr1[0]) * 0.5, (cl1[1] + cr1[1]) * 0.5), apronCol);
+          const yOffAt = (ax: number, an: number) =>
+            (pavement.inPath(ax, an, isAnyRoad, 0.85) ? 0.044 : PATH_STYLE.sidewalk.y) + lift;
+          pushMiterQuad(
+            surfaceAcc,
+            cl0, cr0, cl1, cr1,
+            yOffAt((cl0[0] + cr0[0]) * 0.5, (cl0[1] + cr0[1]) * 0.5),
+            yOffAt((cl1[0] + cr1[0]) * 0.5, (cl1[1] + cr1[1]) * 0.5),
+            apronCol,
+            terrain,
+          );
         }
 
         // White zebra crosswalk bars strictly inside road asphalt
@@ -909,7 +981,7 @@ function buildPaths(paths: Path[], pavement: PavementIndex): THREE.Group {
             !pavement.inPath(ax, an, isAnyRoad, -0.30) ||
             !pavement.inPath(bx, bn, isAnyRoad, -0.30)
           ) continue;
-          pushRibbonSegment(markingAcc, ax, an, bx, bn, barW * 0.5, style.y, whitePaint, 0);
+          pushRibbonSegment(markingAcc, ax, an, bx, bn, barW * 0.5, styleY, whitePaint, terrain, 0);
         }
       }
       continue;
@@ -947,14 +1019,15 @@ function buildPaths(paths: Path[], pavement: PavementIndex): THREE.Group {
       const chunkLen = isWalk ? 0.35 : 1.4;
       const steps = Math.max(1, Math.ceil(len / chunkLen));
       const drawnChunk = new Uint8Array(steps);
+      const maxRunChunks = terrain.isFlat ? steps : Math.max(1, Math.round((isWalk ? 1.05 : 1.4) / chunkLen));
 
       // Smooth ramp-down apron height right before a road curb (matches road surface cleanly without overlapping)
       const chunkY = (t: number): number => {
-        if (!isWalk) return style.y;
+        if (!isWalk) return styleY;
         const cx = p0[0] + (p1[0] - p0[0]) * t, cn = p0[1] + (p1[1] - p0[1]) * t;
-        if (pavement.inPath(cx, cn, isAnyRoad, 0.45, pathIdx, i)) return 0.042;
-        if (pavement.inPath(cx, cn, isAnyRoad, 1.15, pathIdx, i)) return (style.y + 0.044) * 0.5;
-        return style.y;
+        if (pavement.inPath(cx, cn, isAnyRoad, 0.45, pathIdx, i)) return 0.042 + lift;
+        if (pavement.inPath(cx, cn, isAnyRoad, 1.15, pathIdx, i)) return (style.y + 0.044) * 0.5 + lift;
+        return styleY;
       };
 
       /** Clamp a walkway edge point so angled corners NEVER poke past the road curb onto asphalt. */
@@ -969,7 +1042,7 @@ function buildPaths(paths: Path[], pavement: PavementIndex): THREE.Group {
         return [nr.cx + (dx / d) * target, nr.cy + (dy / d) * target];
       };
 
-      // Coalesce consecutive flat chunks into single quads while keeping ramped road-edge aprons flush!
+      // Coalesce consecutive chunks up to ~2 m on sloped terrain so ribbons hug hills cleanly!
       let runStart = -1;
       const flushFlatRun = (runEnd: number) => {
         if (runStart < 0) return;
@@ -978,8 +1051,10 @@ function buildPaths(paths: Path[], pavement: PavementIndex): THREE.Group {
           surfaceAcc,
           lerp2(l0, l1, t0), lerp2(r0, r1, t0),
           lerp2(l0, l1, t1), lerp2(r0, r1, t1),
-          style.y, style.y,
+          styleY, styleY,
           surfCol,
+          terrain,
+          lateralSubdivs,
         );
         runStart = -1;
       };
@@ -994,8 +1069,9 @@ function buildPaths(paths: Path[], pavement: PavementIndex): THREE.Group {
         drawnChunk[k] = 1;
         const y0 = chunkY(t0), y1 = chunkY(t1);
         const nearRoad = isWalk && pavement.inPath(cx, cn, isAnyRoad, 1.35, pathIdx, i);
-        if (!nearRoad && y0 === style.y && y1 === style.y) {
+        if (!nearRoad && y0 === styleY && y1 === styleY) {
           if (runStart < 0) runStart = k;
+          if (k + 1 - runStart >= maxRunChunks) flushFlatRun(k + 1);
         } else {
           flushFlatRun(k);
           pushMiterQuad(
@@ -1004,6 +1080,8 @@ function buildPaths(paths: Path[], pavement: PavementIndex): THREE.Group {
             clampEdgeOffRoad(lerp2(l0, l1, t1)), clampEdgeOffRoad(lerp2(r0, r1, t1)),
             y0, y1,
             surfCol,
+            terrain,
+            lateralSubdivs,
           );
         }
       }
@@ -1024,13 +1102,13 @@ function buildPaths(paths: Path[], pavement: PavementIndex): THREE.Group {
           pavement.inPath(cx, cn, isCrossing, 0.15, pathIdx, i);
 
         // Left curb (outer is left of inner -> left0=lOut0, right0=l0)
-        pushClippedMiterBar(curbAcc, lOut0, l0, lOut1, l1, len, 0, style.curbH, curbCol, skipRoadCurb);
+        pushClippedMiterBar(curbAcc, lOut0, l0, lOut1, l1, len, skirtBotOff, style.curbH + lift, curbCol, terrain, skipRoadCurb);
         // Right curb (inner is left of outer -> left0=r0, right0=rOut0)
-        pushClippedMiterBar(curbAcc, r0, rOut0, r1, rOut1, len, 0, style.curbH, curbCol, skipRoadCurb);
+        pushClippedMiterBar(curbAcc, r0, rOut0, r1, rOut1, len, skirtBotOff, style.curbH + lift, curbCol, terrain, skipRoadCurb);
       }
 
-      // Sidewalk/footway edge skirts — strictly tied to drawn surface chunks so rails NEVER protrude past the sidewalk!
-      if (style.skirt && len >= 0.4) {
+      // Sidewalk/footway/cycleway edge skirts — strictly tied to drawn surface chunks so edges seat cleanly into hillsides!
+      if ((style.skirt || (p.kind === "cycleway" && !terrain.isFlat)) && len >= 0.4) {
         const sw = 0.08;
         const lOut0: Vec2 = [p0[0] + m0[0] * (hw + sw), p0[1] + m0[1] * (hw + sw)];
         const lOut1: Vec2 = [p1[0] + m1[0] * (hw + sw), p1[1] + m1[1] * (hw + sw)];
@@ -1047,8 +1125,9 @@ function buildPaths(paths: Path[], pavement: PavementIndex): THREE.Group {
           );
         };
 
-        pushClippedMiterBar(curbAcc, lOut0, l0, lOut1, l1, len, 0, style.y, sidewalkEdgeCol, skipSkirt);
-        pushClippedMiterBar(curbAcc, r0, rOut0, r1, rOut1, len, 0, style.y, sidewalkEdgeCol, skipSkirt);
+        const edgeCol = p.kind === "cycleway" ? surfCol : sidewalkEdgeCol;
+        pushClippedMiterBar(curbAcc, lOut0, l0, lOut1, l1, len, skirtBotOff, styleY, edgeCol, terrain, skipSkirt);
+        pushClippedMiterBar(curbAcc, r0, rOut0, r1, rOut1, len, skirtBotOff, styleY, edgeCol, terrain, skipSkirt);
 
         if (p.kind === "sidewalk") {
           for (let d = 1.8; d < len - 0.4; d += 1.8) {
@@ -1058,7 +1137,7 @@ function buildPaths(paths: Path[], pavement: PavementIndex): THREE.Group {
             const cx = p0[0] + (p1[0] - p0[0]) * tm, cn = p0[1] + (p1[1] - p0[1]) * tm;
             if (pavement.inPath(cx, cn, isAnyRoad, 0.8, pathIdx, i) || pavement.inPath(cx, cn, isWalkway, 0.0, pathIdx, i)) continue;
             const jl = lerp2(l0, l1, tm), jr = lerp2(r0, r1, tm);
-            pushRibbonSegment(markingAcc, jl[0], jl[1], jr[0], jr[1], 0.022, style.y + 0.005, jointCol, 0);
+            pushRibbonSegment(markingAcc, jl[0], jl[1], jr[0], jr[1], 0.022, styleY + 0.005, jointCol, terrain, 0);
           }
         }
       }
@@ -1068,18 +1147,18 @@ function buildPaths(paths: Path[], pavement: PavementIndex): THREE.Group {
         pavement.inParking(cx, cn) || pavement.inPath(cx, cn, isMainRoad, -0.5, pathIdx, i);
 
       if (p.kind === "arterial") {
-        pushMiterStripe(markingAcc, p0, p1, m0, m1, -0.14, 0.12, style.y + 0.009, 0, 0, yellowPaint, skipMark);
-        pushMiterStripe(markingAcc, p0, p1, m0, m1, 0.14, 0.12, style.y + 0.009, 0, 0, yellowPaint, skipMark);
-        pushMiterStripe(markingAcc, p0, p1, m0, m1, 3.1, 0.12, style.y + 0.009, 3.0, 4.5, whitePaint, skipMark);
-        pushMiterStripe(markingAcc, p0, p1, m0, m1, -3.1, 0.12, style.y + 0.009, 3.0, 4.5, whitePaint, skipMark);
-        pushMiterStripe(markingAcc, p0, p1, m0, m1, hw - 0.35, 0.12, style.y + 0.009, 0, 0, whitePaint, skipMark);
-        pushMiterStripe(markingAcc, p0, p1, m0, m1, -(hw - 0.35), 0.12, style.y + 0.009, 0, 0, whitePaint, skipMark);
+        pushMiterStripe(markingAcc, p0, p1, m0, m1, -0.14, 0.12, styleY + 0.009, 0, 0, yellowPaint, terrain, skipMark);
+        pushMiterStripe(markingAcc, p0, p1, m0, m1, 0.14, 0.12, styleY + 0.009, 0, 0, yellowPaint, terrain, skipMark);
+        pushMiterStripe(markingAcc, p0, p1, m0, m1, 3.1, 0.12, styleY + 0.009, 3.0, 4.5, whitePaint, terrain, skipMark);
+        pushMiterStripe(markingAcc, p0, p1, m0, m1, -3.1, 0.12, styleY + 0.009, 3.0, 4.5, whitePaint, terrain, skipMark);
+        pushMiterStripe(markingAcc, p0, p1, m0, m1, hw - 0.35, 0.12, styleY + 0.009, 0, 0, whitePaint, terrain, skipMark);
+        pushMiterStripe(markingAcc, p0, p1, m0, m1, -(hw - 0.35), 0.12, styleY + 0.009, 0, 0, whitePaint, terrain, skipMark);
       } else if (p.kind === "road") {
-        pushMiterStripe(markingAcc, p0, p1, m0, m1, 0, 0.12, style.y + 0.008, 3.2, 3.2, yellowPaint, skipMark);
-        pushMiterStripe(markingAcc, p0, p1, m0, m1, hw - 0.30, 0.11, style.y + 0.008, 0, 0, whitePaint, skipMark);
-        pushMiterStripe(markingAcc, p0, p1, m0, m1, -(hw - 0.30), 0.11, style.y + 0.008, 0, 0, whitePaint, skipMark);
+        pushMiterStripe(markingAcc, p0, p1, m0, m1, 0, 0.12, styleY + 0.008, 3.2, 3.2, yellowPaint, terrain, skipMark);
+        pushMiterStripe(markingAcc, p0, p1, m0, m1, hw - 0.30, 0.11, styleY + 0.008, 0, 0, whitePaint, terrain, skipMark);
+        pushMiterStripe(markingAcc, p0, p1, m0, m1, -(hw - 0.30), 0.11, styleY + 0.008, 0, 0, whitePaint, terrain, skipMark);
       } else if (p.kind === "cycleway") {
-        pushMiterStripe(markingAcc, p0, p1, m0, m1, 0, 0.08, style.y + 0.008, 2.0, 2.8, whitePaint, skipSurfaceAt);
+        pushMiterStripe(markingAcc, p0, p1, m0, m1, 0, 0.08, styleY + 0.008, 2.0, 2.8, whitePaint, terrain, skipSurfaceAt);
       }
     }
   }
@@ -1106,13 +1185,142 @@ function buildPaths(paths: Path[], pavement: PavementIndex): THREE.Group {
   return group;
 }
 
+/** Clip a 2D convex polygon against an axis-aligned rectangle via Sutherland-Hodgman. */
+function clipConvexToRect(poly: Vec2[], minX: number, maxX: number, minY: number, maxY: number): Vec2[] {
+  const clipHalf = (
+    pts: Vec2[],
+    inside: (p: Vec2) => boolean,
+    intersect: (a: Vec2, b: Vec2) => Vec2,
+  ): Vec2[] => {
+    if (pts.length === 0) return [];
+    const out: Vec2[] = [];
+    let prev = pts[pts.length - 1];
+    let prevIn = inside(prev);
+    for (const curr of pts) {
+      const currIn = inside(curr);
+      if (currIn) {
+        if (!prevIn) out.push(intersect(prev, curr));
+        out.push(curr);
+      } else if (prevIn) {
+        out.push(intersect(prev, curr));
+      }
+      prev = curr;
+      prevIn = currIn;
+    }
+    return out;
+  };
+
+  let res = clipHalf(poly, (p) => p[0] >= minX, (a, b) => {
+    const t = (minX - a[0]) / (b[0] - a[0]);
+    return [minX, a[1] + (b[1] - a[1]) * t];
+  });
+  res = clipHalf(res, (p) => p[0] <= maxX, (a, b) => {
+    const t = (maxX - a[0]) / (b[0] - a[0]);
+    return [maxX, a[1] + (b[1] - a[1]) * t];
+  });
+  res = clipHalf(res, (p) => p[1] >= minY, (a, b) => {
+    const t = (minY - a[1]) / (b[1] - a[1]);
+    return [a[0] + (b[0] - a[0]) * t, minY];
+  });
+  res = clipHalf(res, (p) => p[1] <= maxY, (a, b) => {
+    const t = (maxY - a[1]) / (b[1] - a[1]);
+    return [a[0] + (b[0] - a[0]) * t, maxY];
+  });
+  return res;
+}
+
+/**
+ * Watertight terrain-draped polygon (with holes): clips every triangulated face to a regular
+ * 4 m grid so large parking lots conform smoothly to hills without T-junctions or poke-through.
+ */
+function addTerrainDrapedPolygon(
+  acc: MeshAccumulator,
+  outer: Vec2[],
+  holes: Vec2[][],
+  terrain: Terrain,
+  yOffset: number,
+  color: THREE.Color,
+  gridStep = 4.0,
+): void {
+  if (terrain.isFlat) {
+    addCap(acc, outer, holes, () => yOffset, true, color);
+    return;
+  }
+
+  const contour = outer.map(([x, y]) => new THREE.Vector2(x, y));
+  const holeVecs = holes.map((h) => h.map(([x, y]) => new THREE.Vector2(x, y)));
+  const faces = THREE.ShapeUtils.triangulateShape(contour, holeVecs);
+  if (faces.length === 0) return;
+
+  const pts: Vec2[] = [...outer];
+  for (const h of holes) pts.push(...h);
+
+  for (const [ia, ib, ic] of faces) {
+    const pa = pts[ia], pb = pts[ib], pc = pts[ic];
+    const minX = Math.min(pa[0], pb[0], pc[0]);
+    const maxX = Math.max(pa[0], pb[0], pc[0]);
+    const minY = Math.min(pa[1], pb[1], pc[1]);
+    const maxY = Math.max(pa[1], pb[1], pc[1]);
+
+    const cx0 = Math.floor(minX / gridStep);
+    const cx1 = Math.floor(maxX / gridStep);
+    const cy0 = Math.floor(minY / gridStep);
+    const cy1 = Math.floor(maxY / gridStep);
+
+    for (let cx = cx0; cx <= cx1; cx++) {
+      const gx0 = cx * gridStep, gx1 = (cx + 1) * gridStep;
+      for (let cy = cy0; cy <= cy1; cy++) {
+        const gy0 = cy * gridStep, gy1 = (cy + 1) * gridStep;
+        const clipped = clipConvexToRect([pa, pb, pc], gx0, gx1, gy0, gy1);
+        if (clipped.length < 3) continue;
+        const p0 = clipped[0];
+        const v0: [number, number, number] = [p0[0], terrain.heightAt(p0[0], p0[1]) + yOffset, -p0[1]];
+        for (let k = 1; k < clipped.length - 1; k++) {
+          const p1 = clipped[k], p2 = clipped[k + 1];
+          const v1: [number, number, number] = [p1[0], terrain.heightAt(p1[0], p1[1]) + yOffset, -p1[1]];
+          const v2: [number, number, number] = [p2[0], terrain.heightAt(p2[0], p2[1]) + yOffset, -p2[1]];
+          acc.pushFlatTri(v0, v1, v2, color);
+        }
+      }
+    }
+  }
+
+  // Downward perimeter edge skirt so parking lot borders seat solidly into sloped grass.
+  const skirtCol = color.clone().multiplyScalar(0.82);
+  const pushRingSkirt = (ring: Vec2[]) => {
+    const n = ring.length;
+    for (let i = 0; i < n; i++) {
+      const a = ring[i], b = ring[(i + 1) % n];
+      const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (len < 0.08) continue;
+      const steps = Math.max(1, Math.ceil(len / 3.0));
+      for (let k = 0; k < steps; k++) {
+        const p0 = lerp2(a, b, k / steps);
+        const p1 = lerp2(a, b, (k + 1) / steps);
+        const g0 = terrain.heightAt(p0[0], p0[1]);
+        const g1 = terrain.heightAt(p1[0], p1[1]);
+        acc.pushFlatQuad(
+          [p0[0], g0 - 0.30, -p0[1]],
+          [p1[0], g1 - 0.30, -p1[1]],
+          [p1[0], g1 + yOffset, -p1[1]],
+          [p0[0], g0 + yOffset, -p0[1]],
+          skirtCol,
+        );
+      }
+    }
+  };
+  pushRingSkirt(outer);
+  for (const h of holes) pushRingSkirt(h);
+}
+
 /** Generic campus parking lots (non-UWP lots; UWP lots get full stalls + parked cars in landmarks/uwp.ts). */
-function buildParkingLots(lots: ParkingLot[], skipIds: Set<string>): THREE.Mesh | null {
+function buildParkingLots(lots: ParkingLot[], terrain: Terrain, skipIds: Set<string>): THREE.Mesh | null {
   const acc = new MeshAccumulator();
   const asphalt = new THREE.Color(0x63666b);
+  const yOffset = 0.055 + (terrain.isFlat ? 0 : 0.035);
   for (const lot of lots) {
     if (skipIds.has(lot.id)) continue;
-    addCap(acc, lot.footprint, lot.holes ?? [], () => 0.055, true, asphalt);
+    addTerrainDrapedPolygon(acc, lot.footprint, lot.holes ?? [], terrain, yOffset, asphalt, 4.0);
   }
   const geo = acc.toGeometry();
   if (!geo) return null;
@@ -1131,19 +1339,17 @@ function buildParkingLots(lots: ParkingLot[], skipIds: Set<string>): THREE.Mesh 
   return mesh;
 }
 
-export function buildScene(scene: THREE.Scene, world: WorldData, maxAnisotropy = 8): void {
+export function buildScene(
+  scene: THREE.Scene,
+  world: WorldData,
+  terrain: Terrain = Terrain.flat(),
+  maxAnisotropy = 8,
+): void {
   scene.background = new THREE.Color(0xb9d3e8);
   scene.fog = new THREE.Fog(0xb9d3e8, 150, 1100);
 
   scene.add(new THREE.HemisphereLight(0xdfeeff, 0x6b7a4a, 1.1));
-
-  const ground = new THREE.Mesh(
-    new THREE.PlaneGeometry(6000, 6000),
-    new THREE.MeshStandardMaterial({ color: 0x7fa35a, roughness: 1 }),
-  );
-  ground.rotation.x = -Math.PI / 2;
-  ground.receiveShadow = true;
-  scene.add(ground);
+  scene.add(terrain.buildGroundGroup());
 
   const parking = connectParkingLotsToRoads(
     adjustParkingLotsForSidewalks(world.parking ?? [], world.paths),
@@ -1152,10 +1358,10 @@ export function buildScene(scene: THREE.Scene, world: WorldData, maxAnisotropy =
   const pavement = new PavementIndex(world.paths, parking);
   const landmarks = buildLandmarks(world, parking, pavement, maxAnisotropy);
   scene.add(landmarks.group);
-  scene.add(buildBuildings(world.buildings, maxAnisotropy, landmarks.handledIds));
-  scene.add(buildPaths(world.paths, pavement));
+  scene.add(buildBuildings(world.buildings, terrain, world.entrances, maxAnisotropy, landmarks.handledIds));
+  scene.add(buildPaths(world.paths, pavement, terrain));
   if (parking.length) {
-    const parkingMesh = buildParkingLots(parking, landmarks.handledParkingIds);
+    const parkingMesh = buildParkingLots(parking, terrain, landmarks.handledParkingIds);
     if (parkingMesh) scene.add(parkingMesh);
   }
 }
@@ -1172,7 +1378,7 @@ export function createSun(scene: THREE.Scene): (focus: THREE.Vector3) => void {
   sun.shadow.normalBias = 0.5;
   scene.add(sun, sun.target);
   return (focus) => {
-    sun.target.position.set(Math.round(focus.x), 0, Math.round(focus.z));
+    sun.target.position.set(Math.round(focus.x), Math.round(focus.y), Math.round(focus.z));
     sun.position.copy(sun.target.position).add(offset);
   };
 }

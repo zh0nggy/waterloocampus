@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import type { FootprintCollider } from "./collision";
 import { Character } from "./character";
+import type { Terrain } from "./terrain";
 
 const EYE_HEIGHT = 1.65;
 const WALK_SPEED = 1.6; // m/s, a normal walking pace
@@ -41,6 +42,7 @@ export class Player {
     private camera: THREE.PerspectiveCamera,
     private dom: HTMLElement,
     private collider: FootprintCollider,
+    private terrain: Terrain,
     scene: THREE.Scene,
   ) {
     scene.add(this.character.root);
@@ -74,8 +76,9 @@ export class Player {
     for (let r = 0; r < 300; r += 3)
       for (let a = 0; a < Math.PI * 2; a += Math.PI / 8) {
         const x = east + Math.cos(a) * r, y = north + Math.sin(a) * r;
-        if (!this.collider.hit(x, y, 6)) {
-          this.position.set(x, 0, -y);
+        const gy = this.terrain.heightAt(x, y);
+        if (!this.collider.hit(x, y, 6, gy)) {
+          this.position.set(x, gy, -y);
           return;
         }
       }
@@ -83,8 +86,9 @@ export class Player {
 
   /** Move to (east, north), or the nearest open spot if that's inside a building. */
   teleport(east: number, north: number): void {
-    if (this.collider.hit(east, north, RADIUS + 0.2)) this.spawnNear(east, north);
-    else this.position.set(east, 0, -north);
+    const gy = this.terrain.heightAt(east, north);
+    if (this.collider.hit(east, north, RADIUS + 0.2, gy)) this.spawnNear(east, north);
+    else this.position.set(east, gy, -north);
     this.vy = 0;
     this.grounded = true;
   }
@@ -110,10 +114,25 @@ export class Player {
       this.turnToward(Math.atan2(-mx, -mz), dt);
     }
 
+    const groundY = this.terrain.heightAt(this.position.x, -this.position.z);
     if (this.grounded && k.has("Space")) { this.vy = JUMP_SPEED; this.grounded = false; }
-    this.vy -= GRAVITY * dt;
-    this.position.y += this.vy * dt;
-    if (this.position.y <= 0) { this.position.y = 0; this.vy = 0; this.grounded = true; }
+    if (this.grounded) {
+      if (this.position.y - groundY <= 0.45) {
+        this.position.y = groundY;
+        this.vy = 0;
+      } else {
+        this.grounded = false;
+      }
+    }
+    if (!this.grounded) {
+      this.vy -= GRAVITY * dt;
+      this.position.y += this.vy * dt;
+      if (this.position.y <= groundY) {
+        this.position.y = groundY;
+        this.vy = 0;
+        this.grounded = true;
+      }
+    }
 
     const c = this.character.root;
     c.position.copy(this.position);
@@ -149,12 +168,13 @@ export class Player {
       this.position.z - sin * CAM_SHOULDER,
     );
 
-    // Pull the camera in if a building volume is between it and the character.
+    // Pull the camera in if a building volume or hillside is between it and the character.
     let allowed = CAM_DISTANCE;
     for (let d = 0.5; d <= CAM_DISTANCE; d += 0.25) {
       const x = pivot.x - look.x * d, y = pivot.y - look.y * d, z = pivot.z - look.z * d;
       const b = this.collider.hit(x, -z, 0.25, y, 0.3);
-      if (b || y < 0.25) { allowed = Math.max(0.6, d - 0.3); break; }
+      const gy = this.terrain.heightAt(x, -z);
+      if (b || y < gy + 0.35) { allowed = Math.max(0.6, d - 0.3); break; }
     }
     this.camDist = allowed < this.camDist ? allowed : this.camDist + (allowed - this.camDist) * Math.min(1, dt * 4);
     this.camera.position.copy(pivot).addScaledVector(look, -this.camDist);
@@ -163,8 +183,12 @@ export class Player {
   /** Move per axis so you slide along walls instead of sticking to them. */
   private tryMove(dx: number, dz: number): void {
     const p = this.position;
-    if (!this.collider.hit(p.x + dx, -p.z, RADIUS, p.y)) p.x += dx;
-    if (!this.collider.hit(p.x, -(p.z + dz), RADIUS, p.y)) p.z += dz;
+    const nx = p.x + dx;
+    const elevX = Math.max(p.y, this.terrain.heightAt(nx, -p.z));
+    if (!this.collider.hit(nx, -p.z, RADIUS, elevX)) p.x = nx;
+    const nz = p.z + dz;
+    const elevZ = Math.max(p.y, this.terrain.heightAt(p.x, -nz));
+    if (!this.collider.hit(p.x, -nz, RADIUS, elevZ)) p.z = nz;
   }
 
   /** Feet position in world coords (x = east, z = -north) plus body heading, ready to send over the network. */
