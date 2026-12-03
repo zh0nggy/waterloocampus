@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { Building, Entrance, ParkingLot, Path, Vec2, WorldData } from "@wc/shared";
+import { isAnyRoad, isWalkway, type PavementIndex } from "../pavement";
 
 // University of Waterloo Place (UWP) OSM building IDs
 const UWP_IDS = {
@@ -13,17 +14,15 @@ const UWP_IDS = {
   woolwich: "w145078454",
 } as const;
 
-const COURT_META: Record<string, { code: string; name: string }> = {
-  [UWP_IDS.wilmot]: { code: "WMC", name: "WILMOT COURT" },
-  [UWP_IDS.wellesley]: { code: "WLC", name: "WELLESLEY COURT" },
-  [UWP_IDS.waterloo]: { code: "WAS", name: "WATERLOO COURT" },
-  [UWP_IDS.woolwich]: { code: "WWC", name: "WOOLWICH COURT" },
-};
-
-const COURT_IDS = new Set<string>(Object.keys(COURT_META));
+const COURT_IDS = new Set<string>([
+  UWP_IDS.wilmot,
+  UWP_IDS.wellesley,
+  UWP_IDS.waterloo,
+  UWP_IDS.woolwich,
+]);
 
 // Bounding box of UWP dorms + parking lots (local campus metres)
-const UWP_MIN_E = 430, UWP_MAX_E = 850, UWP_MIN_N = -125, UWP_MAX_N = 155;
+const UWP_MIN_E = 430, UWP_MAX_E = 850, UWP_MIN_N = -125, UWP_MAX_N = 180;
 
 /** Deterministic PRNG (Mulberry32). */
 function rng(seed: number): () => number {
@@ -571,81 +570,12 @@ function addGlazedDoubleDoor(
   }
 }
 
-/** Canvas-rendered UW black-and-gold architectural plaque or monument sign. */
-function createSignPlaque(
-  text: string,
-  subtext: string | null,
-  midE: number, midN: number,
-  tE: number, tN: number,
-  centerY: number,
-  distOut: number,
-  width: number,
-  height: number,
-  maxAnisotropy: number,
-  bgHex = "#1e2024",
-  fgHex = "#f5f2ea",
-  accentHex = "#e2b234",
-): THREE.Mesh {
-  const c = document.createElement("canvas");
-  c.width = 512;
-  c.height = 144;
-  const g = c.getContext("2d")!;
-  g.fillStyle = bgHex;
-  g.fillRect(0, 0, c.width, c.height);
-  g.fillStyle = accentHex;
-  g.fillRect(0, 0, 18, c.height);
-  g.fillRect(0, c.height - 8, c.width, 8);
-  g.fillStyle = fgHex;
-  g.textAlign = "center";
-  g.textBaseline = "middle";
-  if (subtext) {
-    g.font = "700 42px system-ui, -apple-system, sans-serif";
-    g.fillText(text, c.width / 2 + 8, 52);
-    g.font = "600 24px system-ui, -apple-system, sans-serif";
-    g.fillStyle = accentHex;
-    g.fillText(subtext, c.width / 2 + 8, 102);
-  } else {
-    g.font = "700 48px system-ui, -apple-system, sans-serif";
-    g.fillText(text, c.width / 2 + 8, 68);
-  }
-
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = Math.min(maxAnisotropy, 8);
-  const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.5 });
-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(width, height), mat);
-
-  const nE = tN, nN = -tE;
-  mesh.position.set(midE + distOut * nE, centerY, -(midN + distOut * nN));
-  mesh.rotation.y = Math.atan2(nE, -nN);
-  return mesh;
-}
-
-/** Freestanding black-and-gold UW monument pillar sign (matches Street View lawn signs). */
-function addLawnMonumentSign(
-  buckets: UWPBuckets,
-  signs: THREE.Group,
-  e: number, n: number,
-  tE: number, tN: number,
-  code: string,
-  title: string,
-  aniso: number,
-): void {
-  const darkCol = new THREE.Color(0x1f2125);
-  const goldCol = new THREE.Color(0xe2b234);
-  buckets.trim.wallBox(e, n, tE, tN, 0, 1.95, 0.34, -0.10, 0.10, darkCol);
-  buckets.trim.wallBox(e, n, tE, tN, 1.78, 1.95, 0.35, -0.11, 0.11, goldCol);
-  signs.add(createSignPlaque(code, title, e, n, tE, tN, 1.32, 0.115, 0.64, 0.42, aniso));
-}
-
 // ---------- 1. Claudette Millar Hall (CMH) — Street View matched ----------
 
 function buildCMH(
   b: Building,
   entrances: Entrance[],
   buckets: UWPBuckets,
-  signs: THREE.Group,
-  aniso: number,
 ): void {
   const parts = b.parts && b.parts.length >= 2
     ? b.parts
@@ -792,14 +722,6 @@ function buildCMH(
   // Wide concrete steps + accessibility tactile strip
   buckets.trim.wallBox(mainHit.projE, mainHit.projN, mainHit.tE, mainHit.tN, 0.0, 0.12, canopyW * 0.52, 0, 3.8, precastGray);
   buckets.trim.wallBox(mainHit.projE, mainHit.projN, mainHit.tE, mainHit.tN, 0.11, 0.14, 1.8, 3.2, 3.7, new THREE.Color(0xe6c133)); // yellow tactile strip
-  // Wall plaque + freestanding black-and-gold monument sign
-  signs.add(createSignPlaque("CLAUDETTE MILLAR HALL", "165 UNIVERSITY AVE W", mainHit.projE, mainHit.projN, mainHit.tE, mainHit.tN, canopyH - 0.17, canopyD + 0.05, 5.2, 0.95, aniso));
-  addLawnMonumentSign(
-    buckets, signs,
-    mainHit.projE - 5.2 * mainHit.tE + 4.4 * mnE,
-    mainHit.projN - 5.2 * mainHit.tN + 4.4 * mnN,
-    mainHit.tE, mainHit.tN, "CMH", "CLAUDETTE MILLAR HALL", aniso,
-  );
 
   // Secondary CMH entrances (e.g. SE door at 608.5,-40.1)
   for (const ent of cmhEntrances) {
@@ -814,12 +736,8 @@ function buildCMH(
 
 function buildTowerHall(
   b: Building,
-  code: string,
-  label: string,
   entranceTargets: Vec2[],
   buckets: UWPBuckets,
-  signs: THREE.Group,
-  aniso: number,
 ): void {
   const ring = b.footprint;
   const h = b.height; // 50.4 m (13 storeys)
@@ -911,30 +829,15 @@ function buildTowerHall(
   buckets.trim.wallBox(cx, cy, ob.ux, ob.uy, h + 4.0, h + 4.5, 5.45, -4.65, 4.65, darkFascia);
 
   // Real Ground-Floor Entrances on the reddish-brown brick base
-  entranceTargets.forEach((target, idx) => {
+  for (const target of entranceTargets) {
     const face = findFacingEdge(ring, target[0], target[1], 8.0);
     addGlazedDoubleDoor(buckets, face.midE, face.midN, face.tE, face.tN, 4.2, 3.0, 0.05, whiteMullion, lobbyGlass, 2.6);
-    // Wall-mounted black-and-gold BH/EH plaque right beside the entrance door (exact Street View match!)
-    signs.add(createSignPlaque(
-      code, label,
-      face.midE + 2.85 * face.tE, face.midN + 2.85 * face.tN,
-      face.tE, face.tN, 2.05, 0.08, 1.35, 0.72, aniso,
-    ));
-    if (idx === 0) {
-      const nE = face.tN, nN = -face.tE;
-      addLawnMonumentSign(
-        buckets, signs,
-        face.midE - 3.6 * face.tE + 3.6 * nE,
-        face.midN - 3.6 * face.tN + 3.6 * nN,
-        face.tE, face.tN, code, label, aniso,
-      );
-    }
-  });
+  }
 }
 
 // ---------- 3. UW Place Grand Commons — Street View matched ----------
 
-function buildGrandCommons(b: Building, buckets: UWPBuckets, signs: THREE.Group, aniso: number): void {
+function buildGrandCommons(b: Building, buckets: UWPBuckets): void {
   const ring = b.footprint;
   const h = 5.0;
 
@@ -972,7 +875,6 @@ function buildGrandCommons(b: Building, buckets: UWPBuckets, signs: THREE.Group,
   // Real glazed double entrance doors facing NW (Eby/driveway) and SE (courtyard)
   const frontNW = findFacingEdge(ring, 622, 42, 6.0);
   addGlazedDoubleDoor(buckets, frontNW.midE, frontNW.midN, frontNW.tE, frontNW.tN, 3.8, 3.0, 0.06, silverFrame, glassCol, 2.4);
-  signs.add(createSignPlaque("UW PLACE", "GRAND COMMONS", frontNW.midE, frontNW.midN, frontNW.tE, frontNW.tN, h - 0.55, 0.39, 4.4, 0.86, aniso));
 
   const frontSW = findFacingEdge(ring, 595, -5, 6.0);
   addGlazedDoubleDoor(buckets, frontSW.midE, frontSW.midN, frontSW.tE, frontSW.tN, 3.8, 3.0, 0.06, silverFrame, glassCol, 2.4);
@@ -990,13 +892,10 @@ function buildUWPCourt(
   entrances: Entrance[],
   nearFootways: Path[],
   buckets: UWPBuckets,
-  signs: THREE.Group,
-  aniso: number,
 ): void {
   const ring = b.footprint;
   const h = b.height; // 12.4 m (3 storeys)
   const [cx, cy] = centroid(ring);
-  const meta = COURT_META[b.id] ?? { code: "UWP", name: (b.name ?? "UWP COURT").toUpperCase() };
 
   // Exact Street View palette from 104 Seagram Dr (final_step_92.png)
   const creamSiding = new THREE.Color(0xdfd7bd);   // warm cream/beige vertical ribbed cladding
@@ -1071,7 +970,7 @@ function buildUWPCourt(
   const entryEdgeSet = new Set(entryHits.map((e) => e.edgeIdx));
 
   // Build 1-storey reddish-brown brick entrance links with dark brown fascia & white-framed glazed double doors
-  entryHits.forEach((eh, idx) => {
+  for (const eh of entryHits) {
     const linkW = Math.min(eh.edgeLen - 0.6, 8.6);
     const linkH = 3.65;
     const linkD = 1.45;
@@ -1081,25 +980,7 @@ function buildUWPCourt(
     buckets.trim.wallBox(eh.projE, eh.projN, eh.tE, eh.tN, linkH - 0.60, linkH, linkW * 0.5 + 0.16, 0, linkD + 0.24, linkFascia, roofCol);
     // Crisp white-framed glazed double doors + transom
     addGlazedDoubleDoor(buckets, eh.projE, eh.projN, eh.tE, eh.tN, Math.min(linkW - 1.2, 3.2), 2.75, linkD, whiteFrame, doorGlass, 2.2);
-    // Black-and-gold court code plaque mounted on brick beside door (matches `WAS` in final_step_92.png!)
-    if (linkW >= 4.6) {
-      signs.add(createSignPlaque(
-        meta.code, null,
-        eh.projE + 2.15 * eh.tE, eh.projN + 2.15 * eh.tN,
-        eh.tE, eh.tN, 1.85, linkD + 0.05, 0.72, 0.92, aniso,
-      ));
-    }
-    // Freestanding black-and-gold UWP pillar sign on the lawn by the main entrance
-    if (idx === 0) {
-      const nE = eh.tN, nN = -eh.tE;
-      addLawnMonumentSign(
-        buckets, signs,
-        eh.projE - (linkW * 0.5 + 2.2) * eh.tE + 3.4 * nE,
-        eh.projN - (linkW * 0.5 + 2.2) * eh.tN + 3.4 * nN,
-        eh.tE, eh.tN, meta.code, meta.name, aniso,
-      );
-    }
-  });
+  }
 
   // Grouped dark-bronze windows + occasional mustard-ochre stairwell accent bands on all 3 storeys
   for (let i = 0; i < ring.length; i++) {
@@ -1153,13 +1034,14 @@ function addParkedCar(
   // wallBox: tangent `(tE, tN)`, outward normal `(tN, -tE)`. Setting `tE = -fN, tN = fE` gives outward normal `(fE, fN)`!
   const tE = -fN, tN = fE;
 
+  const LOT_Y = 0.055;
   const isSUV = style === "suv";
   const isHatch = style === "hatch";
-  const halfW = isSUV ? 0.94 : 0.88;
-  const halfL = isSUV ? 2.25 : isHatch ? 1.92 : 2.18;
-  const chassisY0 = isSUV ? 0.30 : 0.24;
-  const beltY = isSUV ? 0.94 : 0.78;
-  const roofY = isSUV ? 1.58 : isHatch ? 1.36 : 1.32;
+  const halfW = isSUV ? 0.92 : 0.86;
+  const halfL = isSUV ? 2.15 : isHatch ? 1.86 : 2.08;
+  const chassisY0 = LOT_Y + (isSUV ? 0.28 : 0.22);
+  const beltY = LOT_Y + (isSUV ? 0.92 : 0.76);
+  const roofY = LOT_Y + (isSUV ? 1.56 : isHatch ? 1.34 : 1.30);
   const roofCol = bodyCol.clone().multiplyScalar(1.06);
   const glassCol = new THREE.Color(0x283642);
   const tireCol = new THREE.Color(0x222428);
@@ -1168,8 +1050,8 @@ function addParkedCar(
   const headLight = new THREE.Color(0xf7f5e8);
   const tailLight = new THREE.Color(0xc8322c);
 
-  // Subtle dark contact shadow pad under the car
-  buckets.asphalt.wallBox(e, n, tE, tN, 0.032, 0.04, halfW + 0.08, -(halfL + 0.08), halfL + 0.08, new THREE.Color(0x3a3c40));
+  // Subtle dark contact shadow pad sitting cleanly on top of the parking lot asphalt
+  buckets.asphalt.wallBox(e, n, tE, tN, LOT_Y + 0.004, LOT_Y + 0.009, halfW + 0.08, -(halfL + 0.08), halfL + 0.08, new THREE.Color(0x3a3c40));
 
   // Main lower body + subtle dark bumpers
   buckets.car.wallBox(e, n, tE, tN, chassisY0, beltY, halfW, -halfL, halfL, bodyCol, roofCol);
@@ -1177,8 +1059,8 @@ function addParkedCar(
   buckets.trim.wallBox(e, n, tE, tN, chassisY0 - 0.04, chassisY0 + 0.20, halfW + 0.02, -(halfL + 0.04), -(halfL - 0.14), bumperCol);
 
   // Upper greenhouse cabin (inset slightly from hood & trunk)
-  const cabBack = isSUV ? -halfL + 0.22 : isHatch ? -halfL + 0.26 : -halfL + 0.62;
-  const cabFront = isSUV ? halfL - 0.95 : halfL - 0.92;
+  const cabBack = isSUV ? -halfL + 0.22 : isHatch ? -halfL + 0.26 : -halfL + 0.60;
+  const cabFront = isSUV ? halfL - 0.90 : halfL - 0.88;
   const cabHalfW = halfW - 0.11;
   buckets.glass.wallBox(e, n, tE, tN, beltY - 0.02, roofY - 0.08, cabHalfW, cabBack, cabFront, glassCol);
   // Roof cap
@@ -1191,33 +1073,83 @@ function addParkedCar(
     buckets.trim.wallBox(e + lx * tE, n + lx * tN, tE, tN, beltY - 0.26, beltY - 0.10, 0.20, -(halfL + 0.03), -(halfL - 0.02), tailLight);
   }
 
-  // 4 tires + hubcaps
-  const wheelY = isSUV ? 0.34 : 0.29;
+  // 4 tires + hubcaps sitting squarely on LOT_Y
+  const wheelR = isSUV ? 0.32 : 0.27;
   const wheelX = halfW - 0.06;
-  const wheelFront = halfL - 0.68;
-  const wheelRear = -(halfL - 0.68);
+  const wheelFront = halfL - 0.64;
+  const wheelRear = -(halfL - 0.64);
   for (const wy of [wheelFront, wheelRear]) {
     for (const side of [-1, 1]) {
       const we = e + side * wheelX * tE + wy * fE;
       const wn = n + side * wheelX * tN + wy * fN;
-      buckets.trim.wallBox(we, wn, tE, tN, 0.03, wheelY * 2, 0.12, -wheelY, wheelY, tireCol);
-      buckets.trim.wallBox(we + side * 0.05 * tE, wn + side * 0.05 * tN, tE, tN, wheelY * 0.55, wheelY * 1.45, 0.09, -wheelY * 0.45, wheelY * 0.45, rimCol);
+      buckets.trim.wallBox(we, wn, tE, tN, LOT_Y, LOT_Y + wheelR * 2, 0.12, -wheelR, wheelR, tireCol);
+      buckets.trim.wallBox(we + side * 0.05 * tE, wn + side * 0.05 * tN, tE, tN, LOT_Y + wheelR * 0.55, LOT_Y + wheelR * 1.45, 0.09, -wheelR * 0.45, wheelR * 0.45, rimCol);
     }
   }
 }
 
+/** Add a clipped perimeter curb around a parking lot, leaving open gaps wherever a road or walkway enters. */
+function addClippedLotCurb(
+  acc: Accum,
+  ring: Vec2[],
+  lotId: string,
+  pavement: PavementIndex,
+  col: THREE.Color,
+): void {
+  const topCol = col.clone().multiplyScalar(1.07);
+  const curbW = 0.22;
+  const curbH = 0.12;
+  const n = ring.length;
+
+  for (let i = 0; i < n; i++) {
+    const [x1, y1] = ring[i], [x2, y2] = ring[(i + 1) % n];
+    const dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy);
+    if (len < 0.4) continue;
+    const tE = dx / len, tN = dy / len;
+    const outE = tN, outN = -tE; // outward normal of CCW lot ring
+    const steps = Math.max(1, Math.ceil(len / 1.2));
+    const stepLen = len / steps;
+
+    let runStart = -1;
+    const flush = (runEnd: number) => {
+      if (runStart < 0) return;
+      const d0 = runStart * stepLen, d1 = runEnd * stepLen;
+      if (d1 - d0 >= 0.4) {
+        const dm = (d0 + d1) * 0.5;
+        acc.wallBox(x1 + tE * dm, y1 + tN * dm, tE, tN, 0, curbH, (d1 - d0) * 0.5, 0, curbW, col, topCol);
+      }
+      runStart = -1;
+    };
+
+    for (let k = 0; k < steps; k++) {
+      const dm = (k + 0.5) * stepLen;
+      const cx = x1 + tE * dm + outE * (curbW * 0.5);
+      const cn = y1 + tN * dm + outN * (curbW * 0.5);
+      const blocked =
+        pavement.inParking(cx, cn, lotId) ||
+        pavement.inPath(cx, cn, isAnyRoad, 0.55) ||
+        pavement.inPath(cx, cn, isWalkway, 0.20);
+      if (blocked) flush(k);
+      else if (runStart < 0) runStart = k;
+    }
+    flush(steps);
+  }
+}
+
 /**
- * Render all UWP parking lots with curbed gray asphalt pads, yellow/white painted stall lines,
- * concrete wheel stops, accessible blue bays, and stylized low-poly parked cars!
+ * Render all UWP parking lots at Priority 1 (`parking lot > main road > small road`):
+ * curbed gray asphalt pads, razor-straight parallel stall lines aligned to each lot's primary axis,
+ * concrete wheel stops, accessible blue bays, and stylized low-poly parked cars.
  */
 function buildUWPParking(
-  world: WorldData,
   uwpLots: ParkingLot[],
   nearBuildings: Building[],
   nearRoads: Path[],
+  pavement: PavementIndex,
   buckets: UWPBuckets,
 ): void {
   const rand = rng(202505);
+  const LOT_Y = 0.055;
   const asphaltCol = new THREE.Color(0x65686d);
   const curbCol = new THREE.Color(0xcfcbc2);
   const yellowLine = new THREE.Color(0xe5c349);
@@ -1226,112 +1158,168 @@ function buildUWPParking(
   const stopCol = new THREE.Color(0xd0ccc3);
 
   const carPalette = [
-    new THREE.Color(0x32373e), // dark charcoal (like SUV in final_step_92.png)
-    new THREE.Color(0x4b5868), // slate blue-gray (like crossover in final_step_92.png)
-    new THREE.Color(0xd5d8dc), // metallic silver
-    new THREE.Color(0xedece6), // pearl white
-    new THREE.Color(0x1f2226), // obsidian black
-    new THREE.Color(0x8e2d2c), // deep crimson
-    new THREE.Color(0x2d4a6e), // midnight blue
-    new THREE.Color(0x3f5745), // dark forest green
-    new THREE.Color(0xa69b88), // warm champagne
+    new THREE.Color(0x32373e),
+    new THREE.Color(0x4b5868),
+    new THREE.Color(0xd5d8dc),
+    new THREE.Color(0xedece6),
+    new THREE.Color(0x1f2226),
+    new THREE.Color(0x8e2d2c),
+    new THREE.Color(0x2d4a6e),
+    new THREE.Color(0x3f5745),
+    new THREE.Color(0xa69b88),
   ];
   const carStyles: ("sedan" | "hatch" | "suv")[] = ["suv", "sedan", "hatch", "suv", "sedan"];
-
-  const parkedCars: Vec2[] = [];
 
   for (let li = 0; li < uwpLots.length; li++) {
     const lot = uwpLots[li];
     const ring = lot.footprint;
     const holes = lot.holes ?? [];
 
-    // 1. Asphalt pad + raised concrete perimeter curb
-    addFlatCap(buckets.asphalt, ring, 0.025, asphaltCol, holes);
-    addPerimeterBand(buckets.trim, ring, 0, 0.11, 0.22, curbCol);
+    // 1. Priority-1 asphalt pad + clipped perimeter curb (open at driveway/road entries!)
+    addFlatCap(buckets.asphalt, ring, LOT_Y, asphaltCol, holes);
+    addClippedLotCurb(buckets.trim, ring, lot.id, pavement, curbCol);
 
-    // Yellow stripes for central Seagram & Wilmot west lots (Street View match), white on smaller bays
     const stripeCol = li % 3 === 0 ? whiteLine : yellowLine;
 
-    // 2. Walk perimeter edges >= 6.5 m and paint perpendicular parking stalls inward
-    for (let i = 0; i < ring.length; i++) {
-      const [x1, y1] = ring[i], [x2, y2] = ring[(i + 1) % ring.length];
-      const dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy);
-      if (len < 6.5) continue;
+    // Track accepted stalls across this lot so opposing or corner edges NEVER cross or double-stripe!
+    const placedStalls: { x: number; y: number; inE: number; inN: number }[] = [];
+    const parkedCars: Vec2[] = [];
 
-      const tE = dx / len, tN = dy / len;
-      // Ring is CCW, so inward normal is left normal: (-tN, tE)
-      const inE = -tN, inN = tE;
+    // Sort edges longest-first so primary parking rows always take priority over short end edges
+    const edges = ring
+      .map((p1, i) => {
+        const p2 = ring[(i + 1) % ring.length];
+        const dx = p2[0] - p1[0], dy = p2[1] - p1[1], len = Math.hypot(dx, dy);
+        return { x1: p1[0], y1: p1[1], dx, dy, len };
+      })
+      .filter((e) => e.len >= 6.5)
+      .sort((a, b) => b.len - a.len);
+
+    for (const edge of edges) {
+      // Use each straight edge's OWN exact unit tangent & inward normal so EVERY stall is 100% perpendicular (90°)
+      // to its own curb—including curved/multi-segment lots like Wilmot Court North!
+      const tE = edge.dx / edge.len, tN = edge.dy / edge.len;
+      const inE = -tN, inN = tE; // CCW left normal = inward into the parking lot
+
+      // Skip open road-facing driveway edges (cars drive in/out across these; stalls go on curbed sides!)
+      const edgeMidE = edge.x1 + edge.dx * 0.5, edgeMidN = edge.y1 + edge.dy * 0.5;
+      if (pavement.inPath(edgeMidE, edgeMidN, isAnyRoad, 0.9)) continue;
+
       const stallW = 2.65;
-      const stallD = 4.9;
-      const count = Math.floor((len - 1.6) / stallW);
+      const stallD = 4.75;
+      const count = Math.floor((edge.len - 2.0) / stallW);
       if (count < 2) continue;
 
-      // Paint stall stripes & place cars for stalls whose interior stays inside the lot and clear of drive aisles/buildings
-      const startOff = (len - count * stallW) * 0.5;
-      let drewAnyOnEdge = false;
+      const startOff = (edge.len - count * stallW) * 0.5;
+      const validIndices: number[] = [];
+
+      const insideLot = (px: number, py: number) =>
+        pointInRing(px, py, ring) && !holes.some((h) => pointInRing(px, py, h));
+
+      /** Strict clearance check so no stall stripe (yellow or white) ever touches grass, sidewalks, roads, or buildings. */
+      const lineClear = (baseE: number, baseN: number): boolean => {
+        for (const d of [0.30, 1.65, 3.1, stallD - 0.12]) {
+          const px = baseE + d * inE, py = baseN + d * inN;
+          if (!insideLot(px, py)) return false;
+          if (pavement.inPath(px, py, isWalkway, 0.25)) return false;
+          if (pavement.inPath(px, py, isAnyRoad, 0.15)) return false;
+          if (nearBuildings.some((b) => pointInRing(px, py, b.footprint) || distToRing(px, py, b.footprint) < 0.6)) return false;
+        }
+        return true;
+      };
 
       for (let k = 0; k < count; k++) {
-        const sCenter = startOff + (k + 0.5) * stallW;
-        const cE = x1 + sCenter * tE + (stallD * 0.52) * inE;
-        const cN = y1 + sCenter * tN + (stallD * 0.52) * inN;
-        const deepE = x1 + sCenter * tE + (stallD + 0.4) * inE;
-        const deepN = y1 + sCenter * tN + (stallD + 0.4) * inN;
+        const sLeft = startOff + k * stallW;
+        const sCenter = sLeft + stallW * 0.5;
+        const sRight = sLeft + stallW;
+        const baseE = edge.x1 + sCenter * tE;
+        const baseN = edge.y1 + sCenter * tN;
+        const cE = baseE + (stallD * 0.52) * inE;
+        const cN = baseN + (stallD * 0.52) * inN;
 
-        // Verify stall fits cleanly inside the lot polygon and doesn't overlap a building or road centerline
-        if (!pointInRing(cE, cN, ring) || !pointInRing(deepE, deepN, ring)) continue;
-        if (holes.some((h) => pointInRing(cE, cN, h))) continue;
-        if (nearBuildings.some((b) => pointInRing(cE, cN, b.footprint) || distToRing(cE, cN, b.footprint) < 1.8)) continue;
-        if (nearRoads.some((r) => (r.kind === "arterial" || r.kind === "road") && distToPolyline(cE, cN, r.points) < 6.2)) continue;
+        // Verify ALL 4 corners of the stall + both boundary lines sit strictly inside the lot and clear of everything else
+        const hw = stallW * 0.48;
+        const corners: Vec2[] = [
+          [baseE - hw * tE + 0.30 * inE, baseN - hw * tN + 0.30 * inN],
+          [baseE + hw * tE + 0.30 * inE, baseN + hw * tN + 0.30 * inN],
+          [baseE - hw * tE + (stallD - 0.05) * inE, baseN - hw * tN + (stallD - 0.05) * inN],
+          [baseE + hw * tE + (stallD - 0.05) * inE, baseN + hw * tN + (stallD - 0.05) * inN],
+        ];
+        if (!corners.every(([qx, qy]) => insideLot(qx, qy))) continue;
+        if (!lineClear(edge.x1 + sLeft * tE, edge.y1 + sLeft * tN)) continue;
+        if (!lineClear(edge.x1 + sRight * tE, edge.y1 + sRight * tN)) continue;
+
+        // Keep stalls clear of buildings, sidewalks, & main/service drive aisles
+        if (pavement.inPath(cE, cN, isWalkway, 1.0)) continue;
+        if (nearBuildings.some((b) => pointInRing(cE, cN, b.footprint) || distToRing(cE, cN, b.footprint) < 1.6)) continue;
+        if (nearRoads.some((r) => (r.kind === "arterial" || r.kind === "road") && distToPolyline(cE, cN, r.points) < 6.4)) continue;
         if (nearRoads.some((r) => r.kind === "service" && distToPolyline(cE, cN, r.points) < 3.4)) continue;
 
-        drewAnyOnEdge = true;
+        // Strictly prevent overlapping stalls from opposing or angled edges
+        const overlapsExisting = placedStalls.some((st) => {
+          const d = Math.hypot(st.x - cE, st.y - cN);
+          const sameDir = st.inE * inE + st.inN * inN > 0.85;
+          return d < (sameDir ? 2.45 : 5.5);
+        });
+        if (overlapsExisting) continue;
 
-        // Paint left stall divider line (wallBox: tangent=t, outward=-in -> use d from -stallD to -0.15)
+        placedStalls.push({ x: cE, y: cN, inE, inN });
+        validIndices.push(k);
+      }
+
+      if (validIndices.length === 0) continue;
+      const validSet = new Set(validIndices);
+
+      // Draw ONE crisp single divider line on each valid stall boundary + wheel stop + optional car
+      for (const k of validIndices) {
         const sLeft = startOff + k * stallW;
+        const sCenter = sLeft + stallW * 0.5;
+        const sRight = sLeft + stallW;
+
         buckets.paint.wallBox(
-          x1 + sLeft * tE, y1 + sLeft * tN,
+          edge.x1 + sLeft * tE, edge.y1 + sLeft * tN,
           tE, tN,
-          0.030, 0.036,
+          LOT_Y + 0.004, LOT_Y + 0.009,
           0.055,
-          -stallD, -0.18,
+          -stallD, -0.25,
           stripeCol,
         );
-        // Right boundary line on last stall
-        if (k === count - 1) {
-          const sRight = startOff + (k + 1) * stallW;
+        if (!validSet.has(k + 1)) {
           buckets.paint.wallBox(
-            x1 + sRight * tE, y1 + sRight * tN,
+            edge.x1 + sRight * tE, edge.y1 + sRight * tN,
             tE, tN,
-            0.030, 0.036,
+            LOT_Y + 0.004, LOT_Y + 0.009,
             0.055,
-            -stallD, -0.18,
+            -stallD, -0.25,
             stripeCol,
           );
         }
 
-        // Low concrete wheel stop near the curb
+        // Low concrete wheel stop parallel to the curb
         buckets.trim.wallBox(
-          x1 + sCenter * tE, y1 + sCenter * tN,
+          edge.x1 + sCenter * tE, edge.y1 + sCenter * tN,
           tE, tN,
-          0.025, 0.13,
+          LOT_Y, LOT_Y + 0.11,
           0.85,
-          -0.88, -0.68,
+          -0.95, -0.75,
           stopCol,
         );
 
-        // Occasional blue accessible stall marker (like Street View SW Waterloo / CMH!)
-        if (k === 0 && li % 3 === 1) {
+        // Occasional blue accessible stall marker
+        if (k === validIndices[0] && li % 3 === 1) {
           buckets.paint.wallBox(
-            x1 + sCenter * tE, y1 + sCenter * tN,
+            edge.x1 + sCenter * tE, edge.y1 + sCenter * tN,
             tE, tN,
-            0.029, 0.035,
+            LOT_Y + 0.003, LOT_Y + 0.008,
             0.72,
-            -3.1, -1.6,
+            -3.0, -1.55,
             blueBay,
           );
         }
 
-        // Park a stylized low-poly car in ~26% of stalls (realistic sparse UWP occupancy, showing painted stalls clearly)
+        // Park a stylized low-poly car in ~26% of valid stalls
+        const cE = edge.x1 + sCenter * tE + (stallD * 0.54) * inE;
+        const cN = edge.y1 + sCenter * tN + (stallD * 0.54) * inN;
         if (rand() < 0.26 && parkedCars.every(([pe, pn]) => Math.hypot(pe - cE, pn - cN) > 3.1)) {
           parkedCars.push([cE, cN]);
           const backedIn = rand() < 0.42;
@@ -1342,10 +1330,8 @@ function buildUWPParking(
           addParkedCar(buckets, cE, cN, fE, fN, style, col);
         }
       }
-      void drewAnyOnEdge;
     }
   }
-  void world;
 }
 
 // ---------- 6. UWP Courtyards: Trees, Lamp Posts, Benches ----------
@@ -1436,6 +1422,25 @@ function buildUWPProps(
   const placedLamps: Vec2[] = [];
   const placedBenches: Vec2[] = [];
 
+  // Helper: find closest point on any nearby road so lampposts ALWAYS orient toward the road (falling back to walkway).
+  const nearRoadsOnly = nearPaths.filter((p) => isAnyRoad(p.kind));
+  const closestRoadDir = (px: number, py: number, fallbackE: number, fallbackN: number): Vec2 => {
+    let bestD2 = 24 * 24;
+    let aimE = fallbackE, aimN = fallbackN;
+    for (const r of nearRoadsOnly) {
+      for (let j = 0; j < r.points.length - 1; j++) {
+        const [ax, ay] = r.points[j], [bx, by] = r.points[j + 1];
+        const rdx = bx - ax, rdy = by - ay, l2 = rdx * rdx + rdy * rdy;
+        const t = l2 > 1e-6 ? Math.max(0, Math.min(1, ((px - ax) * rdx + (py - ay) * rdy) / l2)) : 0;
+        const cx = ax + t * rdx, cy = ay + t * rdy;
+        const d2 = (cx - px) * (cx - px) + (cy - py) * (cy - py);
+        if (d2 < bestD2) { bestD2 = d2; aimE = cx; aimN = cy; }
+      }
+    }
+    const dx = aimE - px, dy = aimN - py, l = Math.hypot(dx, dy);
+    return l > 0.05 ? [dx / l, dy / l] : [1, 0];
+  };
+
   for (const p of nearPaths) {
     if (p.kind !== "footway" && p.kind !== "sidewalk") continue;
     for (let i = 0; i < p.points.length - 1; i++) {
@@ -1452,13 +1457,13 @@ function buildUWPProps(
 
       if (placedLamps.every(([e, n]) => Math.hypot(e - lx, n - ly) > 24) && isClear(lx, ly, 2.2, 1.4, 0.8)) {
         placedLamps.push([lx, ly]);
-        // Cylindrical concrete base + black pole + modern arm fixture (matches Street View)
+        // Orient arm directly toward the nearest road (or walkway if deep in a courtyard)
+        const [aimE, aimN] = closestRoadDir(lx, ly, midE, midN);
+        const ltE = -aimN, ltN = aimE; // wallBox outward normal = (ltN, -ltE) = (aimE, aimN)!
         buckets.trim.prism(lx, ly, 0, 0.72, 0.24, 0.22, 8, baseCol, true);
         buckets.trim.prism(lx, ly, 0.72, 4.6, 0.085, 0.065, 6, poleCol, false);
-        const armA = Math.min(0, 0.65 * side), armB = Math.max(0, 0.65 * side);
-        const glowA = Math.min(0.30 * side, 0.62 * side), glowB = Math.max(0.30 * side, 0.62 * side);
-        buckets.trim.wallBox(lx, ly, tE, tN, 4.48, 4.62, 0.14, armA, armB, poleCol);
-        buckets.glow.wallBox(lx, ly, tE, tN, 4.44, 4.50, 0.12, glowA, glowB, warmGlow);
+        buckets.trim.wallBox(lx, ly, ltE, ltN, 4.48, 4.62, 0.14, 0, 0.72, poleCol);
+        buckets.glow.wallBox(lx, ly, ltE, ltN, 4.44, 4.50, 0.12, 0.36, 0.68, warmGlow);
       }
 
       if (p.kind === "footway") {
@@ -1587,6 +1592,8 @@ function createGlassSheenTexture(aniso: number): THREE.CanvasTexture {
 
 export function buildUWPLandmarks(
   world: WorldData,
+  parking: ParkingLot[],
+  pavement: PavementIndex,
   maxAnisotropy = 8,
 ): { group: THREE.Group; handledIds: Set<string>; handledParkingIds: Set<string> } {
   const wantedIds = new Set<string>(Object.values(UWP_IDS));
@@ -1606,7 +1613,7 @@ export function buildUWPLandmarks(
   const uwpEntrances = (world.entrances ?? []).filter(
     (e) => e.pos[0] >= UWP_MIN_E && e.pos[0] <= UWP_MAX_E && e.pos[1] >= UWP_MIN_N && e.pos[1] <= UWP_MAX_N,
   );
-  const uwpLots = (world.parking ?? []).filter((lot) => {
+  const uwpLots = parking.filter((lot) => {
     const [cx, cy] = centroid(lot.footprint);
     return cx >= UWP_MIN_E && cx <= UWP_MAX_E && cy >= UWP_MIN_N && cy <= UWP_MAX_N;
   });
@@ -1624,27 +1631,25 @@ export function buildUWPLandmarks(
     foliage: new Accum(),
     glow: new Accum(),
   };
-  const signs = new THREE.Group();
-  signs.name = "uwp-signs";
 
   const cmh = byId.get(UWP_IDS.cmh);
-  if (cmh) buildCMH(cmh, uwpEntrances, buckets, signs, maxAnisotropy);
+  if (cmh) buildCMH(cmh, uwpEntrances, buckets);
 
   const eby = byId.get(UWP_IDS.eby);
-  if (eby) buildTowerHall(eby, "EH", "EBY HALL", [[625, 30], [580, 15]], buckets, signs, maxAnisotropy);
+  if (eby) buildTowerHall(eby, [[625, 30], [580, 15]], buckets);
 
   const beck = byId.get(UWP_IDS.beck);
-  if (beck) buildTowerHall(beck, "BH", "BECK HALL", [[690, 5], [645, 25]], buckets, signs, maxAnisotropy);
+  if (beck) buildTowerHall(beck, [[690, 5], [645, 25]], buckets);
 
   const commons = byId.get(UWP_IDS.grandCommons);
-  if (commons) buildGrandCommons(commons, buckets, signs, maxAnisotropy);
+  if (commons) buildGrandCommons(commons, buckets);
 
   for (const id of [UWP_IDS.wilmot, UWP_IDS.wellesley, UWP_IDS.waterloo, UWP_IDS.woolwich]) {
     const court = byId.get(id);
-    if (court) buildUWPCourt(court, uwpEntrances, nearFootways, buckets, signs, maxAnisotropy);
+    if (court) buildUWPCourt(court, uwpEntrances, nearFootways, buckets);
   }
 
-  buildUWPParking(world, uwpLots, nearBuildings, nearPaths, buckets);
+  buildUWPParking(uwpLots, nearBuildings, nearPaths, pavement, buckets);
   buildUWPProps([...byId.values()], nearBuildings, nearPaths, uwpLots, buckets);
 
   const group = new THREE.Group();
@@ -1687,15 +1692,15 @@ export function buildUWPLandmarks(
       roughness: 0.96,
       vertexColors: true,
       polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
     }),
     paint: new THREE.MeshStandardMaterial({
       roughness: 0.84,
       vertexColors: true,
       polygonOffset: true,
-      polygonOffsetFactor: -4,
-      polygonOffsetUnits: -4,
+      polygonOffsetFactor: -5,
+      polygonOffsetUnits: -5,
     }),
     car: new THREE.MeshStandardMaterial({
       roughness: 0.34,
@@ -1724,7 +1729,6 @@ export function buildUWPLandmarks(
     mesh.receiveShadow = true;
     group.add(mesh);
   }
-  group.add(signs);
 
   return {
     group,

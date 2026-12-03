@@ -1,5 +1,6 @@
 import * as THREE from "three";
-import type { WorldData } from "@wc/shared";
+import type { ParkingLot, WorldData } from "@wc/shared";
+import type { PavementIndex } from "../pavement";
 import { buildUWPLandmarks } from "./uwp";
 
 export interface LandmarkBuildResult {
@@ -14,13 +15,18 @@ export interface LandmarkBuildResult {
  * Build all hand-crafted procedural Waterloo landmark districts and return the sets of
  * OSM building & parking IDs they replace so `world.ts` skips generic rendering for them.
  */
-export function buildLandmarks(world: WorldData, maxAnisotropy = 8): LandmarkBuildResult {
+export function buildLandmarks(
+  world: WorldData,
+  parking: ParkingLot[],
+  pavement: PavementIndex,
+  maxAnisotropy = 8,
+): LandmarkBuildResult {
   const group = new THREE.Group();
   group.name = "campus-landmarks";
   const handledIds = new Set<string>();
   const handledParkingIds = new Set<string>();
 
-  const uwp = buildUWPLandmarks(world, maxAnisotropy);
+  const uwp = buildUWPLandmarks(world, parking, pavement, maxAnisotropy);
   group.add(uwp.group);
   for (const id of uwp.handledIds) handledIds.add(id);
   for (const id of uwp.handledParkingIds) handledParkingIds.add(id);
