@@ -20,9 +20,7 @@ const COLORS = {
 const BAKE_SCALE = 1.5; // bake-canvas pixels per metre (minimap source image)
 const PAD_M = 60;
 const MINI_RADIUS_M = 150; // metres from the centre to the minimap's edge
-const BIG_MAX_ZOOM = 8;
-const BIG_OPEN_ZOOM = 2;
-const CLICK_SLOP_PX = 6;
+const BIG_MARGIN_PX = 8;
 
 interface Bounds { minX: number; minY: number; maxX: number; maxY: number }
 
@@ -34,8 +32,8 @@ export interface MapCallbacks {
 }
 
 /**
- * Round minimap that turns with the camera, plus a full map you can drag, zoom,
- * click to identify a building, and teleport from.
+ * Round minimap that turns with the camera, plus a full map that fits the whole campus,
+ * where you click to identify a building and teleport there.
  *
  * Coordinates: local metres, x = east, y = north. yaw/facing are radians, 0 = north, positive = turn left.
  */
@@ -52,10 +50,6 @@ export class CampusMap {
   private bigCtx: CanvasRenderingContext2D;
   private dpr = 1;
 
-  // Big map view: world point at the canvas centre and zoom (1 = whole campus fits).
-  private viewX = 0;
-  private viewY = 0;
-  private zoom = 1;
   private dirty = true;
   private marker: { x: number; y: number } | null = null;
   private player = { x: 0, y: 0, yaw: 0 };
@@ -111,9 +105,6 @@ export class CampusMap {
     this.ui.back.classList.toggle("hidden", !open);
     if (open) {
       if (document.pointerLockElement) document.exitPointerLock();
-      this.viewX = this.player.x;
-      this.viewY = this.player.y;
-      this.zoom = BIG_OPEN_ZOOM;
       this.resize();
       this.updateFooter();
       this.cb.onOpen();
@@ -235,12 +226,14 @@ export class CampusMap {
     g.restore();
   }
 
+  /** Scale and offset that fit the whole campus inside the canvas, centred. */
   private bigTransform(): { s: number; tx: number; ty: number } {
     const w = this.ui.canvas.width, h = this.ui.canvas.height;
+    const m = BIG_MARGIN_PX * this.dpr;
     const { minX, minY, maxX, maxY } = this.bounds;
-    const fit = Math.min(w / (maxX - minX), h / (maxY - minY));
-    const s = fit * this.zoom;
-    return { s, tx: w / 2 - s * this.viewX, ty: h / 2 + s * this.viewY };
+    const s = Math.min((w - m * 2) / (maxX - minX), (h - m * 2) / (maxY - minY));
+    const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
+    return { s, tx: w / 2 - s * cx, ty: h / 2 + s * cy };
   }
 
   private drawBig(): void {
@@ -283,60 +276,15 @@ export class CampusMap {
 
   private bindBigMapInput(): void {
     const c = this.ui.canvas;
-    let drag: { x: number; y: number; sx: number; sy: number; moved: boolean } | null = null;
-    const local = (e: PointerEvent | WheelEvent) => {
-      const r = c.getBoundingClientRect();
-      return [(e.clientX - r.left) * this.dpr, (e.clientY - r.top) * this.dpr];
-    };
-
     c.addEventListener("pointerdown", (e) => {
       if (e.button !== 0) return;
-      c.setPointerCapture(e.pointerId);
-      const [x, y] = local(e);
-      drag = { x, y, sx: x, sy: y, moved: false };
+      const r = c.getBoundingClientRect();
+      const x = (e.clientX - r.left) * this.dpr, y = (e.clientY - r.top) * this.dpr;
+      const { s, tx, ty } = this.bigTransform();
+      this.marker = { x: (x - tx) / s, y: (ty - y) / s };
+      this.updateFooter();
+      this.dirty = true;
     });
-    c.addEventListener("pointermove", (e) => {
-      if (!drag) return;
-      const [x, y] = local(e);
-      if (!drag.moved && Math.hypot(x - drag.sx, y - drag.sy) < CLICK_SLOP_PX * this.dpr) return;
-      drag.moved = true;
-      const { s } = this.bigTransform();
-      this.viewX -= (x - drag.x) / s;
-      this.viewY += (y - drag.y) / s;
-      drag.x = x;
-      drag.y = y;
-      this.clampView();
-    });
-    c.addEventListener("pointerup", (e) => {
-      if (drag && !drag.moved) {
-        const [x, y] = local(e);
-        const { s, tx, ty } = this.bigTransform();
-        this.marker = { x: (x - tx) / s, y: (ty - y) / s };
-        this.updateFooter();
-        this.dirty = true;
-      }
-      drag = null;
-    });
-    c.addEventListener("pointercancel", () => (drag = null));
-    c.addEventListener("wheel", (e) => {
-      e.preventDefault();
-      const [x, y] = local(e);
-      const before = this.bigTransform();
-      const wx = (x - before.tx) / before.s, wy = (before.ty - y) / before.s;
-      this.zoom = Math.min(BIG_MAX_ZOOM, Math.max(1, this.zoom * Math.exp(-e.deltaY * 0.0022)));
-      const { s } = this.bigTransform();
-      const w = c.width, h = c.height;
-      this.viewX = wx - (x - w / 2) / s;
-      this.viewY = wy + (y - h / 2) / s;
-      this.clampView();
-    }, { passive: false });
-  }
-
-  private clampView(): void {
-    const { minX, minY, maxX, maxY } = this.bounds;
-    this.viewX = Math.min(maxX, Math.max(minX, this.viewX));
-    this.viewY = Math.min(maxY, Math.max(minY, this.viewY));
-    this.dirty = true;
   }
 
   private updateFooter(): void {
