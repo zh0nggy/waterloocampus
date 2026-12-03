@@ -7,6 +7,7 @@ import {
   pickArchetype,
   type FacadeArchetype,
 } from "./facades";
+import { buildLandmarks } from "./landmarks";
 
 // Local data coords are (x = east, y = north). Three.js world is (x = east, y = up, z = -north).
 
@@ -492,7 +493,7 @@ function addRoofCap(
   }
 }
 
-function buildBuildings(buildings: Building[], maxAnisotropy: number): THREE.Group {
+function buildBuildings(buildings: Building[], maxAnisotropy: number, skipIds: Set<string>): THREE.Group {
   const materials = createBuildingMaterials(maxAnisotropy);
   const facadeBuckets: Record<FacadeArchetype, MeshAccumulator> = {
     brutalist: new MeshAccumulator(),
@@ -508,6 +509,7 @@ function buildBuildings(buildings: Building[], maxAnisotropy: number): THREE.Gro
   const glassRoofAcc = new MeshAccumulator();
 
   for (const b of buildings) {
+    if (skipIds.has(b.id)) continue;
     const tint = hash01(b.id);
     const parts: BuildingPart[] =
       b.parts && b.parts.length > 0
@@ -656,7 +658,9 @@ export function buildScene(scene: THREE.Scene, world: WorldData, maxAnisotropy =
   ground.receiveShadow = true;
   scene.add(ground);
 
-  scene.add(buildBuildings(world.buildings, maxAnisotropy));
+  const landmarks = buildLandmarks(world, maxAnisotropy);
+  scene.add(landmarks.group);
+  scene.add(buildBuildings(world.buildings, maxAnisotropy, landmarks.handledIds));
   scene.add(buildPaths(world.paths));
 }
 

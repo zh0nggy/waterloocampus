@@ -1,0 +1,25 @@
+import * as THREE from "three";
+import type { WorldData } from "@wc/shared";
+import { buildUWPLandmarks } from "./uwp";
+
+export interface LandmarkBuildResult {
+  group: THREE.Group;
+  /** Building IDs replaced by bespoke 3D landmarks (skipped by generic extrusion). */
+  handledIds: Set<string>;
+}
+
+/**
+ * Build all hand-crafted procedural Waterloo landmark districts and return the set of
+ * OSM building IDs they replace so `world.ts` skips generic extrusion for them.
+ */
+export function buildLandmarks(world: WorldData, maxAnisotropy = 8): LandmarkBuildResult {
+  const group = new THREE.Group();
+  group.name = "campus-landmarks";
+  const handledIds = new Set<string>();
+
+  const uwp = buildUWPLandmarks(world, maxAnisotropy);
+  group.add(uwp.group);
+  for (const id of uwp.handledIds) handledIds.add(id);
+
+  return { group, handledIds };
+}

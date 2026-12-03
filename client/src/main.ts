@@ -52,9 +52,15 @@ async function start(): Promise<void> {
     },
   );
 
-  // Spawn beside Davis Centre / MC, otherwise near the origin.
-  const dc = world.buildings.find((b) => /(davis|mathematics & computer)/i.test(b.name ?? ""));
-  const [sx, sy] = dc ? dc.footprint[0] : [0, 0];
+  // Spawn at `?spawn=<name>` if provided (e.g. ?spawn=uwp), otherwise beside Davis Centre / MC.
+  const spawnParam = new URLSearchParams(location.search).get("spawn")?.trim().toLowerCase();
+  const spawnTarget =
+    spawnParam === "uwp"
+      ? world.buildings.find((b) => /claudette millar/i.test(b.name ?? ""))
+      : spawnParam
+        ? world.buildings.find((b) => (b.name ?? "").toLowerCase().includes(spawnParam))
+        : world.buildings.find((b) => /(davis|mathematics & computer)/i.test(b.name ?? ""));
+  const [sx, sy] = spawnTarget ? spawnTarget.footprint[0] : [0, 0];
   player.spawnNear(sx, sy);
 
   status.textContent = `${world.buildings.length} buildings loaded. Click to start.`;
