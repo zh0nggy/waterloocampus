@@ -2,12 +2,15 @@ import * as THREE from "three";
 import { buildScene, createSun, loadWorld } from "./world";
 import { FootprintCollider } from "./collision";
 import { Player } from "./player";
+import { CampusMap } from "./map";
 
 const canvas = document.getElementById("scene") as HTMLCanvasElement;
 const overlay = document.getElementById("overlay")!;
 const status = document.getElementById("status")!;
 const placeEl = document.getElementById("place")!;
 const coordsEl = document.getElementById("coords")!;
+const minimapEl = document.getElementById("minimap") as HTMLCanvasElement;
+const fullmapEl = document.getElementById("fullmap") as HTMLCanvasElement;
 
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -30,7 +33,11 @@ async function start(): Promise<void> {
   buildScene(scene, world);
   const followSun = createSun(scene);
   const collider = new FootprintCollider(world.buildings);
-  const player = new Player(camera, canvas, collider);
+  const player = new Player(camera, canvas, collider, scene);
+  const map = new CampusMap(world, minimapEl, fullmapEl);
+  addEventListener("keydown", (e) => {
+    if (e.code === "KeyM" && !e.repeat) map.toggle();
+  });
 
   // Spawn beside MC (OSM has no name on the Davis Centre), otherwise near the origin.
   const dc = world.buildings.find((b) => /^(davis centre|mathematics & computer)$/i.test(b.name ?? ""));
@@ -38,26 +45,28 @@ async function start(): Promise<void> {
   player.spawnNear(sx, sy);
 
   status.textContent = `${world.buildings.length} buildings loaded. Click to start.`;
-  overlay.addEventListener("click", () => player.controls.lock());
-  player.controls.addEventListener("lock", () => overlay.classList.add("hidden"));
-  player.controls.addEventListener("unlock", () => overlay.classList.remove("hidden"));
+  overlay.addEventListener("click", () => player.lock());
+  canvas.addEventListener("click", () => { if (!player.active) player.lock(); });
+  canvas.addEventListener("player-lock", () => overlay.classList.add("hidden"));
+  canvas.addEventListener("player-unlock", () => { if (!map.open) overlay.classList.remove("hidden"); });
 
-  if (import.meta.env.DEV) Object.assign(window, { __game: { camera, player, scene } });
+  if (import.meta.env.DEV) Object.assign(window, { __game: { camera, player, scene, map } });
 
   const clock = new THREE.Clock();
   let hudTimer = 0;
   renderer.setAnimationLoop(() => {
     const dt = Math.min(clock.getDelta(), 0.1);
     player.update(dt);
-    followSun(camera.position);
+    followSun(player.position);
 
     hudTimer += dt;
     if (hudTimer > 0.25) {
       hudTimer = 0;
-      const east = camera.position.x, north = -camera.position.z;
+      const east = player.position.x, north = -player.position.z;
       placeEl.textContent = collider.nearestNamed(east, north, 25)?.name ?? "";
       coordsEl.textContent = `${east.toFixed(0)} m E, ${north.toFixed(0)} m N`;
     }
+    map.draw(player.position.x, -player.position.z, player.facing);
     renderer.render(scene, camera);
   });
 }

@@ -1,30 +1,72 @@
 import * as THREE from "three";
-import { PointerLockControls } from "three/examples/jsm/controls/PointerLockControls.js";
 import type { FootprintCollider } from "./collision";
+import { Character } from "./character";
 
-const EYE_HEIGHT = 1.7;
+const EYE_HEIGHT = 1.65;
 const WALK_SPEED = 1.6; // m/s, a normal walking pace
 const RUN_SPEED = 5;
 const RADIUS = 0.35;
 const GRAVITY = 20;
 const JUMP_SPEED = 6;
+const MOUSE_SENSITIVITY = 0.0025;
+
+const CAM_DISTANCE = 4.5;
+const CAM_PIVOT_HEIGHT = 1.6;
+const CAM_SHOULDER = 0.45;
 
 /**
- * First-person player. All movement goes through update(), and the result is exposed
- * via getState() so the network layer can send it later without touching controls.
+ * Player with a visible character and a third-person camera (V toggles first person).
+ * position is at the feet, in Three.js world coords (x = east, y = up, z = -north).
+ * getState() exposes it for the network layer.
  */
 export class Player {
-  readonly controls: PointerLockControls;
+  readonly position = new THREE.Vector3();
+  readonly character = new Character();
+  /** Camera heading and tilt in radians. yaw 0 looks north (-Z). */
+  yaw = 0;
+  pitch = -0.2;
+  /** Direction the character's body faces, same convention as yaw. */
+  facing = 0;
+  firstPerson = false;
+  /** True while the mouse is captured; movement and look only run then. */
+  active = false;
+  grounded = true;
+
   private keys = new Set<string>();
   private vy = 0;
-  private grounded = true;
+  private speed = 0;
+  private camDist = CAM_DISTANCE;
 
-  constructor(private camera: THREE.PerspectiveCamera, dom: HTMLElement, private collider: FootprintCollider) {
-    this.controls = new PointerLockControls(camera, dom);
-    camera.position.set(0, EYE_HEIGHT, 0);
-    addEventListener("keydown", (e) => this.keys.add(e.code));
+  constructor(
+    private camera: THREE.PerspectiveCamera,
+    private dom: HTMLElement,
+    private collider: FootprintCollider,
+    scene: THREE.Scene,
+  ) {
+    scene.add(this.character.root);
+
+    addEventListener("keydown", (e) => {
+      this.keys.add(e.code);
+      if (e.code === "KeyV" && !e.repeat) this.firstPerson = !this.firstPerson;
+    });
     addEventListener("keyup", (e) => this.keys.delete(e.code));
     addEventListener("blur", () => this.keys.clear());
+
+    document.addEventListener("pointerlockchange", () => {
+      this.active = document.pointerLockElement === dom;
+      if (!this.active) this.keys.clear();
+      dom.dispatchEvent(new Event(this.active ? "player-lock" : "player-unlock"));
+    });
+    document.addEventListener("mousemove", (e) => {
+      if (!this.active) return;
+      this.yaw -= e.movementX * MOUSE_SENSITIVITY;
+      this.pitch -= e.movementY * MOUSE_SENSITIVITY;
+    });
+  }
+
+  lock(): void {
+    // requestPointerLock returns a promise in newer browsers and rejects if lock isn't allowed.
+    Promise.resolve(this.dom.requestPointerLock()).catch(() => {});
   }
 
   /** Put the player at a spot that isn't inside a building, searching outward from (east, north). */
@@ -32,48 +74,94 @@ export class Player {
     for (let r = 0; r < 300; r += 3)
       for (let a = 0; a < Math.PI * 2; a += Math.PI / 8) {
         const x = east + Math.cos(a) * r, y = north + Math.sin(a) * r;
-        if (!this.collider.hit(x, y, RADIUS + 0.5)) {
-          this.camera.position.set(x, EYE_HEIGHT, -y);
+        if (!this.collider.hit(x, y, 6)) {
+          this.position.set(x, 0, -y);
           return;
         }
       }
   }
 
   update(dt: number): void {
-    if (!this.controls.isLocked) return;
-    const k = this.keys;
+    const k = this.active ? this.keys : new Set<string>();
     const fwd = (k.has("KeyW") || k.has("ArrowUp") ? 1 : 0) - (k.has("KeyS") || k.has("ArrowDown") ? 1 : 0);
     const side = (k.has("KeyD") || k.has("ArrowRight") ? 1 : 0) - (k.has("KeyA") || k.has("ArrowLeft") ? 1 : 0);
-    const speed = k.has("ShiftLeft") || k.has("ShiftRight") ? RUN_SPEED : WALK_SPEED;
+    const run = k.has("ShiftLeft") || k.has("ShiftRight");
 
+    this.speed = 0;
     if (fwd || side) {
-      const dir = new THREE.Vector3();
-      this.camera.getWorldDirection(dir);
-      dir.y = 0;
-      dir.normalize();
-      const right = new THREE.Vector3(-dir.z, 0, dir.x);
-      const move = dir.multiplyScalar(fwd).add(right.multiplyScalar(side)).normalize().multiplyScalar(speed * dt);
-      this.tryMove(move.x, move.z);
+      // Move relative to where the camera looks.
+      const sin = Math.sin(this.yaw), cos = Math.cos(this.yaw);
+      let mx = -sin * fwd + cos * side;
+      let mz = -cos * fwd - sin * side;
+      const len = Math.hypot(mx, mz);
+      mx /= len; mz /= len;
+      const step = (run ? RUN_SPEED : WALK_SPEED) * dt;
+      const before = this.position.clone();
+      this.tryMove(mx * step, mz * step);
+      this.speed = before.distanceTo(this.position) / dt;
+      this.turnToward(Math.atan2(-mx, -mz), dt);
     }
 
     if (this.grounded && k.has("Space")) { this.vy = JUMP_SPEED; this.grounded = false; }
     this.vy -= GRAVITY * dt;
-    const p = this.camera.position;
-    p.y += this.vy * dt;
-    if (p.y <= EYE_HEIGHT) { p.y = EYE_HEIGHT; this.vy = 0; this.grounded = true; }
+    this.position.y += this.vy * dt;
+    if (this.position.y <= 0) { this.position.y = 0; this.vy = 0; this.grounded = true; }
+
+    const c = this.character.root;
+    c.position.copy(this.position);
+    c.rotation.y = this.facing;
+    c.visible = !this.firstPerson;
+    this.character.animate(dt, this.speed, this.grounded);
+
+    this.updateCamera(dt);
+  }
+
+  private turnToward(target: number, dt: number): void {
+    let d = target - this.facing;
+    d = Math.atan2(Math.sin(d), Math.cos(d)); // shortest way round
+    this.facing += d * Math.min(1, dt * 12);
+  }
+
+  private updateCamera(dt: number): void {
+    this.pitch = THREE.MathUtils.clamp(this.pitch, -1.3, this.firstPerson ? 1.3 : 0.7);
+    this.camera.rotation.set(this.pitch, this.yaw, 0, "YXZ");
+
+    if (this.firstPerson) {
+      this.camera.position.set(this.position.x, this.position.y + EYE_HEIGHT, this.position.z);
+      return;
+    }
+
+    // Orbit behind the character, slightly over the right shoulder.
+    const sin = Math.sin(this.yaw), cos = Math.cos(this.yaw);
+    const cp = Math.cos(this.pitch), sp = Math.sin(this.pitch);
+    const look = new THREE.Vector3(-sin * cp, sp, -cos * cp);
+    const pivot = new THREE.Vector3(
+      this.position.x + cos * CAM_SHOULDER,
+      this.position.y + CAM_PIVOT_HEIGHT,
+      this.position.z - sin * CAM_SHOULDER,
+    );
+
+    // Pull the camera in if a building is between it and the character.
+    let allowed = CAM_DISTANCE;
+    for (let d = 0.5; d <= CAM_DISTANCE; d += 0.25) {
+      const x = pivot.x - look.x * d, y = pivot.y - look.y * d, z = pivot.z - look.z * d;
+      const b = this.collider.hit(x, -z, 0.25);
+      if ((b && y < b.height + 0.3) || y < 0.25) { allowed = Math.max(0.6, d - 0.3); break; }
+    }
+    this.camDist = allowed < this.camDist ? allowed : this.camDist + (allowed - this.camDist) * Math.min(1, dt * 4);
+    this.camera.position.copy(pivot).addScaledVector(look, -this.camDist);
   }
 
   /** Move per axis so you slide along walls instead of sticking to them. */
   private tryMove(dx: number, dz: number): void {
-    const p = this.camera.position;
+    const p = this.position;
     if (!this.collider.hit(p.x + dx, -p.z, RADIUS)) p.x += dx;
     if (!this.collider.hit(p.x, -(p.z + dz), RADIUS)) p.z += dz;
   }
 
-  /** Three.js world position (x = east, z = -north) plus heading, ready to send over the network. */
+  /** Feet position in world coords (x = east, z = -north) plus body heading, ready to send over the network. */
   getState(): { x: number; y: number; z: number; yaw: number } {
-    const p = this.camera.position;
-    const yaw = new THREE.Euler().setFromQuaternion(this.camera.quaternion, "YXZ").y;
-    return { x: p.x, y: p.y, z: p.z, yaw };
+    const p = this.position;
+    return { x: p.x, y: p.y, z: p.z, yaw: this.facing };
   }
 }
