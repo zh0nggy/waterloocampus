@@ -30,7 +30,7 @@ addEventListener("resize", () => {
 
 async function start(): Promise<void> {
   const world = await loadWorld("/data/world.json");
-  buildScene(scene, world);
+  buildScene(scene, world, renderer.capabilities.getMaxAnisotropy());
   const followSun = createSun(scene);
   const collider = new FootprintCollider(world.buildings);
   const player = new Player(camera, canvas, collider, scene);
