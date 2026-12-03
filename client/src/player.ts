@@ -149,12 +149,12 @@ export class Player {
       this.position.z - sin * CAM_SHOULDER,
     );
 
-    // Pull the camera in if a building is between it and the character.
+    // Pull the camera in if a building volume is between it and the character.
     let allowed = CAM_DISTANCE;
     for (let d = 0.5; d <= CAM_DISTANCE; d += 0.25) {
       const x = pivot.x - look.x * d, y = pivot.y - look.y * d, z = pivot.z - look.z * d;
-      const b = this.collider.hit(x, -z, 0.25);
-      if ((b && y < b.height + 0.3) || y < 0.25) { allowed = Math.max(0.6, d - 0.3); break; }
+      const b = this.collider.hit(x, -z, 0.25, y, 0.3);
+      if (b || y < 0.25) { allowed = Math.max(0.6, d - 0.3); break; }
     }
     this.camDist = allowed < this.camDist ? allowed : this.camDist + (allowed - this.camDist) * Math.min(1, dt * 4);
     this.camera.position.copy(pivot).addScaledVector(look, -this.camDist);
@@ -163,8 +163,8 @@ export class Player {
   /** Move per axis so you slide along walls instead of sticking to them. */
   private tryMove(dx: number, dz: number): void {
     const p = this.position;
-    if (!this.collider.hit(p.x + dx, -p.z, RADIUS)) p.x += dx;
-    if (!this.collider.hit(p.x, -(p.z + dz), RADIUS)) p.z += dz;
+    if (!this.collider.hit(p.x + dx, -p.z, RADIUS, p.y)) p.x += dx;
+    if (!this.collider.hit(p.x, -(p.z + dz), RADIUS, p.y)) p.z += dz;
   }
 
   /** Feet position in world coords (x = east, z = -north) plus body heading, ready to send over the network. */

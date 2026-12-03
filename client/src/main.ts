@@ -52,8 +52,8 @@ async function start(): Promise<void> {
     },
   );
 
-  // Spawn beside MC (OSM has no name on the Davis Centre), otherwise near the origin.
-  const dc = world.buildings.find((b) => /^(davis centre|mathematics & computer)$/i.test(b.name ?? ""));
+  // Spawn beside Davis Centre / MC, otherwise near the origin.
+  const dc = world.buildings.find((b) => /(davis|mathematics & computer)/i.test(b.name ?? ""));
   const [sx, sy] = dc ? dc.footprint[0] : [0, 0];
   player.spawnNear(sx, sy);
 

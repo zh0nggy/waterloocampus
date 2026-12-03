@@ -3,3 +3,4 @@ dist/
 .vite/
 *.log
 .env
+tools/.osm_cache.json

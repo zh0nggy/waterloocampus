@@ -5,14 +5,60 @@ export type Vec2 = [number, number];
 
 export type BuildingKind = "academic" | "residence" | "athletic" | "service" | "other";
 
-export interface Building {
+export type RoofShape =
+  | "flat"
+  | "gabled"
+  | "hipped"
+  | "pyramidal"
+  | "skillion"
+  | "dome"
+  | "round";
+
+export interface BuildingStyle {
+  /** OSM building:material (normalized lowercase, e.g. "brick", "concrete", "glass"). */
+  material?: string;
+  /** Wall color as a CSS color / hex string (from OSM building:colour or overrides). */
+  colour?: string;
+  /** Roof shape from OSM roof:shape. */
+  roofShape?: RoofShape;
+  /** Roof height in metres (when distinct from flat roof). */
+  roofHeight?: number;
+  /** Roof color as a CSS color / hex string. */
+  roofColour?: string;
+}
+
+export interface BuildingPart extends BuildingStyle {
+  /** Outer ring, counter-clockwise, first point not repeated. */
+  footprint: Vec2[];
+  /** Courtyard / cutout rings, clockwise, first point not repeated. */
+  holes?: Vec2[][];
+  /** Top elevation above ground in metres. */
+  height: number;
+  /** Bottom elevation above ground in metres (e.g. >0 for skybridges or cantilevers). */
+  minHeight?: number;
+  /** Floor count if known. */
+  levels?: number;
+}
+
+export interface Building extends BuildingStyle {
   id: string;
   name: string | null;
   kind: BuildingKind;
-  /** Height of the walls in metres. */
+  /** Overall top height of the building in metres. */
   height: number;
+  /** Bottom elevation above ground in metres (>0 for standalone skybridges/overpasses). */
+  minHeight?: number;
+  /** Floor count if known. */
+  levels?: number;
   /** Outer ring, counter-clockwise, first point not repeated. */
   footprint: Vec2[];
+  /** Courtyard / cutout rings, clockwise, first point not repeated. */
+  holes?: Vec2[][];
+  /**
+   * Optional multi-massing breakdown (from OSM building:part or overrides).
+   * When present and non-empty, 3D rendering extrudes these parts instead of a single flat prism.
+   */
+  parts?: BuildingPart[];
 }
 
 export interface Path {

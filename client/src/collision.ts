@@ -1,26 +1,75 @@
 import type { Building, Vec2 } from "@wc/shared";
 
+interface SolidVolume {
+  building: Building;
+  footprint: Vec2[];
+  holes: Vec2[][];
+  minY: number;
+  maxY: number;
+  minX: number;
+  minZ: number;
+  maxX: number;
+  maxZ: number;
+}
+
+const WALK_CLEARANCE_M = 2.2;
+
 /**
- * 2D collision against building footprints, in local (east, north) metres.
- * Footprints are bucketed into a uniform grid so each query only checks nearby buildings.
+ * 2D/2.5D collision against building footprints and parts, in local (east, north) metres.
+ * Supports courtyard holes and elevated spans (skybridges / cantilevers you can walk under).
  */
 export class FootprintCollider {
   private cells = new Map<string, number[]>();
-  private boxes: { minX: number; minY: number; maxX: number; maxY: number }[] = [];
+  private volumes: SolidVolume[] = [];
+  private buildingCells = new Map<string, number[]>();
+  private buildingBoxes: { minX: number; minY: number; maxX: number; maxY: number }[] = [];
 
   constructor(private buildings: Building[], private cellSize = 50) {
-    buildings.forEach((b, i) => {
-      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-      for (const [x, y] of b.footprint) {
-        minX = Math.min(minX, x); maxX = Math.max(maxX, x);
-        minY = Math.min(minY, y); maxY = Math.max(maxY, y);
-      }
-      this.boxes.push({ minX, minY, maxX, maxY });
-      for (let cx = this.cell(minX); cx <= this.cell(maxX); cx++)
-        for (let cy = this.cell(minY); cy <= this.cell(maxY); cy++) {
+    buildings.forEach((b, bi) => {
+      // Index building outlines for fast nearestNamed / map queries.
+      const bBox = polyBox(b.footprint);
+      this.buildingBoxes.push(bBox);
+      for (let cx = this.cell(bBox.minX); cx <= this.cell(bBox.maxX); cx++)
+        for (let cy = this.cell(bBox.minY); cy <= this.cell(bBox.maxY); cy++) {
           const key = `${cx},${cy}`;
-          (this.cells.get(key) ?? this.cells.set(key, []).get(key)!).push(i);
+          (this.buildingCells.get(key) ?? this.buildingCells.set(key, []).get(key)!).push(bi);
         }
+
+      // Index physical collision volumes (parts when present, otherwise outer footprint).
+      const sources = b.parts && b.parts.length > 0
+        ? b.parts.map((p) => ({
+            footprint: p.footprint,
+            holes: p.holes ?? [],
+            minY: p.minHeight ?? 0,
+            maxY: p.height,
+          }))
+        : [{
+            footprint: b.footprint,
+            holes: b.holes ?? [],
+            minY: b.minHeight ?? 0,
+            maxY: b.height,
+          }];
+
+      for (const s of sources) {
+        const box = polyBox(s.footprint);
+        const vi = this.volumes.length;
+        this.volumes.push({
+          building: b,
+          footprint: s.footprint,
+          holes: s.holes,
+          minY: s.minY,
+          maxY: s.maxY,
+          minX: box.minX,
+          minZ: box.minY,
+          maxX: box.maxX,
+          maxZ: box.maxY,
+        });
+        for (let cx = this.cell(box.minX); cx <= this.cell(box.maxX); cx++)
+          for (let cy = this.cell(box.minY); cy <= this.cell(box.maxY); cy++) {
+            const key = `${cx},${cy}`;
+            (this.cells.get(key) ?? this.cells.set(key, []).get(key)!).push(vi);
+          }
+      }
     });
   }
 
@@ -28,15 +77,32 @@ export class FootprintCollider {
     return Math.floor(v / this.cellSize);
   }
 
-  /** Buildings whose footprint contains the point, or comes within `radius` of it. */
-  hit(x: number, y: number, radius: number): Building | null {
+  /**
+   * Buildings whose solid volume at `[elevation, elevation + clearance]` contains (x, y)
+   * or comes within `radius` of its walls. Elevated skybridges (`minY >= elevation + clearance`)
+   * can be walked underneath freely.
+   */
+  hit(x: number, y: number, radius: number, elevation = 0, clearance = WALK_CLEARANCE_M): Building | null {
     const list = this.cells.get(`${this.cell(x)},${this.cell(y)}`);
     if (!list) return null;
-    for (const i of list) {
-      const box = this.boxes[i];
-      if (x < box.minX - radius || x > box.maxX + radius || y < box.minY - radius || y > box.maxY + radius) continue;
-      const fp = this.buildings[i].footprint;
-      if (pointInPolygon(x, y, fp) || distToPolygon(x, y, fp) < radius) return this.buildings[i];
+    for (const vi of list) {
+      const v = this.volumes[vi];
+      if (elevation + clearance <= v.minY || elevation >= v.maxY) continue;
+      if (x < v.minX - radius || x > v.maxX + radius || y < v.minZ - radius || y > v.maxZ + radius) continue;
+      if (hitsSolidPolygon(x, y, radius, v.footprint, v.holes)) return v.building;
+    }
+    return null;
+  }
+
+  /** Building whose footprint (at any height) contains (x, y) — useful for map clicks. */
+  buildingAt(x: number, y: number): Building | null {
+    const list = this.buildingCells.get(`${this.cell(x)},${this.cell(y)}`);
+    if (!list) return null;
+    for (const bi of list) {
+      const box = this.buildingBoxes[bi];
+      if (x < box.minX || x > box.maxX || y < box.minY || y > box.maxY) continue;
+      const b = this.buildings[bi];
+      if (pointInSolid(x, y, b.footprint, b.holes ?? [])) return b;
     }
     return null;
   }
@@ -48,16 +114,41 @@ export class FootprintCollider {
     const seen = new Set<number>();
     for (let cx = this.cell(x) - r; cx <= this.cell(x) + r; cx++)
       for (let cy = this.cell(y) - r; cy <= this.cell(y) + r; cy++)
-        for (const i of this.cells.get(`${cx},${cy}`) ?? []) {
-          if (seen.has(i)) continue;
-          seen.add(i);
-          const b = this.buildings[i];
+        for (const bi of this.buildingCells.get(`${cx},${cy}`) ?? []) {
+          if (seen.has(bi)) continue;
+          seen.add(bi);
+          const b = this.buildings[bi];
           if (!b.name) continue;
-          const d = pointInPolygon(x, y, b.footprint) ? 0 : distToPolygon(x, y, b.footprint);
+          const d = pointInSolid(x, y, b.footprint, b.holes ?? []) ? 0 : distToPolygon(x, y, b.footprint);
           if (d < bestD) { bestD = d; best = b; }
         }
     return best;
   }
+}
+
+function polyBox(poly: Vec2[]): { minX: number; minY: number; maxX: number; maxY: number } {
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const [x, y] of poly) {
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  }
+  return { minX, minY, maxX, maxY };
+}
+
+function pointInSolid(x: number, y: number, outer: Vec2[], holes: Vec2[][]): boolean {
+  if (!pointInPolygon(x, y, outer)) return false;
+  for (const hole of holes) if (pointInPolygon(x, y, hole)) return false;
+  return true;
+}
+
+function hitsSolidPolygon(x: number, y: number, radius: number, outer: Vec2[], holes: Vec2[][]): boolean {
+  if (pointInSolid(x, y, outer, holes)) return true;
+  if (radius <= 0) return false;
+  if (distToPolygon(x, y, outer) < radius) return true;
+  for (const hole of holes) if (distToPolygon(x, y, hole) < radius) return true;
+  return false;
 }
 
 function pointInPolygon(x: number, y: number, poly: Vec2[]): boolean {

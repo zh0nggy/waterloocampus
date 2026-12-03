@@ -1,0 +1,187 @@
+{
+  "buildings": [
+    {
+      "match": { "id": "w43250626" },
+      "material": "concrete",
+      "colour": "#dcd6cc"
+    },
+    {
+      "match": { "id": "r8765264" },
+      "material": "metal",
+      "colour": "#dfd2ca"
+    },
+    {
+      "match": { "id": "w43250630" },
+      "material": "concrete",
+      "colour": "#c4beb5"
+    },
+    {
+      "match": { "id": "w182091547" },
+      "material": "glass",
+      "colour": "#6d8191"
+    },
+    {
+      "match": { "id": "w51125806" },
+      "material": "glass",
+      "colour": "#5f7588"
+    },
+    {
+      "match": { "id": "w158807251" },
+      "material": "glass",
+      "colour": "#718493"
+    },
+    {
+      "match": { "id": "w382735686" },
+      "material": "glass",
+      "colour": "#667c8e"
+    },
+    {
+      "match": { "id": "w1342934521" },
+      "material": "glass",
+      "colour": "#697e8e"
+    },
+    {
+      "match": { "id": "w370204260" },
+      "material": "glass",
+      "colour": "#778995"
+    },
+    {
+      "match": { "id": "w167411346" },
+      "material": "glass",
+      "colour": "#7c8d86"
+    },
+    {
+      "match": { "id": "w188703119" },
+      "material": "brick",
+      "colour": "#b58670"
+    },
+    {
+      "match": { "id": "w43250627" },
+      "material": "brick",
+      "colour": "#b4816a"
+    },
+    {
+      "match": { "id": "w43250596" },
+      "material": "brick",
+      "colour": "#9c7060"
+    },
+    {
+      "match": { "name": "Ira G. Needles Hall" },
+      "material": "concrete",
+      "colour": "#cbc3b7"
+    },
+    {
+      "match": { "name": "Arts Lecture Hall" },
+      "material": "concrete",
+      "colour": "#c9c0b4"
+    },
+    {
+      "match": { "name": "Modern Languages" },
+      "material": "concrete",
+      "colour": "#c6bdb1"
+    },
+    {
+      "match": { "name": "J. G. Hagey Hall of the Humanities" },
+      "material": "concrete",
+      "colour": "#cac1b4"
+    },
+    {
+      "match": { "name": "Psychology, Anthropology & Sociology" },
+      "material": "concrete",
+      "colour": "#c5bcb0"
+    },
+    {
+      "match": { "name": "Environment 1" },
+      "material": "concrete",
+      "colour": "#c7bfb3"
+    },
+    {
+      "match": { "name": "Environment 2" },
+      "material": "concrete",
+      "colour": "#c2b9ac"
+    },
+    {
+      "match": { "name": "Engineering 2" },
+      "material": "brick",
+      "colour": "#ab6f5a"
+    },
+    {
+      "match": { "name": "Engineering 3" },
+      "material": "brick",
+      "colour": "#a76c58"
+    },
+    {
+      "match": { "name": "Douglas Wright Engineering Building" },
+      "material": "brick",
+      "colour": "#a66854"
+    },
+    {
+      "match": { "name": "Carl A. Pollock Hall" },
+      "material": "brick",
+      "colour": "#aa6e59"
+    },
+    {
+      "match": { "name": "Chemistry 2" },
+      "material": "brick",
+      "colour": "#a86c57"
+    },
+    {
+      "match": { "name": "Biology 1" },
+      "material": "brick",
+      "colour": "#a76c58"
+    },
+    {
+      "match": { "name": "Biology 2" },
+      "material": "brick",
+      "colour": "#aa6f5a"
+    },
+    {
+      "match": { "name": "Physics" },
+      "material": "brick",
+      "colour": "#a56a56"
+    },
+    {
+      "match": { "name": "Earth Sciences & Chemistry" },
+      "material": "brick",
+      "colour": "#a96d58"
+    },
+    {
+      "match": { "name": "B.C. Matthews Hall" },
+      "material": "brick",
+      "colour": "#a96e5a"
+    },
+    {
+      "match": { "name": "South Campus Hall" },
+      "material": "brick",
+      "colour": "#ab6f5a"
+    },
+    {
+      "match": { "name": "J. R. Coutts Engineering Lecture Hall" },
+      "material": "brick",
+      "colour": "#ac725d"
+    },
+    {
+      "match": { "name": "Tatham Centre for Co-operative Education and Career Action" },
+      "material": "brick",
+      "colour": "#b27963"
+    },
+    {
+      "match": { "name": "Graduate House" },
+      "material": "brick",
+      "colour": "#9e5e4b",
+      "roofShape": "gabled"
+    },
+    {
+      "match": { "name": "Brubacher House" },
+      "material": "stone",
+      "colour": "#c4baaa",
+      "roofShape": "gabled"
+    },
+    {
+      "match": { "name": "University Club" },
+      "material": "brick",
+      "colour": "#a86b56",
+      "roofShape": "hipped"
+    }
+  ]
+}

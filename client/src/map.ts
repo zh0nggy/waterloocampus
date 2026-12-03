@@ -70,8 +70,13 @@ export class CampusMap {
     this.bounds = worldBounds(world);
     this.buildingPaths = new Path2D();
     for (const b of world.buildings) {
-      b.footprint.forEach(([x, y], i) => (i ? this.buildingPaths.lineTo(x, y) : this.buildingPaths.moveTo(x, y)));
-      this.buildingPaths.closePath();
+      traceRing(this.buildingPaths, b.footprint);
+      for (const h of b.holes ?? []) traceRing(this.buildingPaths, h);
+      for (const p of b.parts ?? []) {
+        if ((p.minHeight ?? 0) < 2.2) {
+          for (const h of p.holes ?? []) traceRing(this.buildingPaths, h);
+        }
+      }
     }
     this.roadPath = new Path2D();
     this.footwayPath = new Path2D();
@@ -142,10 +147,10 @@ export class CampusMap {
     g.save();
     g.translate(shadow, -shadow);
     g.fillStyle = COLORS.buildingShadow;
-    g.fill(this.buildingPaths);
+    g.fill(this.buildingPaths, "evenodd");
     g.restore();
     g.fillStyle = COLORS.building;
-    g.fill(this.buildingPaths);
+    g.fill(this.buildingPaths, "evenodd");
     g.strokeStyle = COLORS.buildingEdge;
     g.lineWidth = 1 / s;
     g.stroke(this.buildingPaths);
@@ -296,7 +301,7 @@ export class CampusMap {
       return;
     }
     const { x, y } = this.marker;
-    const inside = this.collider.hit(x, y, 0);
+    const inside = this.collider.buildingAt(x, y);
     let label: string;
     if (inside) label = inside.name ?? "Unnamed building";
     else {
@@ -356,6 +361,11 @@ function drawPin(g: CanvasRenderingContext2D, x: number, y: number, u: number): 
   g.arc(0, -r * 2, r * 0.38, 0, Math.PI * 2);
   g.fill();
   g.restore();
+}
+
+function traceRing(path: Path2D, ring: [number, number][]): void {
+  ring.forEach(([x, y], i) => (i ? path.lineTo(x, y) : path.moveTo(x, y)));
+  path.closePath();
 }
 
 function worldBounds(world: WorldData): Bounds {
