@@ -2,6 +2,8 @@
 
 A walkable, stylised University of Waterloo campus in the browser. Three.js + TypeScript.
 
+Inspired by [Stanford Simulator](https://stanfordsimulator.com).
+
 ```
 client/   Vite + Three.js game (runs in the browser)
 server/   Node WebSocket game server (multiplayer, not wired to the client yet)
