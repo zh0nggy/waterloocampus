@@ -12,12 +12,23 @@
       <div id="place"></div>
       <div id="coords"></div>
     </div>
-    <canvas id="minimap"></canvas>
-    <canvas id="fullmap"></canvas>
+    <canvas id="minimap" title="Open map (M)"></canvas>
+    <div id="bigmap-back" class="hidden">
+      <div class="bigmap" role="dialog" aria-label="Campus map">
+        <canvas></canvas>
+        <div class="bigmap-foot">
+          <div class="bigmap-name hint"></div>
+          <div class="bigmap-btns">
+            <button class="btn solid" data-go disabled>Teleport</button>
+            <button class="btn" data-close>Close</button>
+          </div>
+        </div>
+      </div>
+    </div>
     <div id="overlay">
       <h1>Waterloo Campus</h1>
       <p id="status">Loading campus…</p>
-      <p class="keys">Click to play · WASD move · Mouse look · Shift run · Space jump · V first/third person · M map · Esc release mouse</p>
+      <p class="keys">Click to play · WASD move · Mouse look · Shift run · Space jump · V first/third person · M map (click to teleport) · Esc release mouse</p>
     </div>
     <div id="attribution">Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors</div>
     <script type="module" src="/src/main.ts"></script>

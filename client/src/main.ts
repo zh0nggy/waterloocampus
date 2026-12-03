@@ -10,7 +10,7 @@ const status = document.getElementById("status")!;
 const placeEl = document.getElementById("place")!;
 const coordsEl = document.getElementById("coords")!;
 const minimapEl = document.getElementById("minimap") as HTMLCanvasElement;
-const fullmapEl = document.getElementById("fullmap") as HTMLCanvasElement;
+const bigmapBack = document.getElementById("bigmap-back")!;
 
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -34,10 +34,23 @@ async function start(): Promise<void> {
   const followSun = createSun(scene);
   const collider = new FootprintCollider(world.buildings);
   const player = new Player(camera, canvas, collider, scene);
-  const map = new CampusMap(world, minimapEl, fullmapEl);
-  addEventListener("keydown", (e) => {
-    if (e.code === "KeyM" && !e.repeat) map.toggle();
-  });
+  const map = new CampusMap(
+    world,
+    collider,
+    minimapEl,
+    {
+      back: bigmapBack,
+      canvas: bigmapBack.querySelector("canvas")!,
+      name: bigmapBack.querySelector(".bigmap-name")!,
+      go: bigmapBack.querySelector("[data-go]")!,
+      close: bigmapBack.querySelector("[data-close]")!,
+    },
+    {
+      onTeleport: (east, north) => player.teleport(east, north),
+      onOpen: () => overlay.classList.add("hidden"),
+      onClose: () => { overlay.classList.remove("hidden"); player.lock(); },
+    },
+  );
 
   // Spawn beside MC (OSM has no name on the Davis Centre), otherwise near the origin.
   const dc = world.buildings.find((b) => /^(davis centre|mathematics & computer)$/i.test(b.name ?? ""));
@@ -66,7 +79,7 @@ async function start(): Promise<void> {
       placeEl.textContent = collider.nearestNamed(east, north, 25)?.name ?? "";
       coordsEl.textContent = `${east.toFixed(0)} m E, ${north.toFixed(0)} m N`;
     }
-    map.draw(player.position.x, -player.position.z, player.facing);
+    map.update(player.position.x, -player.position.z, player.yaw);
     renderer.render(scene, camera);
   });
 }

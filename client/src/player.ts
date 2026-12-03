@@ -81,6 +81,14 @@ export class Player {
       }
   }
 
+  /** Move to (east, north), or the nearest open spot if that's inside a building. */
+  teleport(east: number, north: number): void {
+    if (this.collider.hit(east, north, RADIUS + 0.2)) this.spawnNear(east, north);
+    else this.position.set(east, 0, -north);
+    this.vy = 0;
+    this.grounded = true;
+  }
+
   update(dt: number): void {
     const k = this.active ? this.keys : new Set<string>();
     const fwd = (k.has("KeyW") || k.has("ArrowUp") ? 1 : 0) - (k.has("KeyS") || k.has("ArrowDown") ? 1 : 0);

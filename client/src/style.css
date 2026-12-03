@@ -11,7 +11,21 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #b9d3e8; fon
 #overlay .keys { opacity: .8; font-size: 14px; }
 #attribution { position: fixed; right: 8px; bottom: 6px; font-size: 11px; opacity: .85; }
 #attribution a { color: #fff; }
-#minimap { position: fixed; top: 16px; right: 16px; width: 180px; height: 180px; border-radius: 50%;
-  box-shadow: 0 2px 10px rgba(0,0,0,.35); pointer-events: none; }
-#fullmap { position: fixed; inset: 0; width: 100vw; height: 100vh; display: none; pointer-events: none; }
-#fullmap.open { display: block; }
+#minimap { position: fixed; top: 16px; right: 16px; width: 170px; height: 170px; border-radius: 50%;
+  cursor: pointer; opacity: .92; border: 1.5px solid rgba(255,255,255,.6); z-index: 5;
+  box-shadow: 0 2px 14px rgba(14,18,70,.28), inset 0 0 0 1px rgba(14,18,70,.12); }
+#bigmap-back { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+  background: rgba(14, 18, 40, .45); z-index: 10; }
+#bigmap-back.hidden { display: none; }
+.bigmap { display: flex; flex-direction: column; gap: 10px; padding: 10px; width: min(92vw, 900px);
+  border-radius: 16px; background: rgba(250, 246, 236, .88); backdrop-filter: blur(10px);
+  box-shadow: 0 10px 40px rgba(0,0,0,.35); color: #1e2236; }
+.bigmap canvas { width: 100%; height: min(72vh, 640px); border-radius: 10px; cursor: crosshair; touch-action: none; display: block; }
+.bigmap-foot { display: flex; align-items: center; gap: 12px; padding: 0 4px 2px; }
+.bigmap-name { flex: 1; min-height: 20px; font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bigmap-name.hint { opacity: .55; font-weight: 400; }
+.bigmap-btns { display: flex; gap: 8px; }
+.btn { height: 34px; padding: 0 16px; border-radius: 9px; border: 1px solid rgba(30,34,54,.2); background: #fff;
+  color: #1e2236; font: 600 14px system-ui, sans-serif; cursor: pointer; }
+.btn.solid { background: #1e2236; color: #ffd54f; border-color: #1e2236; }
+.btn:disabled { opacity: .4; cursor: default; }
