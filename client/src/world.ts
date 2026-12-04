@@ -718,7 +718,8 @@ function lerp2(a: Vec2, b: Vec2, t: number): Vec2 {
 
 /**
  * Push a terrain-draped mitered quad from `(l0, r0)` to `(l1, r1)` facing +Y.
- * `lateralSubdivs > 1` splits wide roads across their cross-section so they hug hills without poking or sagging.
+ * Uses lateral subdivisions + center-point terrain sampling so convex terrain ridges can NEVER
+ * poke green grass through roads, sidewalks, or crossings.
  */
 function pushMiterQuad(
   acc: MeshAccumulator,
@@ -729,29 +730,46 @@ function pushMiterQuad(
   terrain: Terrain,
   lateralSubdivs = 1,
 ): void {
-  if (lateralSubdivs <= 1 || terrain.isFlat) {
+  if (terrain.isFlat) {
     acc.pushFlatQuad(
-      [l0[0], terrain.heightAt(l0[0], l0[1]) + yOff0, -l0[1]],
-      [r0[0], terrain.heightAt(r0[0], r0[1]) + yOff0, -r0[1]],
-      [r1[0], terrain.heightAt(r1[0], r1[1]) + yOff1, -r1[1]],
-      [l1[0], terrain.heightAt(l1[0], l1[1]) + yOff1, -l1[1]],
+      [l0[0], yOff0, -l0[1]],
+      [r0[0], yOff0, -r0[1]],
+      [r1[0], yOff1, -r1[1]],
+      [l1[0], yOff1, -l1[1]],
       col,
     );
+    return;
+  }
+
+  const pushCell = (a: Vec2, b: Vec2, c: Vec2, d: Vec2) => {
+    const ya = terrain.heightAt(a[0], a[1]) + yOff0;
+    const yb = terrain.heightAt(b[0], b[1]) + yOff0;
+    const yc = terrain.heightAt(c[0], c[1]) + yOff1;
+    const yd = terrain.heightAt(d[0], d[1]) + yOff1;
+    const mx = (a[0] + b[0] + c[0] + d[0]) * 0.25;
+    const my = (a[1] + b[1] + c[1] + d[1]) * 0.25;
+    const yOffM = (yOff0 + yOff1) * 0.5;
+    const ym = Math.max(terrain.heightAt(mx, my) + yOffM + 0.022, (ya + yb + yc + yd) * 0.25);
+    const va: [number, number, number] = [a[0], ya, -a[1]];
+    const vb: [number, number, number] = [b[0], yb, -b[1]];
+    const vc: [number, number, number] = [c[0], yc, -c[1]];
+    const vd: [number, number, number] = [d[0], yd, -d[1]];
+    const vm: [number, number, number] = [mx, ym, -my];
+    acc.pushFlatTri(va, vb, vm, col);
+    acc.pushFlatTri(vb, vc, vm, col);
+    acc.pushFlatTri(vc, vd, vm, col);
+    acc.pushFlatTri(vd, va, vm, col);
+  };
+
+  if (lateralSubdivs <= 1) {
+    pushCell(l0, r0, r1, l1);
     return;
   }
 
   for (let s = 0; s < lateralSubdivs; s++) {
     const f0 = s / lateralSubdivs;
     const f1 = (s + 1) / lateralSubdivs;
-    const sl0 = lerp2(l0, r0, f0), sr0 = lerp2(l0, r0, f1);
-    const sl1 = lerp2(l1, r1, f0), sr1 = lerp2(l1, r1, f1);
-    acc.pushFlatQuad(
-      [sl0[0], terrain.heightAt(sl0[0], sl0[1]) + yOff0, -sl0[1]],
-      [sr0[0], terrain.heightAt(sr0[0], sr0[1]) + yOff0, -sr0[1]],
-      [sr1[0], terrain.heightAt(sr1[0], sr1[1]) + yOff1, -sr1[1]],
-      [sl1[0], terrain.heightAt(sl1[0], sl1[1]) + yOff1, -sl1[1]],
-      col,
-    );
+    pushCell(lerp2(l0, r0, f0), lerp2(l0, r0, f1), lerp2(l1, r1, f1), lerp2(l1, r1, f0));
   }
 }
 
@@ -854,15 +872,15 @@ function pushClippedMiterBar(
   terrain: Terrain,
   shouldSkip: (tMid: number, cx: number, cn: number) => boolean,
 ): void {
-  if (segLen < 0.2) return;
-  const steps = Math.max(1, Math.ceil(segLen / 0.85));
-  const maxRunSteps = terrain.isFlat ? steps : 1; // <= 0.85 m per curb span so curbs follow hills tightly
+  if (segLen < 0.15) return;
+  const steps = Math.max(1, Math.ceil(segLen / 0.35));
+  const maxRunSteps = terrain.isFlat ? steps : 2; // <= 0.70 m per curb span so curbs hug hills & stop flush at corners!
   let runStart = -1;
 
   const flush = (runEnd: number) => {
     if (runStart < 0) return;
     const t0 = runStart / steps, t1 = runEnd / steps;
-    if ((t1 - t0) * segLen >= 0.28) {
+    if ((t1 - t0) * segLen >= 0.16) {
       pushMiterBar(
         acc,
         lerp2(left0, left1, t0), lerp2(right0, right1, t0),
@@ -901,9 +919,53 @@ function buildPaths(paths: Path[], pavement: PavementIndex, terrain: Terrain): T
   const yellowPaint = new THREE.Color(0xe5c247);
   const whitePaint = new THREE.Color(0xf0efe9);
 
-  // Minimal clearance above exact triangulated terrain mesh; downward curb/edge skirts seat solidly into grass.
-  const lift = terrain.isFlat ? 0 : 0.035;
-  const skirtBotOff = terrain.isFlat ? 0 : -0.32;
+  // Clean clearance strictly above terrain mesh so ZERO green grass can ever poke through roads or sidewalks.
+  const lift = terrain.isFlat ? 0 : 0.11;
+  const skirtBotOff = terrain.isFlat ? 0 : -0.35;
+  const LOT_CURB_W = 0.22;
+
+  /** True if point `(x, y)` lies inside any road's asphalt+border curb or any parking lot's pad+border curb. */
+  const insideRoadOrLotBorder = (pt: Vec2): boolean => {
+    const nr = pavement.nearestPath(pt[0], pt[1], isAnyRoad, 8.0);
+    if (nr) {
+      const outer = nr.halfW + (PATH_STYLE[nr.kind]?.curbW ?? 0);
+      if (nr.dist < outer - 0.01) return true;
+    }
+    const np = pavement.nearestParkingEdge(pt[0], pt[1], 4.0);
+    if (np && (np.inside || np.dist < LOT_CURB_W - 0.01)) return true;
+    return false;
+  };
+
+  /**
+   * Clamp a walkway or boulevard-apron corner point FLUSH against the outer edge of any adjacent
+   * road border (`halfW + curbW`) or parking-lot border (`lotEdge + 0.22`) — zero overlap, zero gap!
+   */
+  const clampToCurbOuter = (pt: Vec2): Vec2 => {
+    let x = pt[0], y = pt[1];
+    const nr = pavement.nearestPath(x, y, isAnyRoad, 8.0);
+    if (nr) {
+      const target = nr.halfW + (PATH_STYLE[nr.kind]?.curbW ?? 0);
+      if (nr.dist < target) {
+        const dx = x - nr.cx, dy = y - nr.cy;
+        const d = Math.hypot(dx, dy);
+        if (d > 1e-4) {
+          x = nr.cx + (dx / d) * target;
+          y = nr.cy + (dy / d) * target;
+        }
+      }
+    }
+    const np = pavement.nearestParkingEdge(x, y, 4.0);
+    if (np && (np.inside || np.dist < LOT_CURB_W)) {
+      const dx = np.inside ? np.cx - x : x - np.cx;
+      const dy = np.inside ? np.cy - y : y - np.cy;
+      const d = Math.hypot(dx, dy);
+      if (d > 1e-4) {
+        x = np.cx + (dx / d) * LOT_CURB_W;
+        y = np.cy + (dy / d) * LOT_CURB_W;
+      }
+    }
+    return [x, y];
+  };
 
   for (let pathIdx = 0; pathIdx < paths.length; pathIdx++) {
     const p = paths[pathIdx];
@@ -911,7 +973,8 @@ function buildPaths(paths: Path[], pavement: PavementIndex, terrain: Terrain): T
     const styleY = style.y + lift;
     const surfCol = new THREE.Color(style.color);
     const hw = style.width * 0.5;
-    const lateralSubdivs = p.kind === "arterial" ? 4 : p.kind === "road" ? 2 : 1;
+    const lateralSubdivs =
+      p.kind === "arterial" ? 6 : p.kind === "road" ? 4 : p.kind === "service" ? 3 : 2;
 
     // Deduplicate near-identical consecutive points so miters stay clean
     const pts: Vec2[] = [];
@@ -935,35 +998,29 @@ function buildPaths(paths: Path[], pavement: PavementIndex, terrain: Terrain): T
         const tx = (x2 - x1) / len, tn = (n2 - n1) / len;
         const px = -tn, pn = tx;
 
-        // Concrete boulevard curb-ramp apron wherever crossing is off the road asphalt
-        const clampOffRoad = (pt: Vec2): Vec2 => {
-          const nr = pavement.nearestPath(pt[0], pt[1], isAnyRoad, 8.0);
-          if (!nr || nr.dist >= nr.halfW + 0.02) return pt;
-          const dx = pt[0] - nr.cx, dy = pt[1] - nr.cy;
-          const d = Math.hypot(dx, dy);
-          if (d < 1e-4) return pt;
-          const target = nr.halfW + 0.02;
-          return [nr.cx + (dx / d) * target, nr.cy + (dy / d) * target];
-        };
+        // Concrete boulevard apron wherever crossing is outside the unbroken road/lot border (flush, zero overlap!)
         const l0: Vec2 = [x1 + px * apronHW, n1 + pn * apronHW];
         const r0: Vec2 = [x1 - px * apronHW, n1 - pn * apronHW];
         const l1: Vec2 = [x2 + px * apronHW, n2 + pn * apronHW];
         const r1: Vec2 = [x2 - px * apronHW, n2 - pn * apronHW];
         const steps = Math.max(1, Math.ceil(len / 0.35));
         for (let k = 0; k < steps; k++) {
-          const t0 = k / steps, t1 = (k + 1) / steps, tm = (t0 + t1) * 0.5;
-          const cx = x1 + (x2 - x1) * tm, cn = n1 + (n2 - n1) * tm;
-          if (pavement.inParking(cx, cn)) continue;
-          if (pavement.inPath(cx, cn, isAnyRoad, 0.02)) continue;
-          const cl0 = clampOffRoad(lerp2(l0, l1, t0)), cr0 = clampOffRoad(lerp2(r0, r1, t0));
-          const cl1 = clampOffRoad(lerp2(l0, l1, t1)), cr1 = clampOffRoad(lerp2(r0, r1, t1));
-          const yOffAt = (ax: number, an: number) =>
-            (pavement.inPath(ax, an, isAnyRoad, 0.85) ? 0.044 : PATH_STYLE.sidewalk.y) + lift;
+          const t0 = k / steps, t1 = (k + 1) / steps;
+          const a0 = lerp2(l0, l1, t0), b0 = lerp2(r0, r1, t0);
+          const a1 = lerp2(l0, l1, t1), b1 = lerp2(r0, r1, t1);
+          if (
+            insideRoadOrLotBorder(a0) &&
+            insideRoadOrLotBorder(b0) &&
+            insideRoadOrLotBorder(a1) &&
+            insideRoadOrLotBorder(b1)
+          ) continue;
+          const cl0 = clampToCurbOuter(a0), cr0 = clampToCurbOuter(b0);
+          const cl1 = clampToCurbOuter(a1), cr1 = clampToCurbOuter(b1);
           pushMiterQuad(
             surfaceAcc,
             cl0, cr0, cl1, cr1,
-            yOffAt((cl0[0] + cr0[0]) * 0.5, (cl0[1] + cr0[1]) * 0.5),
-            yOffAt((cl1[0] + cr1[0]) * 0.5, (cl1[1] + cr1[1]) * 0.5),
+            PATH_STYLE.sidewalk.y + lift,
+            PATH_STYLE.sidewalk.y + lift,
             apronCol,
             terrain,
           );
@@ -981,7 +1038,18 @@ function buildPaths(paths: Path[], pavement: PavementIndex, terrain: Terrain): T
             !pavement.inPath(ax, an, isAnyRoad, -0.30) ||
             !pavement.inPath(bx, bn, isAnyRoad, -0.30)
           ) continue;
-          pushRibbonSegment(markingAcc, ax, an, bx, bn, barW * 0.5, styleY, whitePaint, terrain, 0);
+          pushMiterQuad(
+            markingAcc,
+            [ax - tx * (barW * 0.5), an - tn * (barW * 0.5)],
+            [ax + tx * (barW * 0.5), an + tn * (barW * 0.5)],
+            [bx - tx * (barW * 0.5), bn - tn * (barW * 0.5)],
+            [bx + tx * (barW * 0.5), bn + tn * (barW * 0.5)],
+            styleY + 0.016,
+            styleY + 0.016,
+            whitePaint,
+            terrain,
+            2,
+          );
         }
       }
       continue;
@@ -1002,47 +1070,23 @@ function buildPaths(paths: Path[], pavement: PavementIndex, terrain: Terrain): T
       const r1: Vec2 = [p1[0] - m1[0] * hw, p1[1] - m1[1] * hw];
 
       // Priority rule: parking lot > main road (arterial / road) > small road (service).
-      // Walkways stop FLUSH at the exact road asphalt edge (margin 0.0) so they never overlap onto asphalt
-      // AND never leave a green grass gap!
-      const skipSurfaceAt = (cx: number, cn: number): boolean => {
-        if (pavement.inParking(cx, cn)) return true;
+      // Walkways stay completely outside unbroken road/parking borders and clamp all 4 corners FLUSH to the outer curb edge!
+      const skipRoadSurfaceAt = (cx: number, cn: number): boolean => {
+        // Let roads tuck ~0.55 m beneath higher-priority parking lot edges so ZERO green grass seam can ever show!
+        if (pavement.inParkingDeep(cx, cn, 0.55)) return true;
         if (p.kind === "service") {
           return pavement.inPath(cx, cn, isMainRoad, -0.35, pathIdx, i);
-        }
-        if (isWalk) {
-          return pavement.inPath(cx, cn, isAnyRoad, 0.02, pathIdx, i);
         }
         return false;
       };
 
-      // Fine chunking (0.35m for walkways, 1.4m for roads) with exact corner projection at road edges!
+      // Fine chunking (0.35m for walkways, 1.4m for roads) with exact 4-corner clamping flush to road/lot borders!
       const chunkLen = isWalk ? 0.35 : 1.4;
       const steps = Math.max(1, Math.ceil(len / chunkLen));
       const drawnChunk = new Uint8Array(steps);
       const maxRunChunks = terrain.isFlat ? steps : Math.max(1, Math.round((isWalk ? 1.05 : 1.4) / chunkLen));
 
-      // Smooth ramp-down apron height right before a road curb (matches road surface cleanly without overlapping)
-      const chunkY = (t: number): number => {
-        if (!isWalk) return styleY;
-        const cx = p0[0] + (p1[0] - p0[0]) * t, cn = p0[1] + (p1[1] - p0[1]) * t;
-        if (pavement.inPath(cx, cn, isAnyRoad, 0.45, pathIdx, i)) return 0.042 + lift;
-        if (pavement.inPath(cx, cn, isAnyRoad, 1.15, pathIdx, i)) return (style.y + 0.044) * 0.5 + lift;
-        return styleY;
-      };
-
-      /** Clamp a walkway edge point so angled corners NEVER poke past the road curb onto asphalt. */
-      const clampEdgeOffRoad = (pt: Vec2): Vec2 => {
-        if (!isWalk) return pt;
-        const nr = pavement.nearestPath(pt[0], pt[1], isAnyRoad, 8.0);
-        if (!nr || nr.dist >= nr.halfW + 0.02) return pt;
-        const dx = pt[0] - nr.cx, dy = pt[1] - nr.cy;
-        const d = Math.hypot(dx, dy);
-        if (d < 1e-4) return pt;
-        const target = nr.halfW + 0.02;
-        return [nr.cx + (dx / d) * target, nr.cy + (dy / d) * target];
-      };
-
-      // Coalesce consecutive chunks up to ~2 m on sloped terrain so ribbons hug hills cleanly!
+      // Coalesce consecutive unobstructed chunks up to ~1.4 m on sloped terrain so ribbons hug hills cleanly!
       let runStart = -1;
       const flushFlatRun = (runEnd: number) => {
         if (runStart < 0) return;
@@ -1061,33 +1105,46 @@ function buildPaths(paths: Path[], pavement: PavementIndex, terrain: Terrain): T
 
       for (let k = 0; k < steps; k++) {
         const t0 = k / steps, t1 = (k + 1) / steps, tm = (t0 + t1) * 0.5;
-        const cx = p0[0] + (p1[0] - p0[0]) * tm, cn = p0[1] + (p1[1] - p0[1]) * tm;
-        if (skipSurfaceAt(cx, cn)) {
-          flushFlatRun(k);
-          continue;
-        }
-        drawnChunk[k] = 1;
-        const y0 = chunkY(t0), y1 = chunkY(t1);
-        const nearRoad = isWalk && pavement.inPath(cx, cn, isAnyRoad, 1.35, pathIdx, i);
-        if (!nearRoad && y0 === styleY && y1 === styleY) {
+        if (isWalk) {
+          const a0 = lerp2(l0, l1, t0), b0 = lerp2(r0, r1, t0);
+          const a1 = lerp2(l0, l1, t1), b1 = lerp2(r0, r1, t1);
+          const inA0 = insideRoadOrLotBorder(a0), inB0 = insideRoadOrLotBorder(b0);
+          const inA1 = insideRoadOrLotBorder(a1), inB1 = insideRoadOrLotBorder(b1);
+          // Only skip when ALL 4 corners have crossed inside the road/lot border (eliminates angled grass triangles!)
+          if (inA0 && inB0 && inA1 && inB1) {
+            flushFlatRun(k);
+            continue;
+          }
+          drawnChunk[k] = 1;
+          if (!inA0 && !inB0 && !inA1 && !inB1) {
+            if (runStart < 0) runStart = k;
+            if (k + 1 - runStart >= maxRunChunks) flushFlatRun(k + 1);
+          } else {
+            flushFlatRun(k);
+            pushMiterQuad(
+              surfaceAcc,
+              clampToCurbOuter(a0), clampToCurbOuter(b0),
+              clampToCurbOuter(a1), clampToCurbOuter(b1),
+              styleY, styleY,
+              surfCol,
+              terrain,
+              lateralSubdivs,
+            );
+          }
+        } else {
+          const cx = p0[0] + (p1[0] - p0[0]) * tm, cn = p0[1] + (p1[1] - p0[1]) * tm;
+          if (skipRoadSurfaceAt(cx, cn)) {
+            flushFlatRun(k);
+            continue;
+          }
+          drawnChunk[k] = 1;
           if (runStart < 0) runStart = k;
           if (k + 1 - runStart >= maxRunChunks) flushFlatRun(k + 1);
-        } else {
-          flushFlatRun(k);
-          pushMiterQuad(
-            surfaceAcc,
-            clampEdgeOffRoad(lerp2(l0, l1, t0)), clampEdgeOffRoad(lerp2(r0, r1, t0)),
-            clampEdgeOffRoad(lerp2(l0, l1, t1)), clampEdgeOffRoad(lerp2(r0, r1, t1)),
-            y0, y1,
-            surfCol,
-            terrain,
-            lateralSubdivs,
-          );
         }
       }
       flushFlatRun(steps);
 
-      // Continuous mitered road curbs along curves — open cleanly for sidewalks, crossings, other roads, and parking lots!
+      // Continuous FULLY-EXTENDED road borders — NEVER cut gaps for walkways/sidewalks; only open for other roads & parking lots!
       if (style.curbW && style.curbH && len >= 0.4) {
         const cw = style.curbW;
         const lOut0: Vec2 = [p0[0] + m0[0] * (hw + cw), p0[1] + m0[1] * (hw + cw)];
@@ -1097,9 +1154,7 @@ function buildPaths(paths: Path[], pavement: PavementIndex, terrain: Terrain): T
 
         const skipRoadCurb = (_tm: number, cx: number, cn: number): boolean =>
           pavement.inParking(cx, cn) ||
-          pavement.inPath(cx, cn, isAnyRoad, 0.35, pathIdx, i) ||
-          pavement.inPath(cx, cn, isWalkway, 0.15, pathIdx, i) ||
-          pavement.inPath(cx, cn, isCrossing, 0.15, pathIdx, i);
+          pavement.inPath(cx, cn, isAnyRoad, 0.04, pathIdx, i);
 
         // Left curb (outer is left of inner -> left0=lOut0, right0=l0)
         pushClippedMiterBar(curbAcc, lOut0, l0, lOut1, l1, len, skirtBotOff, style.curbH + lift, curbCol, terrain, skipRoadCurb);
@@ -1107,7 +1162,7 @@ function buildPaths(paths: Path[], pavement: PavementIndex, terrain: Terrain): T
         pushClippedMiterBar(curbAcc, r0, rOut0, r1, rOut1, len, skirtBotOff, style.curbH + lift, curbCol, terrain, skipRoadCurb);
       }
 
-      // Sidewalk/footway/cycleway edge skirts — strictly tied to drawn surface chunks so edges seat cleanly into hillsides!
+      // Sidewalk/footway/cycleway edge skirts — stop cleanly at the outer face of road/lot borders (zero overlap!)
       if ((style.skirt || (p.kind === "cycleway" && !terrain.isFlat)) && len >= 0.4) {
         const sw = 0.08;
         const lOut0: Vec2 = [p0[0] + m0[0] * (hw + sw), p0[1] + m0[1] * (hw + sw)];
@@ -1119,9 +1174,8 @@ function buildPaths(paths: Path[], pavement: PavementIndex, terrain: Terrain): T
           const ci = Math.min(steps - 1, Math.floor(tm * steps));
           if (!drawnChunk[ci]) return true; // never stick out beyond drawn concrete!
           return (
-            pavement.inParking(cx, cn) ||
-            pavement.inPath(cx, cn, isAnyRoad, 0.9, pathIdx, i) ||
-            pavement.inPath(cx, cn, isWalkway, 0.16, pathIdx, i)
+            insideRoadOrLotBorder([cx, cn]) ||
+            pavement.inPath(cx, cn, isWalkway, 0.02, pathIdx, i)
           );
         };
 
@@ -1158,7 +1212,7 @@ function buildPaths(paths: Path[], pavement: PavementIndex, terrain: Terrain): T
         pushMiterStripe(markingAcc, p0, p1, m0, m1, hw - 0.30, 0.11, styleY + 0.008, 0, 0, whitePaint, terrain, skipMark);
         pushMiterStripe(markingAcc, p0, p1, m0, m1, -(hw - 0.30), 0.11, styleY + 0.008, 0, 0, whitePaint, terrain, skipMark);
       } else if (p.kind === "cycleway") {
-        pushMiterStripe(markingAcc, p0, p1, m0, m1, 0, 0.08, styleY + 0.008, 2.0, 2.8, whitePaint, terrain, skipSurfaceAt);
+        pushMiterStripe(markingAcc, p0, p1, m0, m1, 0, 0.08, styleY + 0.008, 2.0, 2.8, whitePaint, terrain, (cx, cn) => insideRoadOrLotBorder([cx, cn]));
       }
     }
   }
@@ -1179,148 +1233,68 @@ function buildPaths(paths: Path[], pavement: PavementIndex, terrain: Terrain): T
     group.add(mesh);
   };
 
-  add(surfaceAcc, "paths-surfaces", 0.96, -1);
-  add(curbAcc, "paths-curbs", 0.9, -2);
-  add(markingAcc, "paths-markings", 0.85, -4);
+  add(surfaceAcc, "paths-surfaces", 0.96, -4);
+  add(curbAcc, "paths-curbs", 0.9, -5);
+  add(markingAcc, "paths-markings", 0.85, -7);
   return group;
 }
 
-/** Clip a 2D convex polygon against an axis-aligned rectangle via Sutherland-Hodgman. */
-function clipConvexToRect(poly: Vec2[], minX: number, maxX: number, minY: number, maxY: number): Vec2[] {
-  const clipHalf = (
-    pts: Vec2[],
-    inside: (p: Vec2) => boolean,
-    intersect: (a: Vec2, b: Vec2) => Vec2,
-  ): Vec2[] => {
-    if (pts.length === 0) return [];
-    const out: Vec2[] = [];
-    let prev = pts[pts.length - 1];
-    let prevIn = inside(prev);
-    for (const curr of pts) {
-      const currIn = inside(curr);
-      if (currIn) {
-        if (!prevIn) out.push(intersect(prev, curr));
-        out.push(curr);
-      } else if (prevIn) {
-        out.push(intersect(prev, curr));
-      }
-      prev = curr;
-      prevIn = currIn;
-    }
-    return out;
-  };
-
-  let res = clipHalf(poly, (p) => p[0] >= minX, (a, b) => {
-    const t = (minX - a[0]) / (b[0] - a[0]);
-    return [minX, a[1] + (b[1] - a[1]) * t];
-  });
-  res = clipHalf(res, (p) => p[0] <= maxX, (a, b) => {
-    const t = (maxX - a[0]) / (b[0] - a[0]);
-    return [maxX, a[1] + (b[1] - a[1]) * t];
-  });
-  res = clipHalf(res, (p) => p[1] >= minY, (a, b) => {
-    const t = (minY - a[1]) / (b[1] - a[1]);
-    return [a[0] + (b[0] - a[0]) * t, minY];
-  });
-  res = clipHalf(res, (p) => p[1] <= maxY, (a, b) => {
-    const t = (maxY - a[1]) / (b[1] - a[1]);
-    return [a[0] + (b[0] - a[0]) * t, maxY];
-  });
-  return res;
-}
-
-/**
- * Watertight terrain-draped polygon (with holes): clips every triangulated face to a regular
- * 4 m grid so large parking lots conform smoothly to hills without T-junctions or poke-through.
- */
-function addTerrainDrapedPolygon(
+/** Recursively subdivide a triangle until all edges <= maxEdge so polygons drape cleanly over graded hills. */
+function pushDrapedTri(
   acc: MeshAccumulator,
-  outer: Vec2[],
-  holes: Vec2[][],
+  a: Vec2, b: Vec2, c: Vec2,
+  yOff: number,
   terrain: Terrain,
-  yOffset: number,
-  color: THREE.Color,
-  gridStep = 4.0,
+  col: THREE.Color,
+  maxEdge = 2.8,
+  depth = 0,
 ): void {
-  if (terrain.isFlat) {
-    addCap(acc, outer, holes, () => yOffset, true, color);
+  const dab = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  const dbc = Math.hypot(c[0] - b[0], c[1] - b[1]);
+  const dca = Math.hypot(a[0] - c[0], a[1] - c[1]);
+  const longest = Math.max(dab, dbc, dca);
+  if (!terrain.isFlat && longest > maxEdge && depth < 6) {
+    if (dab >= dbc && dab >= dca) {
+      const m = lerp2(a, b, 0.5);
+      pushDrapedTri(acc, a, m, c, yOff, terrain, col, maxEdge, depth + 1);
+      pushDrapedTri(acc, m, b, c, yOff, terrain, col, maxEdge, depth + 1);
+    } else if (dbc >= dca) {
+      const m = lerp2(b, c, 0.5);
+      pushDrapedTri(acc, a, b, m, yOff, terrain, col, maxEdge, depth + 1);
+      pushDrapedTri(acc, a, m, c, yOff, terrain, col, maxEdge, depth + 1);
+    } else {
+      const m = lerp2(c, a, 0.5);
+      pushDrapedTri(acc, a, b, m, yOff, terrain, col, maxEdge, depth + 1);
+      pushDrapedTri(acc, m, b, c, yOff, terrain, col, maxEdge, depth + 1);
+    }
     return;
   }
-
-  const contour = outer.map(([x, y]) => new THREE.Vector2(x, y));
-  const holeVecs = holes.map((h) => h.map(([x, y]) => new THREE.Vector2(x, y)));
-  const faces = THREE.ShapeUtils.triangulateShape(contour, holeVecs);
-  if (faces.length === 0) return;
-
-  const pts: Vec2[] = [...outer];
-  for (const h of holes) pts.push(...h);
-
-  for (const [ia, ib, ic] of faces) {
-    const pa = pts[ia], pb = pts[ib], pc = pts[ic];
-    const minX = Math.min(pa[0], pb[0], pc[0]);
-    const maxX = Math.max(pa[0], pb[0], pc[0]);
-    const minY = Math.min(pa[1], pb[1], pc[1]);
-    const maxY = Math.max(pa[1], pb[1], pc[1]);
-
-    const cx0 = Math.floor(minX / gridStep);
-    const cx1 = Math.floor(maxX / gridStep);
-    const cy0 = Math.floor(minY / gridStep);
-    const cy1 = Math.floor(maxY / gridStep);
-
-    for (let cx = cx0; cx <= cx1; cx++) {
-      const gx0 = cx * gridStep, gx1 = (cx + 1) * gridStep;
-      for (let cy = cy0; cy <= cy1; cy++) {
-        const gy0 = cy * gridStep, gy1 = (cy + 1) * gridStep;
-        const clipped = clipConvexToRect([pa, pb, pc], gx0, gx1, gy0, gy1);
-        if (clipped.length < 3) continue;
-        const p0 = clipped[0];
-        const v0: [number, number, number] = [p0[0], terrain.heightAt(p0[0], p0[1]) + yOffset, -p0[1]];
-        for (let k = 1; k < clipped.length - 1; k++) {
-          const p1 = clipped[k], p2 = clipped[k + 1];
-          const v1: [number, number, number] = [p1[0], terrain.heightAt(p1[0], p1[1]) + yOffset, -p1[1]];
-          const v2: [number, number, number] = [p2[0], terrain.heightAt(p2[0], p2[1]) + yOffset, -p2[1]];
-          acc.pushFlatTri(v0, v1, v2, color);
-        }
-      }
-    }
-  }
-
-  // Downward perimeter edge skirt so parking lot borders seat solidly into sloped grass.
-  const skirtCol = color.clone().multiplyScalar(0.82);
-  const pushRingSkirt = (ring: Vec2[]) => {
-    const n = ring.length;
-    for (let i = 0; i < n; i++) {
-      const a = ring[i], b = ring[(i + 1) % n];
-      const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
-      if (len < 0.08) continue;
-      const steps = Math.max(1, Math.ceil(len / 3.0));
-      for (let k = 0; k < steps; k++) {
-        const p0 = lerp2(a, b, k / steps);
-        const p1 = lerp2(a, b, (k + 1) / steps);
-        const g0 = terrain.heightAt(p0[0], p0[1]);
-        const g1 = terrain.heightAt(p1[0], p1[1]);
-        acc.pushFlatQuad(
-          [p0[0], g0 - 0.30, -p0[1]],
-          [p1[0], g1 - 0.30, -p1[1]],
-          [p1[0], g1 + yOffset, -p1[1]],
-          [p0[0], g0 + yOffset, -p0[1]],
-          skirtCol,
-        );
-      }
-    }
-  };
-  pushRingSkirt(outer);
-  for (const h of holes) pushRingSkirt(h);
+  const ya = terrain.heightAt(a[0], a[1]) + yOff;
+  const yb = terrain.heightAt(b[0], b[1]) + yOff;
+  const yc = terrain.heightAt(c[0], c[1]) + yOff;
+  acc.pushFlatTri([a[0], ya, -a[1]], [b[0], yb, -b[1]], [c[0], yc, -c[1]], col);
 }
 
-/** Generic campus parking lots (non-UWP lots; UWP lots get full stalls + parked cars in landmarks/uwp.ts). */
-function buildParkingLots(lots: ParkingLot[], terrain: Terrain, skipIds: Set<string>): THREE.Mesh | null {
+/** Generic campus parking lots draped smoothly on graded terrain (no retaining-wall cliffs!). */
+function buildParkingLots(
+  lots: ParkingLot[],
+  terrain: Terrain,
+  skipIds: Set<string>,
+): THREE.Mesh | null {
   const acc = new MeshAccumulator();
   const asphalt = new THREE.Color(0x63666b);
-  const yOffset = 0.055 + (terrain.isFlat ? 0 : 0.035);
+  const yOffset = 0.055 + (terrain.isFlat ? 0 : 0.11);
   for (const lot of lots) {
     if (skipIds.has(lot.id)) continue;
-    addTerrainDrapedPolygon(acc, lot.footprint, lot.holes ?? [], terrain, yOffset, asphalt, 4.0);
+    const holes = lot.holes ?? [];
+    const contour = lot.footprint.map(([x, y]) => new THREE.Vector2(x, y));
+    const holeVecs = holes.map((h) => h.map(([x, y]) => new THREE.Vector2(x, y)));
+    const faces = THREE.ShapeUtils.triangulateShape(contour, holeVecs);
+    const pts: Vec2[] = [...lot.footprint];
+    for (const h of holes) pts.push(...h);
+    for (const [ia, ib, ic] of faces) {
+      pushDrapedTri(acc, pts[ia], pts[ib], pts[ic], yOffset, terrain, asphalt);
+    }
   }
   const geo = acc.toGeometry();
   if (!geo) return null;
@@ -1349,14 +1323,17 @@ export function buildScene(
   scene.fog = new THREE.Fog(0xb9d3e8, 150, 1100);
 
   scene.add(new THREE.HemisphereLight(0xdfeeff, 0x6b7a4a, 1.1));
-  scene.add(terrain.buildGroundGroup());
 
   const parking = connectParkingLotsToRoads(
     adjustParkingLotsForSidewalks(world.parking ?? [], world.paths),
     world.paths,
   );
+  // Smoothly grade terrain across road corridors & parking lots (preserving natural slopes, zero cliffs!).
+  const lotHeights = terrain.gradePavementTerrain(parking, world.paths);
+  scene.add(terrain.buildGroundGroup());
+
   const pavement = new PavementIndex(world.paths, parking);
-  const landmarks = buildLandmarks(world, parking, pavement, maxAnisotropy);
+  const landmarks = buildLandmarks(world, parking, pavement, terrain, lotHeights, maxAnisotropy);
   scene.add(landmarks.group);
   scene.add(buildBuildings(world.buildings, terrain, world.entrances, maxAnisotropy, landmarks.handledIds));
   scene.add(buildPaths(world.paths, pavement, terrain));

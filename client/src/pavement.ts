@@ -124,6 +124,26 @@ export class PavementIndex {
     return false;
   }
 
+  /** True only if `(x, y)` lies at least `inset` m strictly inside a parking lot (lets roads tuck cleanly under lot edges with zero grass seam). */
+  inParkingDeep(x: number, y: number, inset = 0.45): boolean {
+    const list = this.lotCells.get(`${this.cell(x)},${this.cell(y)}`);
+    if (!list) return false;
+    const insetSq = inset * inset;
+    for (const i of list) {
+      const lot = this.lots[i];
+      if (x < lot.box.minX + inset || x > lot.box.maxX - inset || y < lot.box.minY + inset || y > lot.box.maxY - inset) continue;
+      if (!pointInRing(x, y, lot.footprint) || lot.holes.some((h) => pointInRing(x, y, h))) continue;
+      let tooClose = false;
+      const r = lot.footprint;
+      for (let k = 0; k < r.length; k++) {
+        const a = r[k], b = r[(k + 1) % r.length];
+        if (distSqToSeg(x, y, a[0], a[1], b[0], b[1]) < insetSq) { tooClose = true; break; }
+      }
+      if (!tooClose) return true;
+    }
+    return false;
+  }
+
   /**
    * True if `(x, y)` falls within any path segment matching `predicate`,
    * optionally excluding the exact segment `(skipPathIdx, skipSegIdx)` (and its immediate neighbor on the same path).
@@ -173,6 +193,42 @@ export class PavementIndex {
           if (res.d2 < bestD2) {
             bestD2 = res.d2;
             best = { dist: Math.sqrt(res.d2), cx: res.cx, cy: res.cy, halfW: s.halfW, kind: s.kind };
+          }
+        }
+    return best;
+  }
+
+  /**
+   * Find the closest parking-lot perimeter edge within `maxDist`, returning whether `(x, y)`
+   * is inside that lot, the distance to its boundary, and the closest boundary point `(cx, cy)`.
+   */
+  nearestParkingEdge(
+    x: number,
+    y: number,
+    maxDist: number,
+  ): { inside: boolean; dist: number; cx: number; cy: number } | null {
+    const r = Math.ceil(maxDist / this.cellSize);
+    let bestD2 = maxDist * maxDist;
+    let best: { inside: boolean; dist: number; cx: number; cy: number } | null = null;
+    const seen = new Set<number>();
+    for (let cx = this.cell(x) - r; cx <= this.cell(x) + r; cx++)
+      for (let cy = this.cell(y) - r; cy <= this.cell(y) + r; cy++)
+        for (const i of this.lotCells.get(`${cx},${cy}`) ?? []) {
+          if (seen.has(i)) continue;
+          seen.add(i);
+          const lot = this.lots[i];
+          if (x < lot.box.minX - maxDist || x > lot.box.maxX + maxDist || y < lot.box.minY - maxDist || y > lot.box.maxY + maxDist) continue;
+          const inside = pointInRing(x, y, lot.footprint) && !lot.holes.some((h) => pointInRing(x, y, h));
+          const ring = lot.footprint;
+          for (let k = 0; k < ring.length; k++) {
+            const a = ring[k], b = ring[(k + 1) % ring.length];
+            const res = distSqToSegWithClosest(x, y, a[0], a[1], b[0], b[1]);
+            if (res.d2 < bestD2 || (inside && (!best || !best.inside || res.d2 < best.dist * best.dist))) {
+              if (inside || res.d2 < bestD2) {
+                if (!inside) bestD2 = res.d2;
+                best = { inside, dist: Math.sqrt(res.d2), cx: res.cx, cy: res.cy };
+              }
+            }
           }
         }
     return best;

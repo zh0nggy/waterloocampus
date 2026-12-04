@@ -59,18 +59,35 @@ async function start(): Promise<void> {
     },
   );
 
-  // Spawn at `?spawn=<name>` if provided (e.g. ?spawn=uwp), otherwise beside Davis Centre / MC.
-  const spawnParam = new URLSearchParams(location.search).get("spawn")?.trim().toLowerCase();
-  const spawnTarget =
-    spawnParam === "uwp"
-      ? world.buildings.find((b) => /claudette millar/i.test(b.name ?? ""))
-      : spawnParam
-        ? world.buildings.find((b) => (b.name ?? "").toLowerCase().includes(spawnParam))
-        : world.buildings.find((b) => /(davis|mathematics & computer)/i.test(b.name ?? ""));
-  const [sx, sy] = spawnTarget ? spawnTarget.footprint[0] : [0, 0];
-  player.spawnNear(sx, sy);
+  // Spawn at `?pos=east,north` or `?spawn=<name>` if provided (e.g. ?spawn=uwp), otherwise beside Davis Centre / MC.
+  const params = new URLSearchParams(location.search);
+  const posParam = params.get("pos")?.split(",").map(Number);
+  if (posParam && posParam.length === 2 && Number.isFinite(posParam[0]) && Number.isFinite(posParam[1])) {
+    player.teleport(posParam[0], posParam[1]);
+  } else {
+    const spawnParam = params.get("spawn")?.trim().toLowerCase();
+    const spawnTarget =
+      spawnParam === "uwp"
+        ? world.buildings.find((b) => /claudette millar/i.test(b.name ?? ""))
+        : spawnParam
+          ? world.buildings.find((b) => (b.name ?? "").toLowerCase().includes(spawnParam))
+          : world.buildings.find((b) => /(davis|mathematics & computer)/i.test(b.name ?? ""));
+    const [sx, sy] = spawnTarget ? spawnTarget.footprint[0] : [0, 0];
+    player.spawnNear(sx, sy);
+  }
+  const yawParam = Number(params.get("yaw"));
+  if (params.has("yaw") && Number.isFinite(yawParam)) {
+    player.yaw = yawParam;
+    player.facing = yawParam;
+  }
+  const pitchParam = Number(params.get("pitch"));
+  if (params.has("pitch") && Number.isFinite(pitchParam)) {
+    player.pitch = pitchParam;
+  }
+  if (params.get("fp") === "1") player.firstPerson = true;
 
   status.textContent = `${world.buildings.length} buildings loaded. Click to start.`;
+  if (params.get("overlay") === "0") overlay.classList.add("hidden");
   overlay.addEventListener("click", () => player.lock());
   canvas.addEventListener("click", () => { if (!player.active) player.lock(); });
   canvas.addEventListener("player-lock", () => overlay.classList.add("hidden"));

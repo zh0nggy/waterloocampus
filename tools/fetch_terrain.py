@@ -36,6 +36,8 @@ from scipy.ndimage import distance_transform_edt, gaussian_filter, map_coordinat
 # Keep exact campus bounding box and local projection in sync with tools/fetch_osm.py.
 BBOX = (43.4635, -80.5560, 43.4780, -80.5320)  # (south, west, north, east)
 ORIGIN = (43.4705, -80.5430)  # roughly the middle of Ring Road
+# Extend heightmap past BBOX so edge feathering happens strictly outside all campus buildings.
+GRID_PAD_M = 120.0
 
 M_PER_DEG_LAT = 110_540.0
 M_PER_DEG_LON = 111_320.0 * math.cos(math.radians(ORIGIN[0]))
@@ -226,7 +228,7 @@ def _decode_float32_tile(raw_bytes: bytes, w: int, h: int, compression: int, pre
         return np.array(im, dtype=np.float32)
 
 
-def fetch_campus_cog_window(url: str, pad_m: float = 40.0) -> tuple[np.ndarray, float, float, float, float]:
+def fetch_campus_cog_window(url: str, pad_m: float = GRID_PAD_M + 40.0) -> tuple[np.ndarray, float, float, float, float]:
     """Stream only the 1 m COG tiles overlapping BBOX (+ padding) and return a stitched float32 raster.
 
     Returns (raster_north_up, origin_x_3979, origin_y_3979, scale_x, scale_y).
@@ -390,6 +392,10 @@ def build_terrain_grid(
     s_lat, w_lon, n_lat, e_lon = BBOX
     min_e, min_n = to_local(s_lat, w_lon)
     max_e, max_n = to_local(n_lat, e_lon)
+    min_e -= GRID_PAD_M
+    min_n -= GRID_PAD_M
+    max_e += GRID_PAD_M
+    max_n += GRID_PAD_M
 
     cols = max(2, int(round((max_e - min_e) / resolution_m)) + 1)
     rows = max(2, int(round((max_n - min_n) / resolution_m)) + 1)
@@ -484,7 +490,7 @@ def main() -> None:
     parser.add_argument("--geotiff", type=Path, help="Build from a local GeoTIFF DTM instead of NRCan HRDEM.")
     parser.add_argument("--resolution", type=float, default=2.0, help="Output heightmap grid spacing in metres (default: 2.0).")
     parser.add_argument("--smooth", type=float, default=0.9, help="Gaussian smoothing sigma in metres (default: 0.9; 0 to disable).")
-    parser.add_argument("--feather", type=float, default=24.0, help="Outer edge feather distance in metres (default: 24.0; 0 to disable).")
+    parser.add_argument("--feather", type=float, default=40.0, help="Outer edge feather distance in metres (default: 40.0; 0 to disable).")
     args = parser.parse_args()
 
     if args.geotiff is not None:
