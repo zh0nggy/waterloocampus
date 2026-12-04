@@ -19,7 +19,7 @@ Below, `<AREA_NAME>` means `$ARGUMENTS`. If no area name was given, ask for one 
 
 ## Phase 2: Google Street View Visual Research (All Sides)
 
-1. **Inspect Every Side of Every Building** in `<AREA_NAME>` on Google Street View (street level plus internal driveways/walkways) before writing geometry code.
+1. **Inspect Every Side of Every Building** in `<AREA_NAME>` on Google Street View (street level plus internal driveways/walkways) before writing geometry code. Fetch the images with `tools/fetch_streetview.py` and read them; see the Street View section of the `campus-area-verification` skill for coordinate conversion, the free metadata check, `--look-at`, and the usage cap.
 2. **Document for each building:**
    - Exact storey count and approximate real height (including any stepped wings or 1-storey connectors).
    - Exact materials and color palette (brick tones, vertical ribbed siding, precast concrete bands, glass reflectivity, mullion/frame colors, roof coping).

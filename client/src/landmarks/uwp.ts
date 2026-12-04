@@ -22,6 +22,76 @@ const COURT_IDS = new Set<string>([
   UWP_IDS.woolwich,
 ]);
 
+/**
+ * Brick entrance links seen on Street View (Dec 2026 pass) with no OSM entrance node or footpath endpoint.
+ * Positions are the wall points hit by the photo's bearing to the door.
+ * - Waterloo Court W face, facing the CMH loop drive (pano Ui4XWFSWz3VkU7vsdcC4zg, 2020-10)
+ * - Wilmot Court NE stair notch, facing the Wellesley driveway (pano hAkp_dT82A4uc9uwYhusgw, 2020-10)
+ */
+const FORCED_BRICK_LINKS: Record<string, Vec2[]> = {
+  [UWP_IDS.waterloo]: [[626.0, -62.5]],
+  [UWP_IDS.wilmot]: [[548.1, 75.3]],
+};
+
+/**
+ * Stacked recessed balconies (one per storey, dark recess + slim railing) seen on Street View.
+ * - Woolwich Court S wall inside corner (pano hcSTN_p-HtmkgGCI7fYLzQ, 2025-05)
+ * - Wilmot Court SW wall inside corner (pano 7ioexHZXpFA4f4SS31qU-w, 2020-10)
+ */
+const COURT_BALCONIES: Record<string, Vec2[]> = {
+  [UWP_IDS.woolwich]: [[768.4, -19.8]],
+  [UWP_IDS.wilmot]: [[485.5, 48.0]],
+};
+
+/** White-painted panel sections on Court walls: [startE, startN, endE, endN] along the wall (Woolwich S, 2025-05). */
+const COURT_WHITE_PANELS: Record<string, [number, number, number, number][]> = {
+  [UWP_IDS.woolwich]: [[770.6, -18.1, 776.0, -13.7]],
+};
+
+type TreeKind = "pine" | "spruce" | "columnar" | "broad" | "young";
+
+/**
+ * Real tree positions. `sv` trees were located by casting a ray from the Street View camera through the
+ * trunk base in each photo onto the terrain (hits within 40 m only); `osm` trees are OSM natural=tree nodes.
+ * Height is the visible top in the photo where it was in frame, otherwise a typical height for the kind.
+ */
+const UWP_TREES: { e: number; n: number; kind: TreeKind; h: number; src: "sv" | "osm" }[] = [
+  { e: 588.1, n: -48.5, kind: "young", h: 4.2, src: "sv" },     // CMH SE service yard bed (pano Ui4XWFSWz3VkU7vsdcC4zg)
+  { e: 574.6, n: 19.3, kind: "pine", h: 14, src: "sv" },        // Eby W, beside the walk (pano zoEFVN-_kgKbt_5FC5Pa7A)
+  { e: 698.0, n: -78.3, kind: "columnar", h: 18, src: "sv" },   // Waterloo SE lot edge (pano rVyricqNIj9dJRUnUxJ9iw)
+  { e: 711.1, n: -84.2, kind: "pine", h: 12.5, src: "sv" },
+  { e: 715.3, n: -76.2, kind: "pine", h: 13.4, src: "sv" },
+  { e: 795.8, n: -20.5, kind: "columnar", h: 15.8, src: "sv" }, // Woolwich S lawn (pano hcSTN_p-HtmkgGCI7fYLzQ)
+  { e: 803.2, n: -18.8, kind: "broad", h: 5.5, src: "sv" },
+  { e: 611.9, n: -31.0, kind: "pine", h: 17, src: "sv" },       // CMH SE / Waterloo W lawn (pano Ui4XWFSWz3VkU7vsdcC4zg)
+  { e: 620.5, n: -28.9, kind: "pine", h: 17, src: "sv" },
+  { e: 494.5, n: 30.8, kind: "broad", h: 7.6, src: "sv" },      // Wilmot SW lawn (pano 7ioexHZXpFA4f4SS31qU-w)
+  { e: 500.9, n: 28.3, kind: "broad", h: 8.4, src: "sv" },
+  { e: 544.6, n: 114.9, kind: "pine", h: 12, src: "sv" },       // Wellesley W walk (pano xZm8TLdGNMXX_8VnPMQpVQ)
+  { e: 545.7, n: 123.5, kind: "pine", h: 12, src: "sv" },
+  { e: 716.7, n: 12.2, kind: "pine", h: 15, src: "sv" },        // Woolwich W lawn (pano 9c8rcBaQn0m4wICw773a9A)
+  { e: 736.5, n: -13.6, kind: "pine", h: 13.8, src: "sv" },
+  { e: 735.9, n: -21.8, kind: "pine", h: 11.2, src: "sv" },
+  { e: 784.5, n: 51.0, kind: "spruce", h: 14, src: "sv" },      // Woolwich NE lot island (pano twY4gpJKhbZa-qIGA2gSdA)
+  { e: 751.6, n: 50.6, kind: "pine", h: 13, src: "sv" },        // Woolwich N lawn (pano kjXdC4dGMy54ykiOAOS3qw)
+  { e: 747.2, n: 39.5, kind: "broad", h: 10.6, src: "sv" },
+  { e: 758.4, n: 55.7, kind: "pine", h: 13, src: "sv" },
+  { e: 526.5, n: 105.7, kind: "pine", h: 15, src: "sv" },       // Wilmot N (pano ys1fZIEkMOKD-J6O-89g0g)
+  { e: 690.7, n: 33.1, kind: "broad", h: 9, src: "osm" },
+  { e: 677.7, n: 48.5, kind: "broad", h: 9, src: "osm" },
+  { e: 432.9, n: 1.4, kind: "broad", h: 9, src: "osm" },
+  { e: 434.9, n: 55.5, kind: "broad", h: 9, src: "osm" },
+  { e: 433.8, n: 46.3, kind: "broad", h: 9, src: "osm" },
+  { e: 458.5, n: 62.7, kind: "broad", h: 9, src: "osm" },
+  { e: 462.6, n: 57.0, kind: "broad", h: 9, src: "osm" },
+  { e: 580.1, n: 74.6, kind: "broad", h: 9, src: "osm" },
+  { e: 582.0, n: 65.3, kind: "broad", h: 9, src: "osm" },
+  { e: 549.6, n: 67.5, kind: "broad", h: 9, src: "osm" },
+  { e: 561.6, n: 54.9, kind: "broad", h: 9, src: "osm" },
+  { e: 541.4, n: 48.1, kind: "broad", h: 9, src: "osm" },
+  { e: 602.1, n: 53.3, kind: "broad", h: 9, src: "osm" },
+];
+
 // Bounding box of UWP dorms + parking lots (local campus metres)
 const UWP_MIN_E = 430, UWP_MAX_E = 850, UWP_MIN_N = -125, UWP_MAX_N = 180;
 
@@ -444,7 +514,7 @@ function addDrapedCap(
     const ab = Math.hypot(b[0] - a[0], b[1] - a[1]);
     const bc = Math.hypot(c[0] - b[0], c[1] - b[1]);
     const ca = Math.hypot(a[0] - c[0], a[1] - c[1]);
-    if (depth < 6 && Math.max(ab, bc, ca) > maxEdge) {
+    if (depth < 12 && Math.max(ab, bc, ca) > maxEdge) {
       if (ab >= bc && ab >= ca) {
         const m: Vec2 = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
         emitTri(a, m, c, depth + 1);
@@ -1604,6 +1674,22 @@ function buildUWPCourt(
       return !isSeamEdge(a[0], a[1], c[0], c[1]);
     });
 
+    // Brick entrance links confirmed on Street View that OSM has no entrance node or footpath endpoint for.
+    const forcedLinkHits: WallHit[] = [];
+    for (const [fe, fn] of FORCED_BRICK_LINKS[b.id] ?? []) {
+      const hit = projectOntoRing(fe, fn, ring);
+      if (hit.dist > 3.0 || isSeamEdge(...ring[hit.edgeIdx], ...ring[(hit.edgeIdx + 1) % ring.length])) continue;
+      const existing = rawHits.findIndex((e) => e.edgeIdx === hit.edgeIdx && Math.hypot(e.projE - hit.projE, e.projN - hit.projN) < 4.0);
+      // Centre the link on the photo position, but on short edges keep it at the edge midpoint so it spans the whole face.
+      const edgeA = ring[hit.edgeIdx], edgeB = ring[(hit.edgeIdx + 1) % ring.length];
+      const linkHit: WallHit = hit.edgeLen < 6.5
+        ? { ...hit, projE: (edgeA[0] + edgeB[0]) * 0.5, projN: (edgeA[1] + edgeB[1]) * 0.5, dist: 0 }
+        : { ...hit, dist: 0 };
+      if (existing >= 0) rawHits.splice(existing, 1);
+      rawHits.push(linkHit);
+      forcedLinkHits.push(linkHit);
+    }
+
     // Ensure Waterloo Court South's verified Seagram Dr brick entrance link (final_step_92.png) sits on the SE wing
     let seagramHit: WallHit | null = null;
     if (b.id === UWP_IDS.waterloo && floors === 3) {
@@ -1628,13 +1714,14 @@ function buildUWPCourt(
 
     for (const eh of rawHits) {
       const isBrickLink =
+        forcedLinkHits.includes(eh) ||
         (seagramHit !== null && Math.hypot(eh.projE - seagramHit.projE, eh.projN - seagramHit.projN) < 4.5) ||
         (eh.edgeLen >= 6.5 && verifiedBrickLinkPts.some(([bx, by]) => Math.hypot(eh.projE - bx, eh.projN - by) < 12.0));
 
       const baseOff = isBrickLink ? 1.35 : 0.10;
       const isNarrowNotch = eh.edgeLen < 2.2;
       const doorW = isBrickLink
-        ? Math.min(Math.min(eh.edgeLen - 0.6, 7.4) - 1.2, 2.9)
+        ? Math.max(Math.min(Math.min(eh.edgeLen - 0.6, 7.4) - 1.2, 2.9), Math.min(eh.edgeLen - 0.2, 1.8))
         : isNarrowNotch
           ? Math.min(Math.max(eh.edgeLen - 0.12, 1.05), 1.85)
           : Math.min(eh.edgeLen - 0.45, 2.55);
@@ -1648,7 +1735,7 @@ function buildUWPCourt(
 
       if (isBrickLink) {
         // 1-storey reddish-brown brick entrance link (matches Wellesley NW, Waterloo SE, Woolwich NE Street View!)
-        const linkW = Math.min(eh.edgeLen - 0.6, 7.4);
+        const linkW = Math.max(Math.min(eh.edgeLen - 0.6, 7.4), doorW + 1.2);
         const linkH = 3.40;
         const linkD = 1.35;
         const linkTop = doorY + linkH;
@@ -1691,6 +1778,25 @@ function buildUWPCourt(
     }
 
     const entryEdgeSet = new Set(rawHits.map((e) => e.edgeIdx));
+
+    // Street-View-confirmed balconies and white panels on this wing (projected onto its own walls only).
+    const balconyHits = (COURT_BALCONIES[b.id] ?? [])
+      .map(([e, n]) => projectOntoRing(e, n, ring))
+      .filter((hit) => hit.dist < 2.0 && hit.edgeLen >= 6.0);
+    const whiteHits = (COURT_WHITE_PANELS[b.id] ?? [])
+      .map(([e0, n0, e1, n1]) => {
+        const a = projectOntoRing(e0, n0, ring), c = projectOntoRing(e1, n1, ring);
+        return { a, c };
+      })
+      .filter(({ a, c }) => a.edgeIdx === c.edgeIdx && a.dist < 2.0 && c.dist < 2.0);
+    const BALCONY_HALF_W = 1.25;
+    const featureNear = (edgeIdx: number, e: number, n: number, halfW: number): boolean =>
+      balconyHits.some((bh) => bh.edgeIdx === edgeIdx && Math.hypot(bh.projE - e, bh.projN - n) < BALCONY_HALF_W + halfW + 0.25) ||
+      whiteHits.some(({ a, c }) => {
+        if (a.edgeIdx !== edgeIdx) return false;
+        const mE = (a.projE + c.projE) * 0.5, mN = (a.projN + c.projN) * 0.5;
+        return Math.hypot(mE - e, mN - n) < Math.hypot(c.projE - a.projE, c.projN - a.projN) * 0.5 + halfW + 0.2;
+      });
 
     // Street-View-verified facade rhythm:
     // - Internal cut seam edges: blank
@@ -1762,6 +1868,7 @@ function buildUWPCourt(
               wy1 > d.y0,
           );
           if (hitsDoor) continue;
+          if (featureNear(i, wx, wy, winW * 0.5)) continue;
 
           addWindow3D(buckets, wx, wy, tE, tN, wy0, wy1, winW, {
             frameCol,
@@ -1771,6 +1878,43 @@ function buildUWPCourt(
             hasTransom: false,
           });
         }
+      }
+    }
+
+    const balconyShade = new THREE.Color(0x6f6a5f);
+    const railCol = new THREE.Color(0x8d9196);
+    for (const bh of balconyHits) {
+      const nE = bh.tN, nN = -bh.tE;
+      const localG = terrain.isFlat ? 0 : terrain.heightAt(bh.projE + nE * 0.5, bh.projN + nN * 0.5) - datumY;
+      for (let fl = 0; fl < floors; fl++) {
+        const fy = baseStart + fl * floorH;
+        const slabY = Math.max(fy, localG + 0.05);
+        // Shaded recess behind the balcony with a glazed patio door
+        buckets.trim.wallRelief(bh.projE, bh.projN, bh.tE, bh.tN, slabY, fy + floorH - 0.25, BALCONY_HALF_W, 0, 0.03, balconyShade);
+        addWindow3D(buckets, bh.projE, bh.projN, bh.tE, bh.tN, slabY + 0.05, slabY + 2.15, 1.5, {
+          frameCol, mullionCol, glassCol, cols: 2, hasTransom: false, baseOffset: 0.03,
+        });
+        // Thin slab + railing top rail + balusters, 0.9 m out from the wall
+        buckets.trim.wallBox(bh.projE, bh.projN, bh.tE, bh.tN, slabY - 0.12, slabY, BALCONY_HALF_W, 0, 0.9, creamSiding);
+        buckets.trim.wallBox(bh.projE, bh.projN, bh.tE, bh.tN, slabY + 0.98, slabY + 1.04, BALCONY_HALF_W, 0.84, 0.9, railCol);
+        for (let k = 0; k <= 8; k++) {
+          const s0 = -BALCONY_HALF_W + (k / 8) * BALCONY_HALF_W * 2;
+          buckets.trim.wallBox(bh.projE + s0 * bh.tE, bh.projN + s0 * bh.tN, bh.tE, bh.tN, slabY, slabY + 0.98, 0.018, 0.85, 0.89, railCol);
+        }
+      }
+    }
+
+    const whitePanel = new THREE.Color(0xf1f0ec);
+    for (const { a, c } of whiteHits) {
+      const mE = (a.projE + c.projE) * 0.5, mN = (a.projN + c.projN) * 0.5;
+      const halfW = Math.hypot(c.projE - a.projE, c.projN - a.projN) * 0.5;
+      buckets.siding.wallRelief(mE, mN, a.tE, a.tN, foundationDrop, h - copingH, halfW, 0, 0.04, whitePanel);
+      // Single stacked window per storey, as on Street View
+      for (let fl = 0; fl < floors; fl++) {
+        const fy = baseStart + fl * floorH;
+        addWindow3D(buckets, mE, mN, a.tE, a.tN, fy + 1.05, fy + floorH - 0.65, 0.95, {
+          frameCol, mullionCol, glassCol, cols: 1, hasTransom: false, baseOffset: 0.04,
+        });
       }
     }
 
@@ -2198,58 +2342,78 @@ function buildUWPProps(
   };
 
   const trunkCol = new THREE.Color(0x634b38);
-  const foliagePalette = [
+  const pineGreen = new THREE.Color(0x3f6a3c);
+  const spruceGreen = new THREE.Color(0x355a3a);
+  const broadPalette = [
     new THREE.Color(0x4b773c),
     new THREE.Color(0x5a8644),
     new THREE.Color(0x3f6b35),
     new THREE.Color(0x6c9049),
-    new THREE.Color(0x8a8742),
   ];
+  const poplarGreen = new THREE.Color(0x4a6f3a);
 
-  const placedTrees: Vec2[] = [];
-  const tryPlaceTree = (e: number, n: number, minTreeSpacing = 8.4): boolean => {
-    if (!isClear(e, n, 3.4, 1.9, 1.7)) return false;
-    if (placedTrees.some(([te, tn]) => Math.hypot(e - te, n - tn) < minTreeSpacing)) return false;
-    placedTrees.push([e, n]);
-
-    const gy = terrain.heightAt(e, n);
-    const scale = 0.85 + rand() * 0.55;
-    const trunkH = 2.6 * scale;
-    buckets.trim.prism(e, n, gy - bury, gy + trunkH, 0.22 * scale, 0.14 * scale, 6, trunkCol, false);
-
-    const baseCol = foliagePalette[Math.floor(rand() * foliagePalette.length)];
-    const rMain = 2.4 * scale;
-    buckets.foliage.canopyBlob(e, gy + trunkH + rMain * 0.85, n, rMain, rMain * 0.82, rMain, baseCol);
-    const subCount = 2 + Math.floor(rand() * 2);
-    for (let k = 0; k < subCount; k++) {
-      const ang = (k / subCount) * Math.PI * 2 + rand() * 0.8;
-      const dist = rMain * (0.45 + rand() * 0.25);
-      const sr = rMain * (0.58 + rand() * 0.2);
-      buckets.foliage.canopyBlob(
-        e + Math.cos(ang) * dist,
-        gy + trunkH + rMain * (0.55 + rand() * 0.55),
-        n + Math.sin(ang) * dist,
-        sr, sr * 0.78, sr,
-        baseCol.clone().offsetHSL((rand() - 0.5) * 0.03, 0, (rand() - 0.5) * 0.08),
-      );
+  /** Find a clear spot within 3 m of a surveyed tree (photo projection error is ~1-2 m), or null. */
+  const settle = (e: number, n: number): Vec2 | null => {
+    if (isClear(e, n, 1.2, 0.6, 0.6)) return [e, n];
+    for (const r of [0.75, 1.5, 2.25, 3.0]) {
+      for (let k = 0; k < 12; k++) {
+        const a = (k / 12) * Math.PI * 2;
+        const pe = e + Math.cos(a) * r, pn = n + Math.sin(a) * r;
+        if (isClear(pe, pn, 1.2, 0.6, 0.6)) return [pe, pn];
+      }
     }
-    return true;
+    return null;
   };
 
-  const courtZones: { c: Vec2; radius: number; target: number }[] = [];
-  for (const b of uwpBuildings) {
-    if (COURT_IDS.has(b.id)) courtZones.push({ c: centroid(b.footprint), radius: 34, target: 11 });
-  }
-  courtZones.push({ c: [705, 58], radius: 28, target: 12 });
-  courtZones.push({ c: [615, -18], radius: 34, target: 9 });
-  courtZones.push({ c: [535, -35], radius: 36, target: 9 });
+  const vary = (c: THREE.Color) => c.clone().offsetHSL((rand() - 0.5) * 0.03, 0, (rand() - 0.5) * 0.07);
 
-  for (const zone of courtZones) {
-    let placed = 0;
-    for (let tries = 0; tries < 140 && placed < zone.target; tries++) {
-      const ang = rand() * Math.PI * 2;
-      const rad = Math.sqrt(rand()) * zone.radius;
-      if (tryPlaceTree(zone.c[0] + Math.cos(ang) * rad, zone.c[1] + Math.sin(ang) * rad, 8.5)) placed++;
+  for (const t of UWP_TREES) {
+    const spot = settle(t.e, t.n);
+    if (!spot) continue;
+    const [e, n] = spot;
+    const gy = terrain.heightAt(e, n);
+    const H = t.h;
+
+    if (t.kind === "pine") {
+      // Mature pine: bare lower trunk, then overlapping irregular clumps that thin out toward the top.
+      const trunkTop = gy + H * 0.8;
+      buckets.trim.prism(e, n, gy - bury, trunkTop, 0.30, 0.16, 7, trunkCol, false);
+      const clumps = 9;
+      for (let k = 0; k < clumps; k++) {
+        const f = k / (clumps - 1);
+        const y = gy + H * (0.36 + f * 0.56);
+        const spread = H * (0.2 - f * 0.1);
+        const ang = rand() * Math.PI * 2, off = spread * (0.3 + rand() * 0.6);
+        const r = H * (0.17 - f * 0.07) * (0.8 + rand() * 0.4);
+        buckets.foliage.canopyBlob(e + Math.cos(ang) * off, y, n + Math.sin(ang) * off, r, r * 0.6, r * 0.85, vary(pineGreen));
+      }
+    } else if (t.kind === "spruce") {
+      buckets.trim.prism(e, n, gy - bury, gy + 1.2, 0.22, 0.18, 6, trunkCol, false);
+      buckets.foliage.prism(e, n, gy + 0.8, gy + H, H * 0.26, 0.05, 9, vary(spruceGreen), true);
+    } else if (t.kind === "columnar") {
+      // Lombardy poplar: narrow spindle the full height.
+      buckets.trim.prism(e, n, gy - bury, gy + H * 0.3, 0.26, 0.2, 6, trunkCol, false);
+      buckets.foliage.canopyBlob(e, gy + H * 0.56, n, H * 0.12, H * 0.44, H * 0.12, vary(poplarGreen));
+    } else {
+      // Broadleaf (maple/ash) or young tree: round crown on a short trunk.
+      const trunkH = H * (t.kind === "young" ? 0.4 : 0.36);
+      const rMain = H * (t.kind === "young" ? 0.3 : 0.32);
+      buckets.trim.prism(e, n, gy - bury, gy + trunkH, t.kind === "young" ? 0.08 : 0.22, 0.12, 6, trunkCol, false);
+      const baseCol = broadPalette[Math.floor(rand() * broadPalette.length)];
+      buckets.foliage.canopyBlob(e, gy + trunkH + rMain * 0.85, n, rMain, rMain * 0.82, rMain, baseCol);
+      const subCount = 2 + Math.floor(rand() * 2);
+      for (let k = 0; k < subCount; k++) {
+        const ang = (k / subCount) * Math.PI * 2 + rand() * 0.8;
+        const dist = rMain * (0.45 + rand() * 0.25);
+        const sr = rMain * (0.58 + rand() * 0.2);
+        buckets.foliage.canopyBlob(
+          e + Math.cos(ang) * dist,
+          gy + trunkH + rMain * (0.55 + rand() * 0.55),
+          n + Math.sin(ang) * dist,
+          sr, sr * 0.78, sr,
+          vary(baseCol),
+        );
+      }
     }
   }
 
@@ -2322,6 +2486,85 @@ function buildUWPProps(
       }
     }
   }
+}
+
+// ---------- 7. Lawn grass tufts ----------
+
+/**
+ * Scatter instanced low grass tufts over open UWP lawns so grass reads as grass up close.
+ * Tufts stay off buildings, pavement and lots, and every tuft sits on the terrain at its own point.
+ */
+function buildUWPGrass(
+  nearBuildings: Building[],
+  uwpLots: ParkingLot[],
+  pavement: PavementIndex,
+  terrain: Terrain,
+): THREE.InstancedMesh | null {
+  const rand = rng(51123);
+  const SPACING = 0.8; // jittered grid, ~1.6 tufts per m²
+  const matrices: THREE.Matrix4[] = [];
+  const colors: THREE.Color[] = [];
+  const base = new THREE.Color(0x7fa35a);
+  const tmp = new THREE.Object3D();
+
+  const blocked = (e: number, n: number): boolean => {
+    if (pavement.inPath(e, n, () => true, 0.35)) return true;
+    if (pavement.inParking(e, n)) return true;
+    for (const lot of uwpLots) if (distToRing(e, n, lot.footprint) < 0.4) return true;
+    for (const b of nearBuildings) {
+      if (pointInRing(e, n, b.footprint) || distToRing(e, n, b.footprint) < 0.7) return true;
+    }
+    return false;
+  };
+
+  for (let e = UWP_MIN_E; e < UWP_MAX_E; e += SPACING) {
+    for (let n = UWP_MIN_N; n < UWP_MAX_N; n += SPACING) {
+      const pe = e + rand() * SPACING, pn = n + rand() * SPACING;
+      if (blocked(pe, pn)) continue;
+      const s = 0.75 + rand() * 0.6;
+      tmp.position.set(pe, terrain.heightAt(pe, pn) - 0.02, -pn);
+      tmp.rotation.set(0, rand() * Math.PI, 0);
+      tmp.scale.set(s, s * (0.8 + rand() * 0.5), s);
+      tmp.updateMatrix();
+      matrices.push(tmp.matrix.clone());
+      colors.push(base.clone().offsetHSL((rand() - 0.5) * 0.04, (rand() - 0.5) * 0.1, (rand() - 0.5) * 0.12));
+    }
+  }
+  if (matrices.length === 0) return null;
+
+  // One tuft = 3 crossed tapered blades (6 triangles), ~0.28 m tall.
+  const pos: number[] = [];
+  const col: number[] = [];
+  for (let k = 0; k < 3; k++) {
+    const a = (k / 3) * Math.PI;
+    const ca = Math.cos(a) * 0.09, sa = Math.sin(a) * 0.09;
+    const lean = (k - 1) * 0.05;
+    const tip: [number, number, number] = [lean * sa, 0.2, lean * ca];
+    pos.push(-ca, 0, -sa, ca, 0, sa, tip[0], tip[1], tip[2]);
+    pos.push(ca, 0, sa, -ca, 0, -sa, tip[0], tip[1], tip[2]);
+    // darker base, lighter tip
+    for (let t = 0; t < 2; t++) col.push(0.92, 0.92, 0.92, 0.92, 0.92, 0.92, 1.1, 1.1, 1.1);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
+  geo.computeVertexNormals();
+  // Point normals up so tufts shade like the lawn they stand on instead of flickering per blade.
+  const nrm = geo.getAttribute("normal");
+  for (let i = 0; i < nrm.count; i++) nrm.setXYZ(i, 0, 1, 0);
+
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 });
+  const mesh = new THREE.InstancedMesh(geo, mat, matrices.length);
+  for (let i = 0; i < matrices.length; i++) {
+    mesh.setMatrixAt(i, matrices[i]);
+    mesh.setColorAt(i, colors[i]);
+  }
+  mesh.instanceMatrix.needsUpdate = true;
+  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  mesh.name = "uwp-grass";
+  mesh.receiveShadow = true;
+  mesh.castShadow = false;
+  return mesh;
 }
 
 // ---------- Subtle procedural materials ----------
@@ -2588,6 +2831,9 @@ export function buildUWPLandmarks(
     mesh.receiveShadow = true;
     group.add(mesh);
   }
+
+  const grass = buildUWPGrass(nearBuildings, uwpLots, pavement, terrain);
+  if (grass) group.add(grass);
 
   return {
     group,

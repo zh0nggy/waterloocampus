@@ -9,6 +9,12 @@ description: Checklist for modeling and verifying a campus area (buildings, entr
 
 - Inspect every side of every building, parking lot, road, and entrance in the area on Google Street View before and after modeling. Never guess unseen facades.
 - Verify the finished 3D area from the same camera positions and angles as Google Street View (plus close-ups of seams and corners) and confirm the generated scene visibly matches the Street View photos.
+- **Get the photos yourself with `tools/fetch_streetview.py`** (needs `GOOGLE_MAPS_API_KEY`; never print or commit the key). Read each saved JPG with the Read tool to see it.
+  - Convert local campus metres to lat/lng: `lat = 43.4705 + N / 110540`, `lng = -80.5430 + E / 80770` (same projection as `tools/fetch_osm.py`).
+  - Run `--metadata-only` first (free) to confirm a panorama exists and note its capture `date`. Old imagery may predate renovations, so say so when it does.
+  - Prefer `--look-at <building lat,lng>` to aim at a facade; use `--around 4` for a quick 360° survey of a junction or lot.
+  - Billed images are capped at 200/day and 2,000/month and cached in `tools/.streetview_cache/`. Check `--usage` before a large batch, reuse cached views, and fetch only the angles you need.
+  - Match the browser camera to the panorama: convert the printed pano lat/lng back to `pos=E,N`, and set `yaw = -heading × π / 180` (yaw is radians, 0 = north, positive turns west; Street View heading is degrees clockwise from north). Street View `pitch` is degrees; the URL `pitch` is radians.
 
 ## 2. Buildings, Heights & Facades
 

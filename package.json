@@ -8,6 +8,7 @@
     "build": "npm run build -w client",
     "typecheck": "npm run typecheck -w client && npm run typecheck -w server",
     "data": "python tools/fetch_osm.py",
-    "data:terrain": "python tools/fetch_terrain.py"
+    "data:terrain": "python tools/fetch_terrain.py",
+    "streetview": "python tools/fetch_streetview.py"
   }
 }
