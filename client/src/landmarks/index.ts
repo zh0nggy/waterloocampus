@@ -2,6 +2,7 @@ import * as THREE from "three";
 import type { ParkingLot, WorldData } from "@wc/shared";
 import type { PavementIndex } from "../pavement";
 import { Terrain } from "../terrain";
+import { buildEngineeringLandmarks } from "./engineering";
 import { buildPlazaLandmarks } from "./plaza";
 import { buildUWPLandmarks } from "./uwp";
 
@@ -9,6 +10,8 @@ export interface LandmarkBuildResult {
   group: THREE.Group;
   /** Building IDs replaced by bespoke 3D landmarks (skipped by generic extrusion). */
   handledIds: Set<string>;
+  /** Individual building parts replaced by bespoke landmarks, keyed as `${buildingId}:${partIndex}`. */
+  handledPartKeys: Set<string>;
   /** Parking lot IDs rendered with detailed stalls/cars by a landmark district. */
   handledParkingIds: Set<string>;
 }
@@ -28,6 +31,7 @@ export function buildLandmarks(
   const group = new THREE.Group();
   group.name = "campus-landmarks";
   const handledIds = new Set<string>();
+  const handledPartKeys = new Set<string>();
   const handledParkingIds = new Set<string>();
 
   const uwp = buildUWPLandmarks(world, parking, pavement, terrain, lotHeights, maxAnisotropy);
@@ -40,5 +44,11 @@ export function buildLandmarks(
   for (const id of plaza.handledIds) handledIds.add(id);
   for (const id of plaza.handledParkingIds) handledParkingIds.add(id);
 
-  return { group, handledIds, handledParkingIds };
+  const eng = buildEngineeringLandmarks(world, parking, pavement, terrain, lotHeights, maxAnisotropy);
+  group.add(eng.group);
+  for (const id of eng.handledIds) handledIds.add(id);
+  for (const key of eng.handledPartKeys) handledPartKeys.add(key);
+  for (const id of eng.handledParkingIds) handledParkingIds.add(id);
+
+  return { group, handledIds, handledPartKeys, handledParkingIds };
 }

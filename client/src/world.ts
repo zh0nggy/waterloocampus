@@ -634,6 +634,7 @@ function buildBuildings(
   entrances: Entrance[] | undefined,
   maxAnisotropy: number,
   skipIds: Set<string>,
+  skipPartKeys?: Set<string>,
 ): THREE.Group {
   const materials = createBuildingMaterials(maxAnisotropy);
   const facadeBuckets: Record<FacadeArchetype, MeshAccumulator> = {
@@ -662,6 +663,7 @@ function buildBuildings(
         : [{ footprint: b.footprint, holes: b.holes, height: b.height, minHeight: b.minHeight }];
 
     for (let pi = 0; pi < parts.length; pi++) {
+      if (skipPartKeys?.has(`${b.id}:${pi}`)) continue;
       const part = parts[pi];
       const partMinOffset = part.minHeight ?? 0;
       const isGroundPart = partMinOffset <= 0.1;
@@ -1492,7 +1494,7 @@ export function buildScene(
 
   const landmarks = buildLandmarks(world, parking, pavement, terrain, lotHeights, maxAnisotropy);
   scene.add(landmarks.group);
-  scene.add(buildBuildings(world.buildings, terrain, world.entrances, maxAnisotropy, landmarks.handledIds));
+  scene.add(buildBuildings(world.buildings, terrain, world.entrances, maxAnisotropy, landmarks.handledIds, landmarks.handledPartKeys));
   scene.add(buildPaths(world.paths, pavement, terrain));
   if (parking.length) {
     const parkingMesh = buildParkingLots(parking, terrain, landmarks.handledParkingIds);
@@ -1543,7 +1545,7 @@ export async function buildSceneAsync(
 
   onProgress?.(0.55, "Constructing campus buildings…");
   await yieldFrame();
-  scene.add(buildBuildings(world.buildings, terrain, world.entrances, maxAnisotropy, landmarks.handledIds));
+  scene.add(buildBuildings(world.buildings, terrain, world.entrances, maxAnisotropy, landmarks.handledIds, landmarks.handledPartKeys));
 
   onProgress?.(0.75, "Laying roads, sidewalks, and parking lots…");
   await yieldFrame();

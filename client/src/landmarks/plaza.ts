@@ -2487,6 +2487,8 @@ function buildPlazaGrass(
   const blocked = (e: number, n: number): boolean => {
     // Avoid double-density overlap with UWP's existing grass bbox (E >= 430 && N <= 180)
     if (e >= 430 && n <= 180) return true;
+    // Keep Plaza grass off Engineering 7's south concrete plaza (E: 278..328, N: 210..244)
+    if (e >= 278 && e <= 328 && n >= 210 && n <= 244) return true;
     if (pavement.inPathMask(e, n, MASK_ALL_PATHS, 0.40)) return true;
     if (pavement.inParking(e, n)) return true;
     const gc = Math.floor((e - PLAZA_MIN_E) / CELL);
