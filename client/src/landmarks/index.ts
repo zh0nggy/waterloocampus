@@ -2,6 +2,7 @@ import * as THREE from "three";
 import type { ParkingLot, WorldData } from "@wc/shared";
 import type { PavementIndex } from "../pavement";
 import { Terrain } from "../terrain";
+import { buildPlazaLandmarks } from "./plaza";
 import { buildUWPLandmarks } from "./uwp";
 
 export interface LandmarkBuildResult {
@@ -33,6 +34,11 @@ export function buildLandmarks(
   group.add(uwp.group);
   for (const id of uwp.handledIds) handledIds.add(id);
   for (const id of uwp.handledParkingIds) handledParkingIds.add(id);
+
+  const plaza = buildPlazaLandmarks(world, parking, pavement, terrain, lotHeights, maxAnisotropy);
+  group.add(plaza.group);
+  for (const id of plaza.handledIds) handledIds.add(id);
+  for (const id of plaza.handledParkingIds) handledParkingIds.add(id);
 
   return { group, handledIds, handledParkingIds };
 }
