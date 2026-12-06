@@ -1124,10 +1124,36 @@ function buildPaths(paths: Path[], pavement: PavementIndex, terrain: Terrain): T
 
   for (let pathIdx = 0; pathIdx < paths.length; pathIdx++) {
     const p = paths[pathIdx];
-    const style = PATH_STYLE[p.kind] ?? PATH_STYLE.footway;
-    const styleY = style.y + lift;
-    const surfCol = new THREE.Color(style.color);
-    const hw = style.width * 0.5;
+    // Skip terrain-draped ground paths underneath 3D pedestrian bridges & overpasses in Waterloo Park / NRB district
+    if (p.bridge && p.kind === "footway" && p.points.length >= 2) {
+      const mid = p.points[Math.floor(p.points.length / 2)];
+      if (mid[0] >= 110 && mid[0] <= 940 && mid[1] >= -835 && mid[1] <= 25) {
+        continue;
+      }
+    }
+    const baseStyle = PATH_STYLE[p.kind] ?? PATH_STYLE.footway;
+    let pathWidth = baseStyle.width;
+    let pathColor = baseStyle.color;
+    let surfYOff = 0.004; // concrete footways sit slightly above intersecting park trails
+    if (p.kind === "footway" && p.surface) {
+      if (p.surface === "gravel") {
+        pathWidth = 2.8;
+        pathColor = 0xb6aea0; // compacted crushed-limestone park trail (Waterloo Park Street View 2026-10)
+        surfYOff = 0.0;
+      } else if (p.surface === "dirt") {
+        pathWidth = 1.6;
+        pathColor = 0x8e7c66; // natural woodland dirt footpath
+        surfYOff = -0.012;
+      } else if (p.surface === "asphalt") {
+        pathWidth = 2.8;
+        pathColor = 0x5c6168; // paved multi-use asphalt park trail
+        surfYOff = -0.006;
+      }
+    }
+    const style = baseStyle;
+    const styleY = style.y + lift + (p.kind === "footway" ? surfYOff : 0);
+    const surfCol = new THREE.Color(pathColor);
+    const hw = pathWidth * 0.5;
     // Match lateral cell width (~2.5-3.1 m) to the 3.0 m terrain grid; center-point lifting prevents grass poke-through.
     const lateralSubdivs =
       p.kind === "arterial" ? 4 : p.kind === "road" ? 3 : p.kind === "service" ? 2 : 1;
@@ -1358,7 +1384,7 @@ function buildPaths(paths: Path[], pavement: PavementIndex, terrain: Terrain): T
           return pavement.inPathMask(cx, cn, MASK_WALKWAY, 0.02, pathIdx, i);
         };
 
-        const edgeCol = p.kind === "cycleway" ? surfCol : sidewalkEdgeCol;
+        const edgeCol = p.kind === "cycleway" || (p.kind === "footway" && p.surface) ? surfCol : sidewalkEdgeCol;
         pushClippedMiterBar(curbAcc, lOut0, l0, lOut1, l1, len, skirtBotOff, styleY, edgeCol, terrain, skipSkirt);
         pushClippedMiterBar(curbAcc, r0, rOut0, r1, rOut1, len, skirtBotOff, styleY, edgeCol, terrain, skipSkirt);
 

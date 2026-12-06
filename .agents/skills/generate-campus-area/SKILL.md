@@ -1,37 +1,43 @@
 ---
 name: generate-campus-area
-description: Step-by-step workflow to generate a new campus area (landmark module) from OSM data, LiDAR terrain, and Google Street View research, then verify it. Use when asked to build, model, or add a new area/district of the campus.
+description: Step-by-step workflow to generate a new campus area (landmark module) using Google Maps (satellite, roadmap, Street View) first as ground truth, cross-checked with LiDAR terrain and OSM vector data, then verify it. Use when asked to build, model, or add a new area/district of the campus.
 ---
 
 # Generate a New Campus Area
 
 Below, `<AREA_NAME>` refers to the campus area or district requested by the user. If no area name was specified, ask for one before starting.
 
-## Phase 1: Audit Existing Data & Terrain
+## Phase 1: Google Maps Visual Research First (Primary Source of Truth)
 
-1. **Locate OSM IDs & Bounding Box:** Inspect `client/public/data/world.json` to list all building IDs (including multi-part `parts` and courtyard `holes`), parking lot IDs, road/sidewalk/footway segments, OSM `entrance` nodes, water bodies/waterways (`water`, `waterways`), and railway segments (`railways`) inside `<AREA_NAME>`.
+Always start with **Google Maps (Satellite, Roadmap, and Street View)** as the authoritative source of truth before trusting OSM. **For predominantly green/park areas (such as Waterloo Park or other parks), generate the area's tree canopies, trails, sports fields, courts, bridges, plazas, and park features directly from Google Maps rather than OSM.**
+
+1. **Overhead Satellite & Roadmap Survey:** Fetch framed Google Maps `satellite` and `roadmap` PNGs via the Maps Static API (`maps.googleapis.com/maps/api/staticmap`, `scale=2`, `GOOGLE_MAPS_API_KEY`; never print the key or URL) covering `<AREA_NAME>`. Overlay `world.json` footprints, paths, water, and rail tracks onto the exact Web Mercator pixel grid to immediately identify:
+   - **Structures & park features missing from OSM or coarsely tagged** (newly built buildings, bus terminals, transit canopies/shelters, kiosks, test huts, baseball diamonds, sports courts, splash pads, skateparks, pedestrian bridges, and paved aprons).
+   - **OSM-only ghost or inaccurate paths** (unbuilt grass shortcuts, informal dirt tracks, or woodland loops that do not exist on Google Maps).
+2. **Inspect Every Side of Every Building, Park Trail, Bridge, Crossing & Waterfront** in `<AREA_NAME>` on Google Street View (street level plus park trails/internal driveways) before writing geometry code. Fetch images with `tools/fetch_streetview.py` and read them; see Section 1 of the `campus-area-verification` skill for coordinate conversion, the free `--metadata-only` check, `--look-at`, telephoto `--fov 35` views, and monthly caps. Prefer newest panos (and check `source=default` for recent park/trail photospheres alongside `source=outdoor` for building exteriors).
+3. **Document from Google Maps & Street View:**
+   - Exact storey count and real height (including stepped wings, 1-storey connectors, or user-provided architectural templates for under-construction buildings).
+   - Exact materials and color palette (brick tones, vertical ribbed siding, precast concrete bands, glass reflectivity, mullion/frame colors, roof shapes & coping).
+   - Per-side facade differences, blank end-walls, curtain-wall atriums, service bays, and verified entrances only (exact location and style of every real door).
+   - **Park trails, surfaces & bridges:** verify every park trail's real existence and surface (crushed-limestone gravel, asphalt, brushed concrete, dirt) and every creek/road bridge (deck elevation, abutments, railing style).
+   - **Sports fields, courts & plazas:** measure exact coordinates, orientations, and radii (e.g. baseball diamond home plates, foul lines, infield/outfield radii, backstops, bleachers, floodlights, volleyball/tennis/basketball courts) directly from a labeled coordinate grid over the Google Maps satellite image.
+   - **Trees:** extract real tree-canopy crown positions directly from Google Maps `satellite` imagery (verifying every point by plotting dots back onto the satellite PNG and keeping clear of roads, trails, creeks, sports fields, parking lots, and buildings) and supplement with Street View trunk-base ray-casting within ~40 m. Never use random scatter and do not rely on incomplete OSM tree tags.
+4. **Record coverage gaps:** note every side where `--metadata-only` finds no panorama within ~25 m so the final report lists it as verified via satellite only / unverified at street level.
+
+## Phase 2: Cross-Check OSM Vectors & Audit LiDAR Terrain
+
+Use `world.json` as a secondary vector-coordinate index for collision (`FootprintCollider`), pavement indexing (`PavementIndex`), terrain grading (`Terrain`), and the 2D minimap (`map.ts`) — correcting or filtering OSM wherever it disagrees with Phase 1 Google Maps truth.
+
+1. **Locate Vector IDs & Bounding Box:** Inspect `client/public/data/world.json` to list all building IDs (including multi-part `parts` and courtyard `holes`), parking lot IDs, road/sidewalk/trail segments, OSM `entrance` nodes, water bodies/waterways (`water`, `waterways`), and railway segments (`railways`) inside `<AREA_NAME>`.
 2. **Audit Terrain Elevations:** Sample the LiDAR heightmap (`Terrain.load("/data/terrain.json")`) across every building footprint, wing quadrant, entrance point, parking lot, water body/creek bank, rail corridor, and road junction in `<AREA_NAME>`:
    - Flag sprawling or multi-wing buildings whose terrain spread exceeds `~1.5 m` (candidates for stepped wing rooflines).
    - **Flag split-level / elevated entrance exceptions:** compare `terrain.heightAt` at every OSM `entrance` node and arriving `footway`/`sidewalk` endpoint against the building's `minY`. Never dismiss a localized high terrain spike at a doorway as "LiDAR roof bleed" without checking Street View first — it may be a real Level-2 grand staircase or raised entrance terrace (like E5's west entrance at `8.43 m` above its `4.38 m` Level-1 floor).
-   - Record each parking lot's adjacent road-entry elevations (`roadEdgeY`) and confirm that every lot is graded 100% flat horizontal (`0.0 cm` spread) by `terrain.gradePavementTerrain()` (caving cleanly into uphill ground, with nearby lots within `8 m` clustered onto one shared elevation so they never tilt each other).
-   - Check buildings bordering flat-graded parking lots: confirm `terrain.gradeBuildingTerrain()` aligns their pad and walkway collar with the flat lot while preserving multi-level hillside berms (`spreadPerim > 2.2 m`) outside lot edges.
-   - Note any interior lakes/ponds or open creeks (`terrain.gradeWaterTerrain` carves basins/channels strictly outside pavement) and railway corridors (smoothed in `terrain.gradePavementTerrain`).
-   - Check direct footpath-to-building touches (`dist < 0.85 m`) and narrow recessed doorway notches (`edgeLen < 2.2 m`).
-3. **Check `tools/overrides.json` / `tools/fetch_osm.py`:** Only if OSM footprints, missing lots, water/rail data, open-roof shelters (`building=roof`, which need realistic `height` and walkable `minHeight` so `FootprintCollider` allows walking underneath), crossing tags (`cycleway=crossing` / `path=crossing`), multi-segment road seams, or building heights need data-level fixes, update `tools/overrides.json` or `tools/fetch_osm.py` (which uses a slightly wider `MAP_BBOX` for water and railways so overview-map edges stay continuous) and regenerate `world.json` (`npm run data` or `python tools/fetch_osm.py --cached`).
-
-## Phase 2: Google Street View & Maps Static Visual Research (All Sides)
-
-1. **Overhead Roadmap & Satellite Reference:** Fetch framed Google Maps `roadmap` and `satellite` PNGs via the Maps Static API (`maps.googleapis.com/maps/api/staticmap`, `scale=2`, `GOOGLE_MAPS_API_KEY`; never print the key or URL) and overlay `world.json` footprints, water, and rail tracks to confirm exact site layout before coding — and explicitly spot **structures missing from OSM or only mapped as `building=roof`** (e.g., bus terminals, transit canopies/shelters, operator kiosks, small test huts/annexes, newly constructed buildings, and paved driveway/boarding aprons). (Do not call Aerial View API — it is US-only and does not cover Waterloo.)
-2. **Inspect Every Side of Every Building, Transit Structure, Crossing & Waterfront** in `<AREA_NAME>` on Google Street View (street level plus internal driveways/walkways) before writing geometry code. Fetch the images with `tools/fetch_streetview.py` and read them; see Section 1 of the `campus-area-verification` skill for coordinate conversion, the free metadata check, `--look-at`, telephoto `--fov 35` views for long transit corridors or set-back facades, and monthly free caps. Watch panorama capture `date`: older street panos may predate newer structures (such as transit plazas or recently built labs), so prefer the newest panos (and check `source=default` for recent photospheres) alongside current satellite imagery.
-3. **Document for each building and site feature:**
-   - Exact storey count and approximate real height (including any stepped wings or 1-storey connectors).
-   - Exact materials and color palette (brick tones, vertical ribbed siding, precast concrete bands, glass reflectivity, mullion/frame colors, roof coping).
-   - Per-side facade differences: which walls have windows, which projecting end-walls are blank, and where curtain-wall atriums, service bays, or utility enclosures sit.
-   - Verified entrances only: exact location and style of every real door (hero/main entrances with steps, canopies, columns, railings, ramps vs. brick links vs. recessed wing doors).
-   - Site details: parking lot orientation, cut-in embankments, bike racks, waste enclosures, shrubs/planters, and trees.
-   - **Structures & features OSM doesn't have (or only maps coarsely):** whole unmapped structures (bus terminals, transit canopies/shelters, ticket/operator kiosks, test huts/sheds, newly built annexes, wayfinding totems, paved boarding platforms/garage aprons) as well as doors, brick entrance links, stacked balconies, and differently colored wall sections. Do not rely on OSM alone — always refer to Google Street View (plus zoomed Maps Static satellite overlays when an interior corridor has no recent Street View pano) to identify, measure, and locate them via pixel-column ray-casting or exact Web Mercator pixel-to-local coordinates, noting the pano ID/date or satellite source.
-   - Trees: for each trunk visible within ~40 m, its ray-cast ground position, kind (pine, spruce, columnar, broad, young) and height. Also pull OSM `natural=tree` nodes for the bbox from Overpass, since `tools/.osm_cache.json` doesn't include them.
-4. **Record coverage gaps:** note every side where `--metadata-only` finds no panorama within ~25 m, so the final report can list it as unverified.
+   - Record each parking lot's adjacent road-entry elevations (`roadEdgeY`) and confirm every lot is graded 100% flat horizontal (`0.0 cm` spread) by `terrain.gradePavementTerrain()`.
+   - Check buildings bordering flat-graded parking lots, interior lakes/ponds or open creeks (`terrain.gradeWaterTerrain`), railway corridors, direct footpath-to-building touches (`dist < 0.85 m`), and narrow recessed doorway notches (`edgeLen < 2.2 m`).
+3. **Update `tools/overrides.json` / `tools/fetch_osm.py` to Match Google Maps:**
+   - Filter out unbuilt `surface=grass`, `informal=yes`, and OSM-only ghost park trails that do not exist on Google Maps; tag verified park trail surfaces (`gravel`, `dirt`, `asphalt`) and `bridge: true` on `Path`.
+   - Ensure elevated skybridges/overpasses (`building:part` with `minHeight >= 1.0`) never get a bogus solid ground-to-roof synthetic base blocking streets in `FootprintCollider`.
+   - Fix missing lots, open-roof shelters (`building=roof` with walkable `minHeight >= 3.2 m`), building names/heights, crossing tags, or multi-segment road seams, then regenerate `world.json` (`python tools/fetch_osm.py --cached`).
 
 ## Phase 3: Build the Procedural District Module
 
@@ -52,7 +58,9 @@ Below, `<AREA_NAME>` refers to the campus area or district requested by the user
    - Align stall lines 90° perpendicular to each curbed edge (`yOff >= 0.09 m` cleanly above lifted asphalt, `margin >= 5.6 m` at corners so perpendicular edges never cross), strictly inside the lot and clear of curbs, sidewalks, roads, buildings, and grass.
    - Enforce **exact 2D SAT OBB car-to-car separation** (plus 4-corner inside-lot/curb/path/building clearance) across every lot in the district so zero parked cars ever overlap.
    - Place lampposts with arms oriented toward the nearest road (or courtyard walkway) and keep all lampposts, benches, and trees clear of sidewalks, doorways, stairs, roads, stalls, water bodies/creeks (`client/src/water.ts`), and railway ballast/tracks/crossing signals (`client/src/railways.ts`).
-   - Place trees only from a surveyed table (pattern: `UWP_TREES` in `uwp.ts`), never a random scatter. Shape each by kind, and let it shift up to 3 m to the nearest clear spot.
+   - **Bridges & Overpasses:** Whenever a 3D pedestrian bridge or elevated overpass is modeled, **remove/skip the terrain-draped ground path underneath it** in `world.ts` (`p.bridge && p.kind === "footway"`) so no phantom path dips into a creek or across a road beneath the bridge. Build bridge railings with solid 3D beams/boxes (never single-sided quads) so they stay visible from both sides.
+   - **Park Trails, Sports Fields & Courts:** Layer intersecting trail surfaces (`concrete > gravel > asphalt > dirt`) in `world.ts` so junctions never z-fight. For sports fields (e.g. baseball diamonds, volleyball/tennis courts), finely subdivide terrain-draped surfaces (`~3 m` spacing) with **upward `+Y` counter-clockwise winding** using smooth matte material (`roof` bucket, not gridded `panel` texture), exclude lawn grass tufts across the full field/court, and ground all bleachers with vertical support legs.
+   - Place trees only from a Google-Maps-satellite / Street-View surveyed table (pattern: `UWP_TREES` in `uwp.ts` or `WP_SAT_TREES` in `waterlooParkTrees.ts`), never a random scatter. Shape each by kind, keep clear of trails/creeks/sports fields/pavement, and let it shift up to 3 m to the nearest clear spot.
    - Add lawn grass as one instanced tuft mesh over the area's open ground (pattern: `buildUWPGrass` in `uwp.ts`), clear of paths, lots, stairs/plazas, water, rail beds, and buildings.
    - When orienting props or instanced meshes along a `(dx, dn)` segment in `(east, north)`, remember Three.js local `-Z` maps to `(-sin θ, +cos θ)` (`rotation.y = Math.atan2(-dx, dn)`).
 

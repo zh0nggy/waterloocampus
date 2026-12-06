@@ -182,6 +182,19 @@
       "material": "brick",
       "colour": "#a86b56",
       "roofShape": "hipped"
+    },
+    {
+      "match": { "id": "w1581001101" },
+      "name": "New Residence Building",
+      "kind": "residence",
+      "height": 42.0,
+      "levels": 12
+    },
+    {
+      "match": { "id": "w109829663" },
+      "name": "Waterloo Memorial Recreation Complex",
+      "kind": "athletic",
+      "height": 12.0
     }
   ]
 }

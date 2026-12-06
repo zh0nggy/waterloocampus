@@ -10,6 +10,7 @@ import { buildPlazaLandmarks } from "./plaza";
 import { buildSeagramSouthLandmarks } from "./seagramSouth";
 import { buildTerminusLandmarks } from "./terminus";
 import { buildUWPLandmarks } from "./uwp";
+import { buildWaterlooParkSouthLandmarks } from "./waterlooParkSouth";
 
 export interface LandmarkBuildResult {
   group: THREE.Group;
@@ -81,6 +82,11 @@ export function buildLandmarks(
   group.add(seagram.group);
   for (const id of seagram.handledIds) handledIds.add(id);
   for (const id of seagram.handledParkingIds) handledParkingIds.add(id);
+
+  const wps = buildWaterlooParkSouthLandmarks(world, unclaimedParking(), pavement, terrain, maxAnisotropy);
+  group.add(wps.group);
+  for (const id of wps.handledIds) handledIds.add(id);
+  for (const id of wps.handledParkingIds) handledParkingIds.add(id);
 
   return { group, handledIds, handledPartKeys, handledParkingIds };
 }

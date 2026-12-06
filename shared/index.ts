@@ -70,11 +70,17 @@ export type PathKind =
   | "crossing"
   | "cycleway";
 
+export type PathSurface = "concrete" | "asphalt" | "gravel" | "dirt";
+
 export interface Path {
   kind: PathKind;
   points: Vec2[];
   /** Optional street name (e.g. "University Avenue West", "Seagram Drive"). */
   name?: string;
+  /** Optional verified trail/walkway surface (used for gravel/dirt/asphalt park trails). */
+  surface?: PathSurface;
+  /** True when the path segment crosses water/terrain on a bridge structure. */
+  bridge?: boolean;
 }
 
 export interface ParkingLot {

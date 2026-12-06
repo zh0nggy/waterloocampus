@@ -639,6 +639,14 @@ def build_world(data: dict[str, Any]) -> dict[str, Any]:
         elif "highway" in tags and el["type"] == "way":
             hw = tags["highway"]
             fw_sub = tags.get("footway", "")
+            surf_raw = (tags.get("surface") or "").strip().lower()
+            # Skip unbuilt mowed-grass lines, informal dirt shortcuts, and OSM-only Waterloo Park woodland ghost paths
+            # that do not exist on Google Maps satellite/roadmap or Street View.
+            wp_ghost_ids = {806141251, 806141253, 1380125492, 633090764, 1419071901, 1528925596}
+            if hw in ("footway", "path") and (
+                surf_raw == "grass" or tags.get("informal") == "yes" or el["id"] in wp_ghost_ids
+            ):
+                continue
             if hw in ("primary", "secondary"):
                 kind = "arterial"
             elif hw in ("tertiary", "residential", "unclassified"):
@@ -666,6 +674,17 @@ def build_world(data: dict[str, Any]) -> dict[str, Any]:
                 path_obj: dict[str, Any] = {"kind": kind, "points": pts}
                 if tags.get("name"):
                     path_obj["name"] = tags["name"]
+                if kind == "footway":
+                    # Street-View-verified unpaved woodland trails in Waterloo Park West lacking OSM surface tags
+                    wp_dirt_ids = {806141251, 806141253, 1380125492, 1528925596}
+                    if surf_raw in ("compacted", "gravel", "fine_gravel", "pebblestone"):
+                        path_obj["surface"] = "gravel"
+                    elif surf_raw in ("dirt", "ground", "unpaved", "earth", "woodchips", "sand") or el["id"] in wp_dirt_ids:
+                        path_obj["surface"] = "dirt"
+                    elif surf_raw == "asphalt":
+                        path_obj["surface"] = "asphalt"
+                if tags.get("bridge") in ("yes", "viaduct", "boardwalk"):
+                    path_obj["bridge"] = True
                 paths.append(path_obj)
 
         elif (tags.get("natural") == "water" or tags.get("landuse") in ("reservoir", "basin")) and el["type"] in ("way", "relation"):
@@ -781,7 +800,11 @@ def build_world(data: dict[str, Any]) -> dict[str, Any]:
             for p in parts
             if p.get("minHeight", 0.0) < 1.0
         )
-        if p_area > 0 and ground_parts_area < 0.72 * p_area:
+        total_parts_area = sum(net_area(p["footprint"], p.get("holes", [])) for p in parts)
+        has_elevated_part = any(p.get("minHeight", 0.0) >= 1.0 for p in parts)
+        # Do not synthesize a solid ground-to-roof block under elevated skybridges/overpasses whose
+        # ground + elevated parts already cover the full building outline (e.g., University Ave W overpass w1028284843).
+        if p_area > 0 and ground_parts_area < 0.72 * p_area and not (has_elevated_part and total_parts_area >= 0.85 * p_area):
             base: dict[str, Any] = {
                 "footprint": b["footprint"],
                 "height": b["height"],
