@@ -92,6 +92,34 @@ export interface Entrance {
   kind: string;
 }
 
+export interface WaterBody {
+  id: string;
+  name?: string;
+  /** Outer ring, counter-clockwise, first point not repeated. */
+  footprint: Vec2[];
+  /** Island cutouts, clockwise, first point not repeated. */
+  holes?: Vec2[][];
+}
+
+export type WaterwayKind = "river" | "stream" | "canal";
+
+export interface Waterway {
+  kind: WaterwayKind;
+  points: Vec2[];
+  name?: string;
+  /** True when passing through a culvert/tunnel under a road. */
+  tunnel?: boolean;
+}
+
+export type RailwayKind = "rail" | "light_rail";
+
+export interface Railway {
+  kind: RailwayKind;
+  points: Vec2[];
+  name?: string;
+  bridge?: boolean;
+}
+
 export interface TerrainMeta {
   version: number;
   source?: string;
@@ -119,6 +147,9 @@ export interface WorldData {
   paths: Path[];
   parking?: ParkingLot[];
   entrances?: Entrance[];
+  water?: WaterBody[];
+  waterways?: Waterway[];
+  railways?: Railway[];
 }
 
 /** What a player broadcasts each network tick. x/z are Three.js world coords (z = -north). */

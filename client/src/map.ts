@@ -4,9 +4,14 @@ import type { FootprintCollider } from "./collision";
 // Muted, label-free map style.
 const COLORS = {
   grass: "#8db368",
+  water: "#7eb8db",
+  waterEdge: "#5c98bd",
   roadEdge: "#c8bea6",
   road: "#f7f1e3",
   footway: "#ece3cd",
+  railCasing: "rgba(247, 241, 227, 0.72)",
+  rail: "#666e7a",
+  railTies: "#505864",
   buildingShadow: "rgba(70, 60, 40, 0.22)",
   building: "#e7dfcc",
   buildingEdge: "#9d968a",
@@ -42,6 +47,10 @@ export class CampusMap {
 
   private bounds: Bounds;
   private bake: HTMLCanvasElement;
+  private waterPaths: Path2D[];
+  private riverPath: Path2D;
+  private streamPath: Path2D;
+  private railPath: Path2D;
   private buildingPaths: Path2D;
   private roadPath: Path2D;
   private footwayPath: Path2D;
@@ -68,6 +77,22 @@ export class CampusMap {
     private cb: MapCallbacks,
   ) {
     this.bounds = worldBounds(world);
+    this.waterPaths = (world.water ?? []).map((w) => {
+      const path = new Path2D();
+      traceRing(path, w.footprint);
+      for (const h of w.holes ?? []) traceRing(path, h);
+      return path;
+    });
+    this.riverPath = new Path2D();
+    this.streamPath = new Path2D();
+    for (const ww of world.waterways ?? []) {
+      const path = ww.kind === "river" ? this.riverPath : this.streamPath;
+      ww.points.forEach(([x, y], i) => (i ? path.lineTo(x, y) : path.moveTo(x, y)));
+    }
+    this.railPath = new Path2D();
+    for (const r of world.railways ?? []) {
+      r.points.forEach(([x, y], i) => (i ? this.railPath.lineTo(x, y) : this.railPath.moveTo(x, y)));
+    }
     this.buildingPaths = new Path2D();
     for (const b of world.buildings) {
       traceRing(this.buildingPaths, b.footprint);
@@ -128,11 +153,31 @@ export class CampusMap {
 
   // ---------- drawing ----------
 
-  /** Draw roads, paths and buildings in metre coordinates. px = s*x + tx, py = -s*y + ty. */
+  /** Draw water, roads, paths, railways and buildings in metre coordinates. px = s*x + tx, py = -s*y + ty. */
   private paint(g: CanvasRenderingContext2D, s: number, tx: number, ty: number): void {
     g.setTransform(s, 0, 0, -s, tx, ty);
     g.lineCap = g.lineJoin = "round";
     const minPx = (px: number, m: number) => Math.max(m, px / s);
+
+    // Water bodies and creeks/streams beneath roads & bridges (shoreline pass then interior fill pass).
+    const riverW = minPx(2.8, 7.0);
+    const streamW = minPx(1.8, 3.8);
+    const shorePad = minPx(1.0, 1.2);
+    g.strokeStyle = COLORS.waterEdge;
+    g.lineWidth = shorePad * 2;
+    for (const wp of this.waterPaths) g.stroke(wp);
+    g.lineWidth = riverW + shorePad * 2;
+    g.stroke(this.riverPath);
+    g.lineWidth = streamW + shorePad * 2;
+    g.stroke(this.streamPath);
+
+    g.fillStyle = COLORS.water;
+    for (const wp of this.waterPaths) g.fill(wp, "evenodd");
+    g.strokeStyle = COLORS.water;
+    g.lineWidth = riverW;
+    g.stroke(this.riverPath);
+    g.lineWidth = streamW;
+    g.stroke(this.streamPath);
 
     g.strokeStyle = COLORS.roadEdge;
     g.lineWidth = minPx(2.5, 8.5);
@@ -143,6 +188,21 @@ export class CampusMap {
     g.strokeStyle = COLORS.footway;
     g.lineWidth = minPx(1, 2.4);
     g.stroke(this.footwayPath);
+
+    // Train & ION LRT tracks above water bridges and at-grade road crossings, below buildings.
+    g.strokeStyle = COLORS.railCasing;
+    g.lineWidth = minPx(2.8, 3.6);
+    g.stroke(this.railPath);
+    g.strokeStyle = COLORS.rail;
+    g.lineWidth = minPx(1.2, 1.6);
+    g.stroke(this.railPath);
+    g.save();
+    g.lineCap = "butt";
+    g.strokeStyle = COLORS.railTies;
+    g.lineWidth = minPx(3.8, 4.4);
+    g.setLineDash([minPx(1.0, 1.3), minPx(5.5, 7.8)]);
+    g.stroke(this.railPath);
+    g.restore();
 
     const shadow = 2.2 / Math.max(1, s) + 0.6;
     g.save();

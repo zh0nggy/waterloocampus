@@ -1,6 +1,6 @@
 import * as THREE from "three";
-import type { Building, Entrance, ParkingLot, Path, TerrainMeta, Vec2 } from "@wc/shared";
-import { MASK_ANY_ROAD, type PavementIndex } from "./pavement";
+import type { Building, Entrance, ParkingLot, Path, Railway, TerrainMeta, Vec2, WaterBody, Waterway } from "@wc/shared";
+import { MASK_ANY_ROAD, MASK_WALKWAY, type PavementIndex } from "./pavement";
 
 const IS_LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
 
@@ -13,6 +13,13 @@ export interface FootprintTerrainStats {
   medianY: number;
   /** Recommended level floor datum for placing the building (metres, relative to origin). */
   datumY: number;
+}
+
+export interface WaterTerrainInfo {
+  /** Level surface elevation (metres relative to origin) for interior flat lakes/ponds, keyed by WaterBody.id. */
+  lakeHeights: Map<string, number>;
+  /** Sample terrain height BEFORE water basin/creek carving (for smooth creek surfaces & bridge clearances). */
+  preCarveHeightAt(east: number, north: number): number;
 }
 
 const TARGET_MESH_SPACING_M = 3.0;
@@ -96,6 +103,7 @@ export class Terrain {
   readonly stepN: number;
 
   private readonly heights: Float32Array;
+  private waterBedMask: Float32Array | null = null;
   private readonly invSpanE: number;
   private readonly invSpanN: number;
   private buildingStatsCache = new WeakMap<Building, FootprintTerrainStats>();
@@ -315,7 +323,12 @@ export class Terrain {
    * - Where uphill terrain is higher than the lot plane, the parking lot DIGS cleanly into the
    *   hillside, with a smooth 5.5 m grassy cut-embankment outside non-road curbs (zero cliffs at roads!).
    */
-  gradePavementTerrain(lots: ParkingLot[], paths: Path[] = [], pavement?: PavementIndex): Map<string, number> {
+  gradePavementTerrain(
+    lots: ParkingLot[],
+    paths: Path[] = [],
+    pavement?: PavementIndex,
+    railways: Railway[] = [],
+  ): Map<string, number> {
     const lotHeights = new Map<string, number>();
     if (this.isFlat) {
       for (const lot of lots) lotHeights.set(lot.id, 0);
@@ -379,12 +392,56 @@ export class Terrain {
       }
     }
 
-    // Collect active road-corridor cells once so 3 smoothing passes skip untouched lawn cells.
+    // Also smoothly grade railway corridors (ION LRT / CN Waterloo Spur) so rail beds have zero LiDAR bumps.
+    const railSmoothMask = new Float32Array(vertCount);
+    for (let ri = 0; ri < railways.length; ri++) {
+      const rw = railways[ri];
+      const halfW = 3.2;
+      const pad = 7.0;
+      const halfW2 = halfW * halfW;
+      const pad2 = pad * pad;
+      const invBand = 1 / (pad - halfW);
+      const pts = rw.points;
+      for (let i = 0; i < pts.length - 1; i++) {
+        const ax = pts[i][0], ay = pts[i][1];
+        const bx = pts[i + 1][0], by = pts[i + 1][1];
+        const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
+        if (l2 < 0.04) continue;
+        const invL2 = 1 / l2;
+        const c0 = Math.max(1, Math.floor(((ax < bx ? ax : bx) - pad - minE) * invSpanE));
+        const c1 = Math.min(cols - 2, Math.ceil(((ax > bx ? ax : bx) + pad - minE) * invSpanE));
+        const r0 = Math.max(1, Math.floor(((ay < by ? ay : by) - pad - minN) * invSpanN));
+        const r1 = Math.min(rows - 2, Math.ceil(((ay > by ? ay : by) + pad - minN) * invSpanN));
+        for (let r = r0; r <= r1; r++) {
+          const north = minN + r * stepN;
+          const dyN = north - ay;
+          const rowOff = r * cols;
+          for (let c = c0; c <= c1; c++) {
+            const idx = rowOff + c;
+            if (railSmoothMask[idx] === 1.0) continue;
+            const east = minE + c * stepE;
+            let t = ((east - ax) * dx + dyN * dy) * invL2;
+            if (t < 0) t = 0; else if (t > 1) t = 1;
+            const ex = east - (ax + t * dx), ey = north - (ay + t * dy);
+            const d2 = ex * ex + ey * ey;
+            if (d2 <= halfW2) {
+              railSmoothMask[idx] = 1.0;
+            } else if (d2 < pad2) {
+              const w = 1 - smoothstep((Math.sqrt(d2) - halfW) * invBand);
+              if (w > railSmoothMask[idx]) railSmoothMask[idx] = w;
+            }
+          }
+        }
+      }
+    }
+
+    // Collect active road/rail corridor cells once so 3 smoothing passes skip untouched lawn cells.
     let activeCount = 0;
     for (let r = 1; r < rows - 1; r++) {
       const row = r * cols;
       for (let c = 1; c < cols - 1; c++) {
-        if (roadMask[row + c] > 0) activeCount++;
+        const idx = row + c;
+        if (roadMask[idx] > 0 || railSmoothMask[idx] > 0) activeCount++;
       }
     }
     const activeRoadIdx = new Int32Array(activeCount);
@@ -393,7 +450,7 @@ export class Terrain {
       const row = r * cols;
       for (let c = 1; c < cols - 1; c++) {
         const idx = row + c;
-        if (roadMask[idx] > 0) activeRoadIdx[ai++] = idx;
+        if (roadMask[idx] > 0 || railSmoothMask[idx] > 0) activeRoadIdx[ai++] = idx;
       }
     }
 
@@ -404,6 +461,7 @@ export class Terrain {
       for (let k = 0; k < activeCount; k++) {
         const idx = activeRoadIdx[k];
         const h0 = heights[idx];
+        const w = Math.max(roadMask[idx], railSmoothMask[idx]);
         const avg =
           (heights[idx - 1] +
             heights[idx + 1] +
@@ -411,7 +469,7 @@ export class Terrain {
             heights[idx + cols] +
             0.5 * (heights[idx - cols - 1] + heights[idx - cols + 1] + heights[idx + cols - 1] + heights[idx + cols + 1])) *
           inv6;
-        tmp[idx] = h0 + (avg - h0) * (0.60 * roadMask[idx]);
+        tmp[idx] = h0 + (avg - h0) * (0.60 * w);
       }
       for (let k = 0; k < activeCount; k++) {
         const idx = activeRoadIdx[k];
@@ -621,6 +679,208 @@ export class Terrain {
   }
 
   /**
+   * Carve shallow underwater basins for interior lakes/ponds and creek channels for open waterways
+   * (strictly outside paved roads, parking lots, and walkways so pavement never dips or floods).
+   */
+  gradeWaterTerrain(
+    water: WaterBody[],
+    waterways: Waterway[],
+    pavement?: PavementIndex,
+  ): WaterTerrainInfo {
+    const lakeHeights = new Map<string, number>();
+    if (this.isFlat || (water.length === 0 && waterways.length === 0)) {
+      return { lakeHeights, preCarveHeightAt: (e, n) => this.heightAt(e, n) };
+    }
+
+    this.buildingStatsCache = new WeakMap();
+
+    const m = this.meta;
+    const cols = this.cols;
+    const rows = this.rows;
+    const vertCount = cols * rows;
+    const stepE = this.stepE;
+    const stepN = this.stepN;
+    const invSpanE = this.invSpanE;
+    const invSpanN = this.invSpanN;
+    const minE = m.minE;
+    const minN = m.minN;
+
+    // Snapshot heights prior to water carving so creeks and bridges can sample bank elevations accurately.
+    const rawH = new Float32Array(this.heights);
+    const preCarveHeightAt = (east: number, north: number): number => {
+      if (east <= m.minE || east >= m.maxE || north <= m.minN || north >= m.maxN) return m.borderY;
+      const u = (east - m.minE) * invSpanE;
+      const v = (north - m.minN) * invSpanN;
+      const c0 = Math.min(cols - 2, Math.max(0, Math.floor(u)));
+      const r0 = Math.min(rows - 2, Math.max(0, Math.floor(v)));
+      const fx = u - c0;
+      const fy = v - r0;
+      const row0 = r0 * cols;
+      const row1 = row0 + cols;
+      const h00 = rawH[row0 + c0];
+      const h10 = rawH[row0 + c0 + 1];
+      const h01 = rawH[row1 + c0];
+      const h11 = rawH[row1 + c0 + 1];
+      if (fx >= fy) return h00 + fx * (h10 - h00) + fy * (h11 - h10);
+      return h00 + fx * (h11 - h01) + fy * (h01 - h00);
+    };
+
+    const heights = this.heights;
+    const bedMask = new Float32Array(vertCount);
+    const isPavedNear = (e: number, n: number, pad = 1.4): boolean =>
+      !!pavement && (pavement.inParking(e, n) || pavement.inPathMask(e, n, MASK_ANY_ROAD | MASK_WALKWAY, pad));
+
+    // Safe inner DTM rectangle (excludes the 58 m outer feather ramp toward borderY).
+    const safeMinE = m.minE + 58;
+    const safeMaxE = m.maxE - 58;
+    const safeMinN = m.minN + 58;
+    const safeMaxN = m.maxN - 58;
+
+    // 1. Interior lakes & ponds: compute level water elevation and carve a shallow underwater basin.
+    for (const wb of water) {
+      const ring = wb.footprint;
+      if (ring.length < 3) continue;
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      let allInsideSafe = true;
+      for (const [x, y] of ring) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+        if (x < safeMinE || x > safeMaxE || y < safeMinN || y > safeMaxN) allInsideSafe = false;
+      }
+      if (maxX < m.minE || minX > m.maxE || maxY < m.minN || minY > m.maxN) continue;
+
+      const holes = wb.holes ?? [];
+      const inWater = (x: number, y: number) =>
+        pointInRing(x, y, ring) && (holes.length === 0 || !holes.some((h) => pointInRing(x, y, h)));
+
+      const c0 = Math.max(1, Math.floor((minX - 3.5 - minE) * invSpanE));
+      const c1 = Math.min(cols - 2, Math.ceil((maxX + 3.5 - minE) * invSpanE));
+      const r0 = Math.max(1, Math.floor((minY - 3.5 - minN) * invSpanN));
+      const r1 = Math.min(rows - 2, Math.ceil((maxY + 3.5 - minN) * invSpanN));
+
+      if (!allInsideSafe) {
+        // Border-straddling lake (e.g. Columbia Lake): mark shoreline bed color only; surface drapes cleanly.
+        for (let r = r0; r <= r1; r++) {
+          const north = minN + r * stepN;
+          const rowOff = r * cols;
+          for (let c = c0; c <= c1; c++) {
+            const east = minE + c * stepE;
+            if (inWater(east, north)) {
+              const idx = rowOff + c;
+              if (bedMask[idx] < 0.7) bedMask[idx] = 0.7;
+            }
+          }
+        }
+        continue;
+      }
+
+      // Sample interior + perimeter heights to find natural basin water surface level.
+      const samples: number[] = [];
+      for (let i = 0; i < ring.length; i++) {
+        samples.push(preCarveHeightAt(ring[i][0], ring[i][1]));
+      }
+      for (let r = r0; r <= r1; r++) {
+        const north = minN + r * stepN;
+        for (let c = c0; c <= c1; c++) {
+          const east = minE + c * stepE;
+          if (inWater(east, north)) samples.push(rawH[r * cols + c]);
+        }
+      }
+      if (samples.length === 0) continue;
+      samples.sort((a, b) => a - b);
+      // 35th percentile sits naturally right inside the LiDAR lake surface (below steep grassy rim).
+      const waterY = samples[Math.floor(samples.length * 0.35)] + 0.06;
+      lakeHeights.set(wb.id, waterY);
+
+      for (let r = r0; r <= r1; r++) {
+        const north = minN + r * stepN;
+        const rowOff = r * cols;
+        for (let c = c0; c <= c1; c++) {
+          const east = minE + c * stepE;
+          const idx = rowOff + c;
+          if (isPavedNear(east, north, 1.5)) continue;
+          if (inWater(east, north)) {
+            let d2 = distSqToRing(east, north, ring);
+            for (const h of holes) {
+              const hd2 = distSqToRing(east, north, h);
+              if (hd2 < d2) d2 = hd2;
+            }
+            const dist = Math.sqrt(d2);
+            const tDepth = smoothstep(dist / 5.0);
+            const targetY = waterY - (0.14 + 0.64 * tDepth);
+            if (heights[idx] > targetY) heights[idx] = targetY;
+            const bm = 0.45 + 0.55 * tDepth;
+            if (bm > bedMask[idx]) bedMask[idx] = bm;
+          } else {
+            // Gentle shoreline transition collar & sandy bank tint within 3.2 m outside the water edge.
+            const d2 = distSqToRing(east, north, ring);
+            if (d2 < 3.2 * 3.2) {
+              const dist = Math.sqrt(d2);
+              const tBank = smoothstep(dist / 3.2);
+              const gentleRim = waterY + 0.35 * tBank;
+              if (heights[idx] > gentleRim) {
+                heights[idx] = heights[idx] * tBank + gentleRim * (1 - tBank);
+              }
+              const bm = (1 - dist / 3.2) * 0.38;
+              if (bm > bedMask[idx]) bedMask[idx] = bm;
+            }
+          }
+        }
+      }
+    }
+
+    // 2. Open streams & creeks: carve a smooth U-shaped channel bed strictly outside roads, lots, and walkways.
+    for (const ww of waterways) {
+      if (ww.tunnel) continue;
+      const pts = ww.points;
+      if (pts.length < 2) continue;
+      const halfW = ww.kind === "river" ? 4.2 : 2.1;
+      const bankPad = halfW + 2.4;
+      const bankPad2 = bankPad * bankPad;
+      const invBank = 1 / (bankPad - halfW);
+
+      for (let i = 0; i < pts.length - 1; i++) {
+        const ax = pts[i][0], ay = pts[i][1];
+        const bx = pts[i + 1][0], by = pts[i + 1][1];
+        const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
+        if (l2 < 0.04) continue;
+        const invL2 = 1 / l2;
+        const c0 = Math.max(1, Math.floor(((ax < bx ? ax : bx) - bankPad - minE) * invSpanE));
+        const c1 = Math.min(cols - 2, Math.ceil(((ax > bx ? ax : bx) + bankPad - minE) * invSpanE));
+        const r0 = Math.max(1, Math.floor(((ay < by ? ay : by) - bankPad - minN) * invSpanN));
+        const r1 = Math.min(rows - 2, Math.ceil(((ay > by ? ay : by) + bankPad - minN) * invSpanN));
+        for (let r = r0; r <= r1; r++) {
+          const north = minN + r * stepN;
+          const dyN = north - ay;
+          const rowOff = r * cols;
+          for (let c = c0; c <= c1; c++) {
+            const east = minE + c * stepE;
+            const idx = rowOff + c;
+            let t = ((east - ax) * dx + dyN * dy) * invL2;
+            if (t < 0) t = 0; else if (t > 1) t = 1;
+            const ex = east - (ax + t * dx), ey = north - (ay + t * dy);
+            const d2 = ex * ex + ey * ey;
+            if (d2 >= bankPad2) continue;
+            if (isPavedNear(east, north, 1.4)) continue;
+
+            const dist = Math.sqrt(d2);
+            const prof = dist <= halfW ? 1.0 : 1.0 - smoothstep((dist - halfW) * invBank);
+            const targetY = rawH[idx] - 0.48 * prof;
+            if (heights[idx] > targetY) heights[idx] = targetY;
+            const bm = prof * 0.85;
+            if (bm > bedMask[idx]) bedMask[idx] = bm;
+          }
+        }
+      }
+    }
+
+    this.waterBedMask = bedMask;
+    return { lakeHeights, preCarveHeightAt };
+  }
+
+  /**
    * Build the displaced LiDAR campus terrain mesh plus a seamless outer horizon skirt
    * extending out to ±3000 m at `meta.borderY`.
    */
@@ -653,10 +913,15 @@ export class Terrain {
     const valleyGrass = new THREE.Color(0x6c934e);
     const ridgeGrass = new THREE.Color(0x88ab62);
     const slopeBank = new THREE.Color(0x768555);
+    const shoreSand = new THREE.Color(0x968e74);
+    const deepBed = new THREE.Color(0x3a4d44);
     const br = baseGrass.r, bg = baseGrass.g, bb = baseGrass.b;
     const vr = valleyGrass.r, vg = valleyGrass.g, vb = valleyGrass.b;
     const rr = ridgeGrass.r, rg = ridgeGrass.g, rb = ridgeGrass.b;
     const sr = slopeBank.r, sg = slopeBank.g, sb = slopeBank.b;
+    const shr = shoreSand.r, shg = shoreSand.g, shb = shoreSand.b;
+    const dbr = deepBed.r, dbg = deepBed.g, dbb = deepBed.b;
+    const bedMask = this.waterBedMask;
 
     const stepE = this.stepE;
     const stepN = this.stepN;
@@ -713,6 +978,20 @@ export class Terrain {
           cr += (sr - cr) * t;
           cg += (sg - cg) * t;
           cb += (sb - cb) * t;
+        }
+        if (bedMask && bedMask[idx] > 0.01) {
+          const bm = bedMask[idx];
+          if (bm < 0.45) {
+            const t = bm / 0.45;
+            cr += (shr - cr) * t * 0.75;
+            cg += (shg - cg) * t * 0.75;
+            cb += (shb - cb) * t * 0.75;
+          } else {
+            const t = Math.min(1, (bm - 0.45) / 0.55);
+            cr = shr + (dbr - shr) * t;
+            cg = shg + (dbg - shg) * t;
+            cb = shb + (dbb - shb) * t;
+          }
         }
 
         colors[p3] = cr;

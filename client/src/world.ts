@@ -17,6 +17,8 @@ import {
   PavementIndex,
 } from "./pavement";
 import { Terrain } from "./terrain";
+import { buildWater } from "./water";
+import { buildRailways } from "./railways";
 
 // Local data coords are (x = east, y = north). Three.js world is (x = east, y = up, z = -north).
 
@@ -1488,14 +1490,17 @@ export function buildScene(
     world.paths,
   );
   const pavement = new PavementIndex(world.paths, parking);
-  // Smoothly grade terrain across road corridors & parking lots (preserving natural slopes, zero cliffs!).
-  const lotHeights = terrain.gradePavementTerrain(parking, world.paths, pavement);
+  // Smoothly grade terrain across road & rail corridors, parking lots, and water basins/creeks.
+  const lotHeights = terrain.gradePavementTerrain(parking, world.paths, pavement, world.railways ?? []);
+  const waterInfo = terrain.gradeWaterTerrain(world.water ?? [], world.waterways ?? [], pavement);
   scene.add(terrain.buildGroundGroup());
+  scene.add(buildWater(world, pavement, terrain, waterInfo, maxAnisotropy));
 
   const landmarks = buildLandmarks(world, parking, pavement, terrain, lotHeights, maxAnisotropy);
   scene.add(landmarks.group);
   scene.add(buildBuildings(world.buildings, terrain, world.entrances, maxAnisotropy, landmarks.handledIds, landmarks.handledPartKeys));
   scene.add(buildPaths(world.paths, pavement, terrain));
+  scene.add(buildRailways(world, pavement, terrain, maxAnisotropy));
   if (parking.length) {
     const parkingMesh = buildParkingLots(parking, terrain, landmarks.handledParkingIds);
     if (parkingMesh) scene.add(parkingMesh);
@@ -1535,10 +1540,15 @@ export async function buildSceneAsync(
     world.paths,
   );
   const pavement = new PavementIndex(world.paths, parking);
-  const lotHeights = terrain.gradePavementTerrain(parking, world.paths, pavement);
+  const lotHeights = terrain.gradePavementTerrain(parking, world.paths, pavement, world.railways ?? []);
+  const waterInfo = terrain.gradeWaterTerrain(world.water ?? [], world.waterways ?? [], pavement);
   scene.add(terrain.buildGroundGroup());
 
-  onProgress?.(0.32, "Building campus landmarks…");
+  onProgress?.(0.24, "Filling lakes, ponds, and creeks…");
+  await yieldFrame();
+  scene.add(buildWater(world, pavement, terrain, waterInfo, maxAnisotropy));
+
+  onProgress?.(0.36, "Building campus landmarks…");
   await yieldFrame();
   const landmarks = buildLandmarks(world, parking, pavement, terrain, lotHeights, maxAnisotropy);
   scene.add(landmarks.group);
@@ -1547,9 +1557,10 @@ export async function buildSceneAsync(
   await yieldFrame();
   scene.add(buildBuildings(world.buildings, terrain, world.entrances, maxAnisotropy, landmarks.handledIds, landmarks.handledPartKeys));
 
-  onProgress?.(0.75, "Laying roads, sidewalks, and parking lots…");
+  onProgress?.(0.75, "Laying roads, sidewalks, train tracks, and parking lots…");
   await yieldFrame();
   scene.add(buildPaths(world.paths, pavement, terrain));
+  scene.add(buildRailways(world, pavement, terrain, maxAnisotropy));
   if (parking.length) {
     const parkingMesh = buildParkingLots(parking, terrain, landmarks.handledParkingIds);
     if (parkingMesh) scene.add(parkingMesh);

@@ -5,9 +5,11 @@ description: Checklist for modeling and verifying a campus area (buildings, entr
 
 # Campus Area Verification Checklist
 
-## 1. Google Street View Reference & Side-by-Side Comparison
+## 1. Google Street View & Maps Static Reference (Side-by-Side Comparison)
 
-- Inspect every side of every building, parking lot, road, and entrance in the area on Google Street View before and after modeling. Never guess unseen facades.
+- Inspect every side of every building, parking lot, road, water body, rail crossing, and entrance in the area on Google Street View and Google Maps satellite/roadmap before and after modeling. Never guess unseen facades or ground layouts.
+- **Overhead Roadmap & Satellite Checks (Maps Static API):** Prefer fetching framed `roadmap` and `satellite` PNGs via `https://maps.googleapis.com/maps/api/staticmap` (`scale=2`, `GOOGLE_MAPS_API_KEY`, never printing the key or URL in tracebacks) over opening Google Maps in a browser tab. Overlay `world.json` footprints, water bodies, creeks, parking lots, and rail tracks onto the exact Web Mercator pixel grid to verify alignment.
+  - **Monthly free caps (independent per SKU):** Maps Static API **10,000/mo**, Street View Static API **10,000/mo** (Metadata is **unlimited/free**), Elevation API **5,000/mo** (prefer the free 1 m NRCan LiDAR DTM in `tools/fetch_terrain.py`). **Aerial View API is US-only** (does not cover Canada/Waterloo — do not call it).
 - Verify the finished 3D area from the same camera positions and angles as Google Street View (plus close-ups of seams and corners) and confirm the generated scene visibly matches the Street View photos.
 - **Get the photos yourself with `tools/fetch_streetview.py`** (needs `GOOGLE_MAPS_API_KEY`; never print or commit the key). Inspect each saved JPG with `read_file` to see it.
   - Convert local campus metres to lat/lng: `lat = 43.4705 + N / 110540`, `lng = -80.5430 + E / 80770` (same projection as `tools/fetch_osm.py`).
@@ -15,7 +17,8 @@ description: Checklist for modeling and verifying a campus area (buildings, entr
   - Prefer `--look-at <building lat,lng>` to aim at a facade; use `--around 4` for a quick 360° survey of a junction or lot.
   - Billed images are capped at 200/day and 2,000/month and cached in `tools/.streetview_cache/`. Check `--usage` before a large batch, reuse cached views, and fetch only the angles you need.
   - Match the browser camera to the panorama: convert the printed pano lat/lng back to `pos=E,N`, and set `yaw = -heading × π / 180` (yaw is radians, 0 = north, positive turns west; Street View heading is degrees clockwise from north). Street View `pitch` is degrees; the URL `pitch` is radians.
-  - For exact side-by-side frames, set the preview viewport to 640×640 and drive the camera directly through `window.__game` (dev builds only): stop the player with `__game.player.update = () => {}`, set `camera.fov = 90`, `camera.aspect = 1`, `updateProjectionMatrix()`, then place the camera at the pano's `E, N` with `y = terrain.heightAt(E, N) + 2.5` and `camera.rotation.set(pitch°→rad, -heading°→rad, 0, "YXZ")`. That frame lines up with the 640×640 / 90° Street View image.
+  - **Three.js heading / yaw convention:** for props or instanced meshes oriented along a segment `(dx, dn)` in `(east, north)`, local `-Z` maps to `(-sin θ, +cos θ)` so `rotation.y = Math.atan2(-dx, dn)`, and local `+Z` faces `(fx, fn)` with `rotation.y = Math.atan2(fx, -fn)`.
+  - For exact side-by-side frames, prefer `?pos=E,N&yaw=...&pitch=...&fp=1&overlay=0` when guest-page JS evaluation is unavailable in the browser tool; otherwise set the preview viewport to 640×640 and drive the camera directly through `window.__game` (dev builds only): stop the player with `__game.player.update = () => {}`, set `camera.fov = 90`, `camera.aspect = 1`, `updateProjectionMatrix()`, then place the camera at the pano's `E, N` with `y = terrain.heightAt(E, N) + 2.5` and `camera.rotation.set(pitch°→rad, -heading°→rad, 0, "YXZ")`. That frame lines up with the 640×640 / 90° Street View image.
   - **Locate a feature from a photo:** a pixel column `px` sits at heading `h + atan((px - 320) / 320)` (in degrees). Cast that ray from the pano position against the building footprints in `world.json` to find which wall edge and point it hits. Use that point, not a guess, when adding a door, balcony, or panel the photo shows.
   - Record each Street-View-only feature (no OSM entrance node or footpath to derive it from) in a named data table at the top of the landmark module, with the pano ID and capture date in a comment, e.g. `FORCED_BRICK_LINKS`, `COURT_BALCONIES`, `COURT_WHITE_PANELS` in `uwp.ts`.
   - If `--metadata-only` returns `ZERO_RESULTS` within ~25 m, Google has no coverage there. List that side as unverified in the report instead of guessing it.
@@ -57,21 +60,36 @@ description: Checklist for modeling and verifying a campus area (buildings, entr
 ## 6. Street Props, Trees & Grass
 
 - **Lamppost Orientation:** All lamppost arms must point toward the road (or toward the walkway deep inside pedestrian courtyards).
-- **Clean Clearance:** Keep lampposts, benches, and trees off sidewalks, doorway thresholds, stairs, roads, and parking stalls.
+- **Clean Clearance:** Keep lampposts, benches, and trees off sidewalks, doorway thresholds, stairs, roads, parking stalls, water bodies/creeks, and railway ballast/tracks/crossing signals.
 - **Real Tree Positions Only:** No random tree scatter. Place trees only where Street View photos or OSM `natural=tree` nodes show them:
   - From a photo: take the trunk-base pixel `(px, py)`, cast the ray from the pano camera (eye 2.5 m, 90° FOV, 640 px) until it meets `terrain.heightAt`, and keep hits within ~40 m (farther hits are too imprecise). The treetop pixel gives the height when it is in frame.
   - From OSM: query Overpass for `node["natural"="tree"]` in the area bbox. The cached `tools/.osm_cache.json` does not include trees.
   - Store them in a table like `UWP_TREES` with `kind` (`pine`, `spruce`, `columnar`, `broad`, `young`), height, and source. Let each tree shift up to 3 m to the nearest clear spot if it lands on pavement or a wall.
   - Match the tree kind to the photo (mature pines with bare lower trunks, Lombardy poplars, round broadleaf crowns), not one generic tree.
-- **Lawn Grass:** Cover open lawns with instanced grass tufts (one `InstancedMesh`, upward normals, colors close to the terrain green) kept 0.35–0.7 m clear of paths, lots and buildings and seated on `terrain.heightAt`. Check up close that they read as grass texture, not dark spikes.
+- **Lawn Grass:** Cover open lawns with instanced grass tufts (one `InstancedMesh`, upward normals, colors close to the terrain green) kept 0.35–0.7 m clear of paths, lots, water, rail beds, and buildings and seated on `terrain.heightAt`. Check up close that they read as grass texture, not dark spikes.
 
-## 7. Build & Visual Verification Gate
+## 7. Water Bodies, Creeks & Train Tracks (3D & Overview Map)
+
+- **Water Bodies & Shorelines (`client/src/water.ts`, `terrain.gradeWaterTerrain`):**
+  - Interior lakes/ponds sit completely level in carved underwater basins with a smooth shoreline bank collar and sandy-to-deep bed tinting; zero green terrain triangles may poke through the water surface.
+  - Border-straddling or outer lakes (e.g., Columbia Lake crossing the DTM outer feather) drape cleanly over terrain so there is no step at the DTM border.
+  - Preserve island cutouts (`holes`) in both 3D triangulation and 2D overview map fills (fill each `WaterBody` individually with `"evenodd"` in `map.ts` so overlapping water polygons never punch false holes).
+  - Clip open creek ribbons inside `WaterBody` polygons (no double-alpha overlap patches) and skip underground road culverts (`tunnel: true` or inside roads/parking lots) so water never floods pavement; keep creek water cleanly below crossing walkways.
+- **Train & ION LRT Tracks (`client/src/railways.ts`, `client/src/map.ts`):**
+  - Grade railway corridors smoothly in `terrain.gradePavementTerrain` and lay crushed-granite gravel ballast beds (with ground-hugging sloped shoulders), instanced ties pitched to terrain slope, and twin standard-gauge (`1.435 m`) 3D steel rails on open right-of-way.
+  - At road and sidewalk level crossings, suppress ballast/ties and use flush precast concrete crossing panels with dark flangeway grooves and embedded flush rails seated cleanly above road asphalt/curbs (zero dark clipping triangles or z-fighting).
+  - Center galvanized overhead catenary masts with twin cantilever arms in the median on double-track sections (side mast on single-track), compute overhead wire heights from smooth terrain (zero vertical wire jogs at crossing edges), and place level-crossing signal masts (white X crossbucks, dual red lamps, upright striped gate arms) on the **outer boulevard edges** away from parallel tracks (never in the center median).
+- **Overview Map & Minimap Alignment (`client/src/map.ts`):**
+  - Verify lakes (with islands), creeks (beneath roads/bridges), and train/LRT tracks (with cross-ties over bridges and at-grade crossings) match Google Maps roadmap and satellite imagery.
+
+## 8. Build & Visual Verification Gate
 
 - Run `npm run typecheck`, `npm run build`, and geometry validation (`0 NaN` vertices, zero pavement vertices below terrain, zero console errors in the browser).
-  - For "below terrain", test only upward-facing triangles (`|normal.y| ≥ 0.7`) of `paths-*`, `campus-parking-lots`, and the area's asphalt/paint meshes, checking each vertex and the centroid against `terrain.heightAt` with a 5 mm tolerance. Curb side faces dip into the ground on purpose and would otherwise flood the count.
-  - A large draped lot triangle can still sag below the terrain if subdivision stops too early; keep `addDrapedCap`'s depth limit high enough (12) that every triangle reaches `maxEdge`.
+  - For "below terrain", test only upward-facing triangles (`|normal.y| ≥ 0.7`) of `paths-*`, `campus-parking-lots`, `rail-ballast`, `rail-crossing-panels`, and the area's asphalt/paint meshes, checking each vertex and the centroid against `terrain.heightAt` with a 5 mm tolerance. Curb side faces and ballast shoulders dip into the ground on purpose and would otherwise flood the count.
+  - A large draped lot or water triangle can still sag below the terrain if subdivision stops too early; keep `addDrapedCap`'s depth limit high enough (10–12) that every triangle reaches `maxEdge`.
   - Console entries tagged "from an earlier page load" are stale. Reload and re-check before reporting them.
 - If port 5173 is already taken by the user's own dev server, start Vite on port 5174 (`npx vite client --port 5174 --strictPort`) instead of stopping theirs.
 - Capture and visually inspect live browser screenshots covering:
   1. Each side of every building matched against its Google Street View angle.
   2. Close-ups of parking lot corners, sidewalk-to-road border connections, doorway thresholds, and road/lot seams.
+  3. Any water bodies, creeks, and train/LRT track crossings in the area (and the overview map `M` if water/rail/footprints changed).

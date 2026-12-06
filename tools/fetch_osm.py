@@ -22,6 +22,8 @@ import requests
 
 # Bounding box around UW main campus (south, west, north, east).
 BBOX = (43.4635, -80.5560, 43.4780, -80.5320)
+# Slightly wider bounds for overview-map water bodies and railway tracks so they extend cleanly to map edges.
+MAP_BBOX = (43.4600, -80.5620, 43.4810, -80.5260)
 ORIGIN = (43.4705, -80.5430)  # roughly the middle of Ring Road
 
 OVERPASS_URLS = [
@@ -97,6 +99,7 @@ def to_local(lat: float, lon: float) -> list[float]:
 
 def query() -> dict[str, Any]:
     s, w, n, e = BBOX
+    ms, mw, mn, me = MAP_BBOX
     q = f"""
     [out:json][timeout:90];
     (
@@ -109,6 +112,12 @@ def query() -> dict[str, Any]:
       way["amenity"="parking"]({s},{w},{n},{e});
       relation["amenity"="parking"]["type"="multipolygon"]({s},{w},{n},{e});
       node["entrance"]({s},{w},{n},{e});
+      way["natural"="water"]({ms},{mw},{mn},{me});
+      relation["natural"="water"]["type"="multipolygon"]({ms},{mw},{mn},{me});
+      way["landuse"~"^(reservoir|basin)$"]({ms},{mw},{mn},{me});
+      relation["landuse"~"^(reservoir|basin)$"]["type"="multipolygon"]({ms},{mw},{mn},{me});
+      way["waterway"~"^(river|stream|canal)$"]({ms},{mw},{mn},{me});
+      way["railway"~"^(rail|light_rail|tram|narrow_gauge)$"]({ms},{mw},{mn},{me});
     );
     out geom;
     """
@@ -253,6 +262,10 @@ def ring_area(ring: list[list[float]]) -> float:
         x2, y2 = ring[(i + 1) % n]
         a += x1 * y2 - x2 * y1
     return a / 2.0
+
+
+def polyline_length(pts: list[list[float]]) -> float:
+    return sum(math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]) for i in range(len(pts) - 1))
 
 
 def clean_ring(pts: list[list[float]], ccw: bool = True, min_area: float = 4.0) -> list[list[float]] | None:
@@ -532,6 +545,9 @@ def build_world(data: dict[str, Any]) -> dict[str, Any]:
     paths: list[dict[str, Any]] = []
     parking: list[dict[str, Any]] = []
     entrances: list[dict[str, Any]] = []
+    water: list[dict[str, Any]] = []
+    waterways: list[dict[str, Any]] = []
+    railways: list[dict[str, Any]] = []
 
     # 2. Extract building outlines, building:part polygons, paths, parking lots, and entrances.
     for el in elements:
@@ -639,6 +655,58 @@ def build_world(data: dict[str, Any]) -> dict[str, Any]:
                     path_obj["name"] = tags["name"]
                 paths.append(path_obj)
 
+        elif (tags.get("natural") == "water" or tags.get("landuse") in ("reservoir", "basin")) and el["type"] in ("way", "relation"):
+            if el["type"] == "relation" and tags.get("type") != "multipolygon":
+                continue
+            polys = extract_polygons(el, min_area=100.0)
+            name = tags.get("name")
+            for i, (outer, holes) in enumerate(polys):
+                wb: dict[str, Any] = {
+                    "id": osm_key + (f"-{i}" if i else ""),
+                    "footprint": outer,
+                }
+                if name:
+                    wb["name"] = name
+                if holes:
+                    wb["holes"] = holes
+                water.append(wb)
+
+        elif tags.get("waterway") in ("river", "stream", "canal") and el["type"] == "way":
+            if tags.get("intermittent") == "yes":
+                continue
+            pts = [to_local(p["lat"], p["lon"]) for p in el.get("geometry", [])]
+            if len(pts) < 2:
+                continue
+            is_tunnel = tags.get("tunnel") in ("yes", "culvert")
+            # Keep short road-crossing culverts so creeks connect seamlessly under roads, skip long buried storm sewers.
+            if is_tunnel and polyline_length(pts) > 100.0:
+                continue
+            ww_obj: dict[str, Any] = {
+                "kind": tags["waterway"],
+                "points": pts,
+            }
+            if tags.get("name"):
+                ww_obj["name"] = tags["name"]
+            if is_tunnel:
+                ww_obj["tunnel"] = True
+            waterways.append(ww_obj)
+
+        elif tags.get("railway") in ("rail", "light_rail", "tram", "narrow_gauge") and el["type"] == "way":
+            pts = [to_local(p["lat"], p["lon"]) for p in el.get("geometry", [])]
+            if len(pts) < 2:
+                continue
+            rw_raw = tags["railway"]
+            rw_kind = "light_rail" if rw_raw in ("light_rail", "tram") else "rail"
+            rw_obj: dict[str, Any] = {
+                "kind": rw_kind,
+                "points": pts,
+            }
+            if tags.get("name"):
+                rw_obj["name"] = tags["name"]
+            if tags.get("bridge") not in (None, "", "no"):
+                rw_obj["bridge"] = True
+            railways.append(rw_obj)
+
     # 3. Attach each building:part to its enclosing parent building (or emit standalone if outside all buildings, e.g. skybridges).
     outline_index: dict[str, list[int]] = {}
     for idx, (osm_key, _, _) in enumerate(building_meta):
@@ -723,6 +791,9 @@ def build_world(data: dict[str, Any]) -> dict[str, Any]:
         "paths": paths,
         "parking": parking,
         "entrances": entrances,
+        "water": water,
+        "waterways": waterways,
+        "railways": railways,
         "_stats": {
             "attached_buildings": len(attached_parts),
             "attached_parts": sum(len(v) for v in attached_parts.values()),
@@ -734,6 +805,9 @@ def build_world(data: dict[str, Any]) -> dict[str, Any]:
             "overrides": n_overrides,
             "parking": len(parking),
             "entrances": len(entrances),
+            "water": len(water),
+            "waterways": len(waterways),
+            "railways": len(railways),
         },
     }
 
@@ -769,6 +843,7 @@ def main() -> None:
         f"{stats['standalone_parts']} standalone parts, {skybridges} elevated spans, "
         f"{stats['holes']} courtyard holes, {stats['overrides']} overrides, "
         f"{stats['parking']} parking lots, {stats['entrances']} entrances, "
+        f"{stats['water']} water bodies, {stats['waterways']} waterways, {stats['railways']} rail tracks, "
         f"{len(world['paths'])} paths"
     )
 
