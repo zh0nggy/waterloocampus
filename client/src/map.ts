@@ -28,7 +28,7 @@ const COLORS = {
 const BAKE_SCALE = 1.5; // bake-canvas pixels per metre (minimap source image)
 const PAD_M = 60;
 const MINI_RADIUS_M = 150; // metres from the centre to the minimap's edge
-const BIG_MARGIN_PX = 8;
+const BIG_MARGIN_PX = 0;
 
 interface Bounds { minX: number; minY: number; maxX: number; maxY: number }
 
@@ -357,6 +357,14 @@ export class CampusMap {
     const ms = Math.round(this.mini.clientWidth * this.dpr);
     if (ms > 0) this.mini.width = this.mini.height = ms;
     const c = this.ui.canvas;
+    // Size the big map to the playable area's aspect ratio so nothing outside the border is shown.
+    const { minX, minY, maxX, maxY } = this.bounds;
+    const aspect = (maxX - minX) / (maxY - minY);
+    const maxW = Math.min(innerWidth * 0.92, 900) - 20;
+    const maxH = Math.min(innerHeight * 0.74, 700);
+    const cssW = Math.min(maxW, maxH * aspect);
+    c.style.width = `${Math.round(cssW)}px`;
+    c.style.height = `${Math.round(cssW / aspect)}px`;
     const w = Math.round(c.clientWidth * this.dpr), h = Math.round(c.clientHeight * this.dpr);
     if (w > 0 && h > 0) { c.width = w; c.height = h; }
     this.dirty = true;

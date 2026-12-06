@@ -36,11 +36,11 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #b9d3e8; fon
 #bigmap-back { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
   background: rgba(14, 18, 40, .45); z-index: 10; }
 #bigmap-back.hidden { display: none; }
-.bigmap { display: flex; flex-direction: column; gap: 10px; padding: 10px; width: min(92vw, 900px);
+.bigmap { display: flex; flex-direction: column; gap: 10px; padding: 10px; width: max-content;
   border-radius: 16px; background: rgba(250, 246, 236, .88); backdrop-filter: blur(10px);
   box-shadow: 0 10px 40px rgba(0,0,0,.35); color: #1e2236; }
-.bigmap canvas { width: 100%; height: min(74vh, 700px); border-radius: 10px; cursor: crosshair; touch-action: none; display: block; }
-.bigmap-foot { display: flex; align-items: center; gap: 12px; padding: 0 4px 2px; }
+.bigmap canvas { border-radius: 10px; cursor: crosshair; touch-action: none; display: block; }
+.bigmap-foot { width: 0; min-width: 100%; box-sizing: border-box; display: flex; align-items: center; gap: 12px; padding: 0 4px 2px; }
 .bigmap-name { flex: 1; min-height: 20px; font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bigmap-name.hint { opacity: .55; font-weight: 400; }
 .bigmap-btns { display: flex; gap: 8px; }
