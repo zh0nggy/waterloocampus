@@ -12,6 +12,10 @@ const WALL_MARGIN = RADIUS + 0.25;
 const GRAVITY = 20;
 const JUMP_SPEED = 6;
 const MOUSE_SENSITIVITY = 0.0025;
+/** Mouse deltas above this (px) are checked against recent motion for glitch spikes. */
+const MOUSE_SPIKE_MIN = 120;
+/** A delta this many times bigger than the previous event's is suspected to be a glitch. */
+const MOUSE_SPIKE_RATIO = 4;
 
 const CAM_DISTANCE = 4.5;
 const CAM_PIVOT_HEIGHT = 1.6;
@@ -41,6 +45,9 @@ export class Player {
   private vy = 0;
   private speed = 0;
   private camDist = CAM_DISTANCE;
+  private lastMouseMag = 0;
+  private heldMouse: { dx: number; dy: number } | null = null;
+  private heldTimer?: ReturnType<typeof setTimeout>;
 
   constructor(
     private camera: THREE.PerspectiveCamera,
@@ -65,15 +72,56 @@ export class Player {
       dom.dispatchEvent(new Event(this.active ? "player-lock" : "player-unlock"));
     });
     document.addEventListener("mousemove", (e) => {
-      if (!this.active) return;
-      this.yaw -= e.movementX * MOUSE_SENSITIVITY;
-      this.pitch -= e.movementY * MOUSE_SENSITIVITY;
+      if (this.active) this.onMouseMove(e.movementX, e.movementY);
     });
+  }
+
+  /**
+   * Chrome on Windows occasionally reports a bogus huge movement in pointer lock when the mouse
+   * moves fast (the hidden cursor warps back to center), which snaps the camera. A delta far
+   * bigger than the recent motion is held for one event: if the next event keeps going the same
+   * way it was a real flick and both are applied, if not it was an isolated glitch and is dropped.
+   */
+  private onMouseMove(dx: number, dy: number): void {
+    const mag = Math.max(Math.abs(dx), Math.abs(dy));
+    const held = this.heldMouse;
+    if (held) {
+      this.heldMouse = null;
+      clearTimeout(this.heldTimer);
+      const sameWay = dx * held.dx + dy * held.dy > 0;
+      const heldMag = Math.max(Math.abs(held.dx), Math.abs(held.dy));
+      if (sameWay && mag * MOUSE_SPIKE_RATIO >= heldMag) this.applyLook(held.dx, held.dy);
+      else this.lastMouseMag = 0; // glitch: judge the next delta against a fresh baseline
+    }
+    const limit = Math.max(MOUSE_SPIKE_MIN, this.lastMouseMag * MOUSE_SPIKE_RATIO);
+    if (mag > limit) {
+      this.heldMouse = { dx, dy };
+      // A flick that ends on this event never gets a follow-up, so apply it after a short wait.
+      this.heldTimer = setTimeout(() => {
+        const h = this.heldMouse;
+        this.heldMouse = null;
+        if (h && this.active) this.applyLook(h.dx, h.dy);
+      }, 50);
+      return;
+    }
+    this.applyLook(dx, dy);
+  }
+
+  private applyLook(dx: number, dy: number): void {
+    this.lastMouseMag = Math.max(Math.abs(dx), Math.abs(dy));
+    this.yaw -= dx * MOUSE_SENSITIVITY;
+    this.pitch -= dy * MOUSE_SENSITIVITY;
   }
 
   lock(): void {
     // requestPointerLock returns a promise in newer browsers and rejects if lock isn't allowed.
-    Promise.resolve(this.dom.requestPointerLock()).catch(() => {});
+    // Prefer raw (unaccelerated) input: it avoids the OS cursor-warp glitch that causes camera jumps.
+    // Fall back to a plain lock where unadjustedMovement isn't supported.
+    const req = this.dom.requestPointerLock as (opts?: { unadjustedMovement?: boolean }) => Promise<void> | void;
+    let p: Promise<void> | void;
+    try { p = req.call(this.dom, { unadjustedMovement: true }); } catch { p = undefined; }
+    Promise.resolve(p).catch(() => Promise.resolve(this.dom.requestPointerLock()).catch(() => {}));
+    this.lastMouseMag = 0;
   }
 
   private clampToBounds(east: number, north: number, margin = WALL_MARGIN): [number, number] {
