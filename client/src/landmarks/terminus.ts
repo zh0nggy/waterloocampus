@@ -1617,6 +1617,20 @@ function buildTerminusGrass(
   const base = new THREE.Color(0x88ae5e);
   const tmpCol = new THREE.Color();
 
+  const makeBoxes = (rings: Vec2[][], pad: number) =>
+    rings.map((ring) => {
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      for (let i = 0; i < ring.length; i++) {
+        const x = ring[i][0], y = ring[i][1];
+        if (x < minX) minX = x; if (x > maxX) maxX = x;
+        if (y < minY) minY = y; if (y > maxY) maxY = y;
+      }
+      return { ring, minX: minX - pad, maxX: maxX + pad, minY: minY - pad, maxY: maxY + pad };
+    });
+  const railBoxes = makeBoxes(railways.map((r) => r.points), 4.6);
+  const lotBoxes = makeBoxes(lots.map((l) => l.footprint), Math.sqrt(0.45));
+  const bldgBoxes = makeBoxes(nearBuildings.map((b) => b.footprint), Math.sqrt(1.8));
+
   const blocked = (e: number, n: number): boolean => {
     // Avoid double-density overlap with engineering.ts grass bbox (E in [158, 432], N in [152, 396])
     if (e >= 158 && n <= 396) return true;
@@ -1627,19 +1641,25 @@ function buildTerminusGrass(
       if (u >= slab.u0 - 0.5 && u <= slab.u1 + 0.5 && v >= slab.v0 - 0.5 && v <= slab.v1 + 0.5) return true;
     }
     // Keep strictly clear of railway ballast/tracks
-    for (const r of railways) {
-      if (distSqToPolyline(e, n, r.points) < 20.25) return true;
+    for (let i = 0; i < railBoxes.length; i++) {
+      const rb = railBoxes[i];
+      if (e < rb.minX || e > rb.maxX || n < rb.minY || n > rb.maxY) continue;
+      if (distSqToPolyline(e, n, rb.ring) < 20.25) return true;
     }
     // Keep clear of BEG Test Hut & AVRIL west concrete garage apron
     if (Math.hypot(e - BEG_TEST_HUT.e, n - BEG_TEST_HUT.n) < 4.5) return true;
     if (u >= 114.5 && u <= 122.0 && v >= -40.0 && v <= -19.0) return true;
     if (pavement.inPathMask(e, n, MASK_ALL_PATHS, 0.52)) return true;
     if (pavement.inParking(e, n)) return true;
-    for (const lot of lots) {
-      if (pointInRing(e, n, lot.footprint) || distSqToRing(e, n, lot.footprint) < 0.45) return true;
+    for (let i = 0; i < lotBoxes.length; i++) {
+      const lb = lotBoxes[i];
+      if (e < lb.minX || e > lb.maxX || n < lb.minY || n > lb.maxY) continue;
+      if (pointInRing(e, n, lb.ring) || distSqToRing(e, n, lb.ring) < 0.45) return true;
     }
-    for (const b of nearBuildings) {
-      if (pointInRing(e, n, b.footprint) || distSqToRing(e, n, b.footprint) < 1.8) return true;
+    for (let i = 0; i < bldgBoxes.length; i++) {
+      const bb = bldgBoxes[i];
+      if (e < bb.minX || e > bb.maxX || n < bb.minY || n > bb.maxY) continue;
+      if (pointInRing(e, n, bb.ring) || distSqToRing(e, n, bb.ring) < 1.8) return true;
     }
     return false;
   };

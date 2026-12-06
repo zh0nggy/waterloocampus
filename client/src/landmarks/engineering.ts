@@ -1469,6 +1469,20 @@ function buildEngGrass(
   const base = new THREE.Color(0x88ae5e);
   const tmpCol = new THREE.Color();
 
+  // Precompute padded AABBs so grass points skip distant building/lot polygon loops.
+  const makeBoxes = (rings: Vec2[][], pad: number) =>
+    rings.map((ring) => {
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      for (let i = 0; i < ring.length; i++) {
+        const x = ring[i][0], y = ring[i][1];
+        if (x < minX) minX = x; if (x > maxX) maxX = x;
+        if (y < minY) minY = y; if (y > maxY) maxY = y;
+      }
+      return { ring, minX: minX - pad, maxX: maxX + pad, minY: minY - pad, maxY: maxY + pad };
+    });
+  const lotBoxes = makeBoxes(lots.map((l) => l.footprint), Math.sqrt(0.35));
+  const bldgBoxes = makeBoxes(nearBuildings.map((b) => b.footprint), Math.sqrt(2.2));
+
   const blocked = (e: number, n: number): boolean => {
     // Avoid double-density overlap with Plaza's grass bbox (E >= 262 && N <= 294 where Plaza retail sits)
     if (e >= 262 && n <= 232) return true;
@@ -1478,11 +1492,15 @@ function buildEngGrass(
     if (e >= 246 && e <= 284 && n >= 378) return true;
     if (pavement.inPathMask(e, n, MASK_ALL_PATHS, 0.45)) return true;
     if (pavement.inParking(e, n)) return true;
-    for (const lot of lots) {
-      if (pointInRing(e, n, lot.footprint) || distSqToRing(e, n, lot.footprint) < 0.35) return true;
+    for (let i = 0; i < lotBoxes.length; i++) {
+      const lb = lotBoxes[i];
+      if (e < lb.minX || e > lb.maxX || n < lb.minY || n > lb.maxY) continue;
+      if (pointInRing(e, n, lb.ring) || distSqToRing(e, n, lb.ring) < 0.35) return true;
     }
-    for (const b of nearBuildings) {
-      if (pointInRing(e, n, b.footprint) || distSqToRing(e, n, b.footprint) < 2.2) return true;
+    for (let i = 0; i < bldgBoxes.length; i++) {
+      const bb = bldgBoxes[i];
+      if (e < bb.minX || e > bb.maxX || n < bb.minY || n > bb.maxY) continue;
+      if (pointInRing(e, n, bb.ring) || distSqToRing(e, n, bb.ring) < 2.2) return true;
     }
     return false;
   };

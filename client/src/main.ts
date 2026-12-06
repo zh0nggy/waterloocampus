@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { clipWorldToBounds, computeMapBounds, createBoundaryBarrier } from "./bounds";
 import { buildSceneAsync, createSun, loadWorld } from "./world";
 import { FootprintCollider } from "./collision";
 import { Player } from "./player";
@@ -24,7 +25,7 @@ renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.1, 2000);
+const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.1, 1200);
 
 addEventListener("resize", () => {
   camera.aspect = innerWidth / innerHeight;
@@ -60,7 +61,7 @@ async function start(): Promise<void> {
     setProgress(2 + frac * 23, "Downloading campus data…");
   };
 
-  const [world, terrain] = await Promise.all([
+  const [rawWorld, rawTerrain] = await Promise.all([
     loadWorld("/data/world.json", (loaded, total) => {
       worldLoaded = loaded;
       if (total > 0) worldTotal = total;
@@ -78,6 +79,11 @@ async function start(): Promise<void> {
     }),
   ]);
 
+  // Cut off all terrain, roads, railways, waterways, water bodies, and lots past the canonical campus border.
+  const bounds = computeMapBounds(rawWorld, rawTerrain);
+  const terrain = rawTerrain.cropToBounds(bounds);
+  const world = clipWorldToBounds(rawWorld, bounds);
+
   // Build 3D scene in staged async chunks so the loading bar animates smoothly (25% -> 84%).
   await buildSceneAsync(
     scene,
@@ -89,9 +95,11 @@ async function start(): Promise<void> {
 
   setProgress(86, "Preparing physics and campus map…");
   await nextFrame();
+  const boundaryBarrier = createBoundaryBarrier(bounds, terrain);
+  scene.add(boundaryBarrier.group);
   const followSun = createSun(scene);
   const collider = new FootprintCollider(world.buildings, terrain, world.entrances);
-  const player = new Player(camera, canvas, collider, terrain, scene);
+  const player = new Player(camera, canvas, collider, terrain, scene, bounds);
   const map = new CampusMap(
     world,
     collider,
@@ -108,6 +116,7 @@ async function start(): Promise<void> {
       onOpen: () => overlay.classList.add("hidden"),
       onClose: () => { overlay.classList.remove("hidden"); player.lock(); },
     },
+    bounds,
   );
 
   // Spawn at `?pos=east,north` or `?spawn=<name>` if provided (e.g. ?spawn=uwp), otherwise beside Davis Centre / MC.
@@ -156,25 +165,30 @@ async function start(): Promise<void> {
   canvas.addEventListener("player-lock", () => overlay.classList.add("hidden"));
   canvas.addEventListener("player-unlock", () => { if (!map.open) overlay.classList.remove("hidden"); });
 
-  if (import.meta.env.DEV) Object.assign(window, { __game: { camera, player, scene, map, terrain, loadTimeMs: performance.now() - loadStart } });
+  if (import.meta.env.DEV) Object.assign(window, { __game: { camera, player, scene, map, terrain, bounds, loadTimeMs: performance.now() - loadStart } });
 
   const clock = new THREE.Clock();
   let hudTimer = 0;
+  let boundaryHintTimer = 0;
   renderer.setAnimationLoop(() => {
     const dt = Math.min(clock.getDelta(), 0.1);
     player.update(dt);
     followSun(player.position);
+    const east = player.position.x, north = -player.position.z;
+    boundaryBarrier.update(east, north);
+    if (player.hitBoundary) boundaryHintTimer = 1.2;
+    else if (boundaryHintTimer > 0) boundaryHintTimer -= dt;
 
     hudTimer += dt;
     if (hudTimer > 0.25) {
       hudTimer = 0;
-      const east = player.position.x, north = -player.position.z;
-      placeEl.textContent = collider.nearestNamed(east, north, 25)?.name ?? "";
+      const nearest = collider.nearestNamed(east, north, 25)?.name ?? "";
+      placeEl.textContent = boundaryHintTimer > 0 ? "Campus Boundary" : nearest;
       coordsEl.textContent = terrain.isFlat
         ? `${east.toFixed(0)} m E, ${north.toFixed(0)} m N`
         : `${east.toFixed(0)} m E, ${north.toFixed(0)} m N, ${terrain.elevationASL(east, north).toFixed(0)} m ASL`;
     }
-    map.update(player.position.x, -player.position.z, player.yaw);
+    map.update(east, north, player.yaw);
     renderer.render(scene, camera);
   });
 }

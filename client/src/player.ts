@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import type { MapBounds } from "./bounds";
 import type { FootprintCollider } from "./collision";
 import { Character } from "./character";
 import type { Terrain } from "./terrain";
@@ -7,6 +8,7 @@ const EYE_HEIGHT = 1.65;
 const WALK_SPEED = 1.6; // m/s, a normal walking pace
 const RUN_SPEED = 5;
 const RADIUS = 0.35;
+const WALL_MARGIN = RADIUS + 0.25;
 const GRAVITY = 20;
 const JUMP_SPEED = 6;
 const MOUSE_SENSITIVITY = 0.0025;
@@ -32,6 +34,8 @@ export class Player {
   /** True while the mouse is captured; movement and look only run then. */
   active = false;
   grounded = true;
+  /** True when the player is pressing against the invisible campus boundary wall. */
+  hitBoundary = false;
 
   private keys = new Set<string>();
   private vy = 0;
@@ -44,6 +48,7 @@ export class Player {
     private collider: FootprintCollider,
     private terrain: Terrain,
     scene: THREE.Scene,
+    private bounds?: MapBounds,
   ) {
     scene.add(this.character.root);
 
@@ -71,24 +76,44 @@ export class Player {
     Promise.resolve(this.dom.requestPointerLock()).catch(() => {});
   }
 
+  private clampToBounds(east: number, north: number, margin = WALL_MARGIN): [number, number] {
+    const b = this.bounds;
+    if (!b) return [east, north];
+    return [
+      THREE.MathUtils.clamp(east, b.minE + margin, b.maxE - margin),
+      THREE.MathUtils.clamp(north, b.minN + margin, b.maxN - margin),
+    ];
+  }
+
+  private insideBounds(east: number, north: number, margin = WALL_MARGIN): boolean {
+    const b = this.bounds;
+    if (!b) return true;
+    return east >= b.minE + margin && east <= b.maxE - margin && north >= b.minN + margin && north <= b.maxN - margin;
+  }
+
   /** Put the player at a spot that isn't inside a building, searching outward from (east, north). */
   spawnNear(east: number, north: number): void {
+    const [ce, cn] = this.clampToBounds(east, north);
     for (let r = 0; r < 300; r += 3)
       for (let a = 0; a < Math.PI * 2; a += Math.PI / 8) {
-        const x = east + Math.cos(a) * r, y = north + Math.sin(a) * r;
+        const x = ce + Math.cos(a) * r, y = cn + Math.sin(a) * r;
+        if (!this.insideBounds(x, y)) continue;
         const gy = this.terrain.heightAt(x, y);
         if (!this.collider.hit(x, y, 6, gy)) {
           this.position.set(x, gy, -y);
           return;
         }
       }
+    const gy = this.terrain.heightAt(ce, cn);
+    this.position.set(ce, gy, -cn);
   }
 
   /** Move to (east, north), or the nearest open spot if that's inside a building. */
   teleport(east: number, north: number): void {
-    const gy = this.terrain.heightAt(east, north);
-    if (this.collider.hit(east, north, RADIUS + 0.2, gy)) this.spawnNear(east, north);
-    else this.position.set(east, gy, -north);
+    const [ce, cn] = this.clampToBounds(east, north);
+    const gy = this.terrain.heightAt(ce, cn);
+    if (this.collider.hit(ce, cn, RADIUS + 0.2, gy)) this.spawnNear(ce, cn);
+    else this.position.set(ce, gy, -cn);
     this.vy = 0;
     this.grounded = true;
   }
@@ -100,6 +125,7 @@ export class Player {
     const run = k.has("ShiftLeft") || k.has("ShiftRight");
 
     this.speed = 0;
+    this.hitBoundary = false;
     if (fwd || side) {
       // Move relative to where the camera looks.
       const sin = Math.sin(this.yaw), cos = Math.cos(this.yaw);
@@ -168,25 +194,40 @@ export class Player {
       this.position.z - sin * CAM_SHOULDER,
     );
 
-    // Pull the camera in if a building volume or hillside is between it and the character.
+    // Pull the camera in if a building volume, hillside, or campus map boundary is between it and the character.
     let allowed = CAM_DISTANCE;
     for (let d = 0.5; d <= CAM_DISTANCE; d += 0.25) {
       const x = pivot.x - look.x * d, y = pivot.y - look.y * d, z = pivot.z - look.z * d;
       const b = this.collider.hit(x, -z, 0.25, y, 0.3);
       const gy = this.terrain.heightAt(x, -z);
-      if (b || y < gy + 0.35) { allowed = Math.max(0.6, d - 0.3); break; }
+      const out = !this.insideBounds(x, -z, 0.35);
+      if (b || out || y < gy + 0.35) { allowed = Math.max(0.6, d - 0.3); break; }
     }
     this.camDist = allowed < this.camDist ? allowed : this.camDist + (allowed - this.camDist) * Math.min(1, dt * 4);
     this.camera.position.copy(pivot).addScaledVector(look, -this.camDist);
   }
 
-  /** Move per axis so you slide along walls instead of sticking to them. */
+  /** Move per axis so you slide along building walls and the invisible map border instead of sticking. */
   private tryMove(dx: number, dz: number): void {
     const p = this.position;
-    const nx = p.x + dx;
+    let nx = p.x + dx;
+    if (this.bounds) {
+      const minX = this.bounds.minE + WALL_MARGIN;
+      const maxX = this.bounds.maxE - WALL_MARGIN;
+      if (nx < minX) { nx = minX; this.hitBoundary = true; }
+      else if (nx > maxX) { nx = maxX; this.hitBoundary = true; }
+    }
     const elevX = Math.max(p.y, this.terrain.heightAt(nx, -p.z));
     if (!this.collider.hit(nx, -p.z, RADIUS, elevX)) p.x = nx;
-    const nz = p.z + dz;
+
+    let nz = p.z + dz;
+    if (this.bounds) {
+      // Three.js z = -north, so north in [minN + margin, maxN - margin] maps to z in [-(maxN - margin), -(minN + margin)].
+      const minZ = -(this.bounds.maxN - WALL_MARGIN);
+      const maxZ = -(this.bounds.minN + WALL_MARGIN);
+      if (nz < minZ) { nz = minZ; this.hitBoundary = true; }
+      else if (nz > maxZ) { nz = maxZ; this.hitBoundary = true; }
+    }
     const elevZ = Math.max(p.y, this.terrain.heightAt(p.x, -nz));
     if (!this.collider.hit(p.x, -nz, RADIUS, elevZ)) p.z = nz;
   }

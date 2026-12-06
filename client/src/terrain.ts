@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { Building, Entrance, ParkingLot, Path, Railway, TerrainMeta, Vec2, WaterBody, Waterway } from "@wc/shared";
+import type { MapBounds } from "./bounds";
 import { MASK_ANY_ROAD, MASK_WALKWAY, type PavementIndex } from "./pavement";
 
 const IS_LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
@@ -23,7 +24,6 @@ export interface WaterTerrainInfo {
 }
 
 const TARGET_MESH_SPACING_M = 3.0;
-const HORIZON_HALF_EXTENT_M = 3000;
 
 function pointInRing(x: number, y: number, ring: Vec2[]): boolean {
   let inside = false;
@@ -258,6 +258,42 @@ export class Terrain {
   inBounds(east: number, north: number): boolean {
     const m = this.meta;
     return east >= m.minE && east <= m.maxE && north >= m.minN && north <= m.maxN;
+  }
+
+  /**
+   * Return a new `Terrain` cropped strictly to `bounds` (cutting off all excess outer LiDAR
+   * border margin so grading, water carving, and WebGL mesh upload only cover the playable map).
+   */
+  cropToBounds(bounds: MapBounds): Terrain {
+    const minE = this.isFlat ? bounds.minE : Math.max(this.meta.minE, bounds.minE);
+    const maxE = this.isFlat ? bounds.maxE : Math.min(this.meta.maxE, bounds.maxE);
+    const minN = this.isFlat ? bounds.minN : Math.max(this.meta.minN, bounds.minN);
+    const maxN = this.isFlat ? bounds.maxN : Math.min(this.meta.maxN, bounds.maxN);
+    const nextMeta: TerrainMeta = { ...this.meta, minE, maxE, minN, maxN };
+
+    if (this.isFlat) {
+      return new Terrain(nextMeta, 2, 2, new Float32Array(4), true);
+    }
+
+    const spanE = Math.max(maxE - minE, 1);
+    const spanN = Math.max(maxN - minN, 1);
+    const newCols = Math.max(2, Math.round(spanE / TARGET_MESH_SPACING_M) + 1);
+    const newRows = Math.max(2, Math.round(spanN / TARGET_MESH_SPACING_M) + 1);
+    const stepE = spanE / (newCols - 1);
+    const stepN = spanN / (newRows - 1);
+    const cropped = new Float32Array(newCols * newRows);
+
+    for (let r = 0; r < newRows; r++) {
+      const north = minN + r * stepN;
+      const rowOff = r * newCols;
+      for (let c = 0; c < newCols; c++) {
+        cropped[rowOff + c] = this.heightAt(minE + c * stepE, north);
+      }
+    }
+
+    nextMeta.cols = newCols;
+    nextMeta.rows = newRows;
+    return new Terrain(nextMeta, newCols, newRows, cropped, false);
   }
 
   /**
@@ -730,11 +766,11 @@ export class Terrain {
     const isPavedNear = (e: number, n: number, pad = 1.4): boolean =>
       !!pavement && (pavement.inParking(e, n) || pavement.inPathMask(e, n, MASK_ANY_ROAD | MASK_WALKWAY, pad));
 
-    // Safe inner DTM rectangle (excludes the 58 m outer feather ramp toward borderY).
-    const safeMinE = m.minE + 58;
-    const safeMaxE = m.maxE - 58;
-    const safeMinN = m.minN + 58;
-    const safeMaxN = m.maxN - 58;
+    // Keep border-clipped lakes (e.g. Columbia Lake touching the west border) draped rather than basin-carved.
+    const safeMinE = m.minE + 4;
+    const safeMaxE = m.maxE - 4;
+    const safeMinN = m.minN + 4;
+    const safeMaxN = m.maxN - 4;
 
     // 1. Interior lakes & ponds: compute level water elevation and carve a shallow underwater basin.
     for (const wb of water) {
@@ -881,25 +917,28 @@ export class Terrain {
   }
 
   /**
-   * Build the displaced LiDAR campus terrain mesh plus a seamless outer horizon skirt
-   * extending out to ±3000 m at `meta.borderY`.
+   * Build the displaced LiDAR campus terrain mesh cropped cleanly to `meta` bounds,
+   * with a crisp cutaway vertical border rim (nothing rendered past the map borders).
    */
   buildGroundGroup(): THREE.Group {
     const group = new THREE.Group();
     group.name = "campus-terrain";
 
+    const m = this.meta;
     if (this.isFlat) {
+      const w = Math.max(10, m.maxE - m.minE);
+      const d = Math.max(10, m.maxN - m.minN);
       const ground = new THREE.Mesh(
-        new THREE.PlaneGeometry(HORIZON_HALF_EXTENT_M * 2, HORIZON_HALF_EXTENT_M * 2),
+        new THREE.PlaneGeometry(w, d),
         new THREE.MeshStandardMaterial({ color: 0x7fa35a, roughness: 1 }),
       );
       ground.rotation.x = -Math.PI / 2;
+      ground.position.set((m.minE + m.maxE) * 0.5, 0, -(m.minN + m.maxN) * 0.5);
       ground.receiveShadow = true;
       group.add(ground);
       return group;
     }
 
-    const m = this.meta;
     const cols = this.cols;
     const rows = this.rows;
     const vertCount = cols * rows;
@@ -1036,41 +1075,55 @@ export class Terrain {
     campusMesh.receiveShadow = true;
     group.add(campusMesh);
 
-    // Seamless outer horizon skirt ring from campus bbox out to ±3000 m at borderY.
-    const by = m.borderY;
-    const outer = HORIZON_HALF_EXTENT_M;
-    const skirtPos: number[] = [];
-    const pushSkirtQuad = (e0: number, n0: number, e1: number, n1: number) => {
-      // Faces +Y in (east, y, -north)
-      skirtPos.push(
-        e0, by, -n0,
-        e1, by, -n0,
-        e1, by, -n1,
-        e0, by, -n0,
-        e1, by, -n1,
-        e0, by, -n1,
+    // Crisp cutaway border rim dropping below the 4 map edges (replaces the old ±3000 m horizon skirt).
+    const botY = m.minY - 10;
+    const rimPos: number[] = [];
+    const pushRimQuad = (
+      x0: number, y0: number, z0: number,
+      x1: number, y1: number, z1: number,
+    ) => {
+      rimPos.push(
+        x0, botY, z0,
+        x1, botY, z1,
+        x1, y1, z1,
+        x0, botY, z0,
+        x1, y1, z1,
+        x0, y0, z0,
       );
     };
-    pushSkirtQuad(-outer, -outer, outer, m.minN);     // South band
-    pushSkirtQuad(-outer, m.maxN, outer, outer);      // North band
-    pushSkirtQuad(-outer, m.minN, m.minE, m.maxN);    // West band
-    pushSkirtQuad(m.maxE, m.minN, outer, m.maxN);     // East band
+    // South edge (r = 0, facing +Z)
+    for (let c = 0; c < cols - 1; c++) {
+      const e0 = minE + c * stepE, e1 = e0 + stepE;
+      pushRimQuad(e0, h[c], -minN, e1, h[c + 1], -minN);
+    }
+    // North edge (r = rows - 1, facing -Z)
+    const topRow = (rows - 1) * cols;
+    const maxZ = -(minN + (rows - 1) * stepN);
+    for (let c = 0; c < cols - 1; c++) {
+      const e0 = minE + c * stepE, e1 = e0 + stepE;
+      pushRimQuad(e1, h[topRow + c + 1], maxZ, e0, h[topRow + c], maxZ);
+    }
+    // West edge (c = 0, facing -X)
+    for (let r = 0; r < rows - 1; r++) {
+      const z0 = -(minN + r * stepN), z1 = -(minN + (r + 1) * stepN);
+      pushRimQuad(minE, h[(r + 1) * cols], z1, minE, h[r * cols], z0);
+    }
+    // East edge (c = cols - 1, facing +X)
+    const maxE = minE + (cols - 1) * stepE;
+    for (let r = 0; r < rows - 1; r++) {
+      const z0 = -(minN + r * stepN), z1 = -(minN + (r + 1) * stepN);
+      pushRimQuad(maxE, h[r * cols + cols - 1], z0, maxE, h[(r + 1) * cols + cols - 1], z1);
+    }
 
-    const skirtGeo = new THREE.BufferGeometry();
-    skirtGeo.setAttribute("position", new THREE.Float32BufferAttribute(skirtPos, 3));
-    skirtGeo.computeVertexNormals();
-
-    const skirtCol = baseGrass.clone();
-    if (by < 0) skirtCol.lerp(valleyGrass, Math.min(1, -by / 8.0) * 0.65);
-    else if (by > 2) skirtCol.lerp(ridgeGrass, Math.min(1, (by - 2) / 14.0) * 0.45);
-
-    const skirtMesh = new THREE.Mesh(
-      skirtGeo,
-      new THREE.MeshStandardMaterial({ color: skirtCol, roughness: 1 }),
+    const rimGeo = new THREE.BufferGeometry();
+    rimGeo.setAttribute("position", new THREE.Float32BufferAttribute(rimPos, 3));
+    rimGeo.computeVertexNormals();
+    const rimMesh = new THREE.Mesh(
+      rimGeo,
+      new THREE.MeshStandardMaterial({ color: 0x5f6b56, roughness: 1 }),
     );
-    skirtMesh.name = "terrain-horizon-skirt";
-    skirtMesh.receiveShadow = true;
-    group.add(skirtMesh);
+    rimMesh.name = "terrain-border-rim";
+    group.add(rimMesh);
 
     return group;
   }

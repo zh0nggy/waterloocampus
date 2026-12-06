@@ -1481,7 +1481,7 @@ export function buildScene(
   maxAnisotropy = 8,
 ): void {
   scene.background = new THREE.Color(0xb9d3e8);
-  scene.fog = new THREE.Fog(0xb9d3e8, 150, 1100);
+  scene.fog = new THREE.Fog(0xb9d3e8, 150, 950);
 
   scene.add(new THREE.HemisphereLight(0xdfeeff, 0x6b7a4a, 1.1));
 
@@ -1530,7 +1530,7 @@ export async function buildSceneAsync(
   onProgress?: (fraction: number, label: string) => void,
 ): Promise<void> {
   scene.background = new THREE.Color(0xb9d3e8);
-  scene.fog = new THREE.Fog(0xb9d3e8, 150, 1100);
+  scene.fog = new THREE.Fog(0xb9d3e8, 150, 950);
   scene.add(new THREE.HemisphereLight(0xdfeeff, 0x6b7a4a, 1.1));
 
   onProgress?.(0.05, "Grading terrain and elevation mesh…");

@@ -1,8 +1,11 @@
 import type { WorldData } from "@wc/shared";
+import type { MapBounds } from "./bounds";
 import type { FootprintCollider } from "./collision";
 
 // Muted, label-free map style.
 const COLORS = {
+  outOfBounds: "#728a5f",
+  borderStroke: "rgba(30, 34, 54, 0.45)",
   grass: "#8db368",
   water: "#7eb8db",
   waterEdge: "#5c98bd",
@@ -75,8 +78,11 @@ export class CampusMap {
       close: HTMLButtonElement;
     },
     private cb: MapCallbacks,
+    mapBounds?: MapBounds,
   ) {
-    this.bounds = worldBounds(world);
+    this.bounds = mapBounds
+      ? { minX: mapBounds.minE, minY: mapBounds.minN, maxX: mapBounds.maxE, maxY: mapBounds.maxN }
+      : worldBounds(world);
     this.waterPaths = (world.water ?? []).map((w) => {
       const path = new Path2D();
       traceRing(path, w.footprint);
@@ -242,20 +248,21 @@ export class CampusMap {
     g.beginPath();
     g.arc(half, half, half, 0, Math.PI * 2);
     g.clip();
-    g.fillStyle = COLORS.grass;
+    g.fillStyle = COLORS.outOfBounds;
     g.fillRect(0, 0, size, size);
 
     // Map turns so the camera's view direction points up.
     g.translate(half, half);
     g.rotate(yaw);
     const k = pxPerM / BAKE_SCALE;
-    g.drawImage(
-      this.bake,
-      -(x - this.bounds.minX) * pxPerM,
-      -(this.bounds.maxY - y) * pxPerM,
-      this.bake.width * k,
-      this.bake.height * k,
-    );
+    const rx = -(x - this.bounds.minX) * pxPerM;
+    const ry = -(this.bounds.maxY - y) * pxPerM;
+    const rw = this.bake.width * k;
+    const rh = this.bake.height * k;
+    g.drawImage(this.bake, rx, ry, rw, rh);
+    g.strokeStyle = COLORS.borderStroke;
+    g.lineWidth = 1.5 * u;
+    g.strokeRect(rx, ry, rw, rh);
     g.setTransform(1, 0, 0, 1, half, half);
 
     // Marker, pinned to the rim when it's off the minimap.
@@ -308,9 +315,26 @@ export class CampusMap {
     const { s, tx, ty } = this.bigTransform();
     const u = this.dpr;
     g.setTransform(1, 0, 0, 1, 0, 0);
-    g.fillStyle = COLORS.grass;
+    g.fillStyle = COLORS.outOfBounds;
     g.fillRect(0, 0, w, h);
+
+    // Clip campus map strictly to the playable map bounds and frame the border.
+    const bx = s * this.bounds.minX + tx;
+    const by = -s * this.bounds.maxY + ty;
+    const bw = s * (this.bounds.maxX - this.bounds.minX);
+    const bh = s * (this.bounds.maxY - this.bounds.minY);
+    g.save();
+    g.beginPath();
+    g.rect(bx, by, bw, bh);
+    g.clip();
+    g.fillStyle = COLORS.grass;
+    g.fillRect(bx, by, bw, bh);
     this.paint(g, s, tx, ty);
+    g.restore();
+
+    g.strokeStyle = COLORS.borderStroke;
+    g.lineWidth = 1.5 * u;
+    g.strokeRect(bx, by, bw, bh);
 
     const px = s * this.player.x + tx, py = -s * this.player.y + ty;
     g.fillStyle = COLORS.cone;
@@ -347,7 +371,12 @@ export class CampusMap {
       const r = c.getBoundingClientRect();
       const x = (e.clientX - r.left) * this.dpr, y = (e.clientY - r.top) * this.dpr;
       const { s, tx, ty } = this.bigTransform();
-      this.marker = { x: (x - tx) / s, y: (ty - y) / s };
+      const rawX = (x - tx) / s;
+      const rawY = (ty - y) / s;
+      this.marker = {
+        x: Math.max(this.bounds.minX + 1, Math.min(this.bounds.maxX - 1, rawX)),
+        y: Math.max(this.bounds.minY + 1, Math.min(this.bounds.maxY - 1, rawY)),
+      };
       this.updateFooter();
       this.dirty = true;
     });
