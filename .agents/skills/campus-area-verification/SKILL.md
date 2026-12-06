@@ -31,12 +31,16 @@ description: Checklist for modeling and verifying a campus area (buildings, entr
 - **Stepped Wings on Sloped Terrain:** Where connected building halves/wings sit at different terrain heights (e.g. North vs. South wings), step their rooflines separately to match Street View instead of forcing one flat roof height across the whole footprint.
 - **Per-Side Facade Accuracy:** Match each building side individually: wall materials, colors, window sizes/grouping/mullions, and blank windowless end-walls where they exist on Street View.
 - **Balconies & Accent Panels:** Model stacked recessed balconies (recess, patio door, slab, railing on every storey) and differently colored wall sections (e.g. white panels) where Street View shows them, and skip regular windows that would overlap them.
+- **Zero Underground Clipping & Dynamic Datums:** Never hardcode absolute terrain elevation datums (which break whenever terrain or adjacent parking lots are re-graded). Seat single-level buildings dynamically at `maxY + 0.04` (or per-tier max for contiguous strips) with foundations extending to `minY - 2.4 m`, and confirm `terrain.gradeBuildingTerrain()` aligns buildings bordering flat parking lots with their flat lot pad without leaving hillsides rising over storefronts or windows.
+- **Multi-Part Inspection, Shared Party Walls & Closed Eaves:** Inspect every multi-part building's `parts` areas and `minHeight` before styling (never assume `part[0]` is the main volume), skip windows and roof overhangs on shared party walls between contiguous units, and close pitched-roof eaves with fascia lips and soffit undersides so upward street-level views never see a floating roof-edge sky sliver.
+- **Readable Shaded Glass:** Keep glass materials readable in shadow (low metalness + bright canvas texture or subtle sky-tint emissive) so north/shaded facades never render as solid black voids.
 - **Ground Contact (No Fake Gray Plinths):** Remove gray concrete base skirts where real siding or brick meets the grass/ground directly.
 - **No Unnecessary Signage:** Omit building/lawn name signs unless explicitly requested.
 
-## 3. Entrances & Doorways
+## 3. Entrances, Doorways & Split-Level Exceptions
 
 - **Street-View-Confirmed Only:** Confirm every placed entrance actually exists on Google Street View. No fake extra doors on blank walls or triggered by passing sidewalks.
+- **Split-Level / Elevated Entrance Exceptions:** Audit every building where an OSM `entrance` node or arriving `footway` sits `> 1.5 m` above the building's `minY` (reported automatically by `npm run verify`). Never flatten or carve away real multi-level entrance berms/staircases (`spreadPerim > 2.2 m`) or misclassify a real Level-2 landing as LiDAR roof bleed (e.g. E5's west grand staircase climbing from Level 1 at `~4.4 m` to Level 2 at `~8.5 m`). Model the full staircase, solid cheek walls, Level-2 landing terrace, and **true continuous sloped 3D handrails** (never stepped horizontal bars), and verify them in side-profile screenshots.
 - **Missing OSM Entrances:** OSM often lacks entrance nodes. When a photo shows a door (or a brick entrance link) that the model doesn't place, add it from the ray-cast wall point, and use the same style as the photo (a 1-storey brick link is not a small canopy door).
 - **Complete Path Coverage:** Every walkway that genuinely terminates at a building (including narrow recessed doorway notches) must end in an entrance.
 - **Hero/Main Entrances:** Model distinctive entrances accurately to Street View (e.g. L-shaped canopies, wraparound steps, support columns, glass sliding doors, continuous sloped handrails, ramps, adjacent plazas/bins/railings/planters).
@@ -54,10 +58,10 @@ description: Checklist for modeling and verifying a campus area (buildings, entr
 
 ## 5. Parking Lots, Markings & Cars
 
-- **Real Placement & Road Access:** Confirm every real parking lot is present in its true location (not shifted onto grass or deleted) and connected to the main/service road so cars can enter and exit.
-- **Flat Parking Lots (Cut-and-Fill):** Keep parking lots flat and flush with their road-entry elevation (no vertical retaining cliffs against roads). Where a flat lot overlaps higher terrain, let it dig cleanly into the hillside with a smooth grassy embankment behind the curb like Street View.
-- **Straight, Non-Overlapping Lines:** Stall divider lines (white and yellow) must be razor-straight and perpendicular (90°) to their curb and must never overlap curbs, sidewalks, roads, buildings, or grass.
-- **Parked Cars:** Add a realistic scatter of parked cars sitting level on the stalls.
+- **Real Placement, Unique Ownership & Road Access:** Confirm every real parking lot is present in its true location (not shifted onto grass or deleted), connected to the main/service road so cars can enter and exit, and owned by **at most one landmark module** (`unclaimedParking()` in `client/src/landmarks/index.ts` — never double-rendered by two districts).
+- **100% Flat Parking Lots (Cut-and-Fill, Cave Into Ground):** Every parking lot across the entire campus must be **100% dead-flat horizontal** (`maxY - minY <= 5 mm`, verified automatically by `npm run verify`). Cluster adjacent lots within `8 m` onto one shared horizontal elevation so neighboring lots never tilt each other, anchor `c0` low so uphill hillsides cave cleanly into the ground instead of forming elevated cliffs or burying downhill buildings, and protect adjacent road/sidewalk crests from dipping below the curved embankment.
+- **Straight, Non-Overlapping Lines:** Stall divider lines (white and yellow) must be razor-straight, perpendicular (90°) to their curb with `>= 5.6 m` corner margins (so perpendicular edges never cross), raised cleanly above lifted asphalt (`yOff >= 0.09 m` so they stay crisp at grazing angles), and clear of curbs, sidewalks, roads, buildings, and grass.
+- **Zero Overlapping Parked Cars (Within & Across Districts):** Enforce exact **2D SAT OBB** separation (`>= 0.5 m` physical air gap) and 4-corner inside-lot/curb/path/building clearance for every parked car, verified globally across **all** car meshes combined via `npm run verify` (`0` within-mesh overlaps, `0` cross-mesh overlaps).
 
 ## 6. Street Props, Trees & Grass
 
@@ -86,12 +90,17 @@ description: Checklist for modeling and verifying a campus area (buildings, entr
 
 ## 8. Build & Visual Verification Gate
 
-- Run `npm run typecheck`, `npm run build`, and geometry validation (`0 NaN` vertices, zero pavement vertices below terrain, zero console errors in the browser).
-  - For "below terrain", test only upward-facing triangles (`|normal.y| ≥ 0.7`) of `paths-*`, `campus-parking-lots`, `rail-ballast`, `rail-crossing-panels`, and the area's asphalt/paint meshes, checking each vertex and the centroid against `terrain.heightAt` with a 5 mm tolerance. Curb side faces and ballast shoulders dip into the ground on purpose and would otherwise flood the count.
-  - A large draped lot or water triangle can still sag below the terrain if subdivision stops too early; keep `addDrapedCap`'s depth limit high enough (10–12) that every triangle reaches `maxEdge`.
-  - Console entries tagged "from an earlier page load" are stale. Reload and re-check before reporting them.
+- Run `npm run typecheck`, `npm run build`, and **`npm run verify`** (`tools/verify_scene.ts`), which validates the real `Terrain.load` + `buildScene` output in Node and enforces:
+  - `0 NaN` / non-finite vertices across all meshes.
+  - `0` non-flat parking lots (`maxY - minY <= 5 mm` across all perimeter, midpoint, and interior samples of all 177 campus lots).
+  - `0` overlapping parked cars (exact 2D SAT OBB intersection both within each district and **globally across all car meshes combined**).
+  - `0` upward-facing (`|normal.y| ≥ 0.7`) triangles more than 5 mm below `terrain.heightAt` on `paths-surfaces`, `campus-parking-lots`, `rail-crossing-panels`, and every district's `*-asphalt` and `*-paint` meshes. Curb side faces and ballast shoulders dip into the ground on purpose and are excluded.
+  - Advisory scan for **steep/torn sidewalk triangles** (`paths-surfaces` slope > 35°) and **split-level / elevated entrance exceptions** (access walkways/entrances > 1.5 m above a building's `minY`), which must be inspected visually against Street View.
+  - Keep `addDrapedCap`'s chord-error subdivision depth high enough (12–14) so every triangle clears terrain ridges cleanly.
+  - Zero console errors in the browser (entries tagged "from an earlier page load" are stale — reload and re-check before reporting them).
 - If port 5173 is already taken by the user's own dev server, start Vite on port 5174 (`npx vite client --port 5174 --strictPort`) instead of stopping theirs.
 - Capture and visually inspect live browser screenshots covering:
-  1. Each side of every building matched against its Google Street View angle.
-  2. Close-ups of parking lot corners, sidewalk-to-road border connections, doorway thresholds, and road/lot seams.
-  3. Any water bodies, creeks, and train/LRT track crossings in the area (and the overview map `M` if water/rail/footprints changed).
+  1. Each side of every building matched against its Google Street View angle, plus **side-profile** shots of staircases, handrails, and pitched-roof eaves.
+  2. Close-ups of parking lot corners, stall lines at grazing angles, non-overlapping cars, sidewalk-to-road border connections, doorway thresholds, and road/lot seams.
+  3. Any flagged split-level entrances, water bodies, creeks, and train/LRT track crossings in the area (and the overview map `M` if water/rail/footprints changed).
+  4. **Adjacent-district regression views** whenever `terrain.ts` or `world.ts` was modified (e.g. University Shops Plaza SW Wing, E5 west grand staircase, UWP parking lots).

@@ -1051,17 +1051,21 @@ function buildSWWing(
     // Tier 1: parts [2, 3, 4] (Middle, y~4.55m, gable pediment at part[4] Kabob Hut)
     // Tier 2: parts [7, 8, 5, 6] (SE, y~4.00m, coral gable at part[5], hipped ochre pavilion at part[6])
     const partRings = parts.map((p) => ensureCCW(p.footprint));
+    // Compute dynamic per-tier maximum terrain elevation so adjacent parts share seamless rooflines
+    // AND zero storefronts/walls can EVER clip underground!
+    const tierMaxY = new Map<number, number>();
+    const tierOf = (partIdx: number) => (partIdx <= 1 ? 0 : partIdx <= 4 ? 1 : partIdx === 6 ? 3 : 2);
+    for (let pi = 0; pi < partRings.length; pi++) {
+      const t = tierOf(pi);
+      const st = ringTerrainStats(partRings[pi], terrain);
+      const prev = tierMaxY.get(t) ?? -Infinity;
+      if (st.maxY > prev) tierMaxY.set(t, st.maxY);
+    }
     const buildPart = (partRing: Vec2[], partIdx: number) => {
       const ring = ensureCCW(partRing);
       const stats = ringTerrainStats(ring, terrain);
-      // Group heights cleanly by tier so adjacent parts in the same tier share a seamless roofline!
-      const tier = partIdx <= 1 ? 0 : partIdx <= 4 ? 1 : partIdx === 6 ? 3 : 2;
-      const tierDatum =
-        tier === 0 ? 4.70 :
-        tier === 1 ? 4.56 :
-        tier === 3 ? Math.max(stats.minY + 0.55, 3.88) :
-        4.06;
-      const datumY = terrain.isFlat ? 0 : tierDatum;
+      const tier = tierOf(partIdx);
+      const datumY = terrain.isFlat ? 0 : Math.max(stats.maxY, tierMaxY.get(tier) ?? stats.maxY) + 0.04;
       const drop = terrain.isFlat ? 0 : Math.min(0, stats.minY - datumY) - 1.8;
 
       setBucketsYOffset(buckets, datumY);
@@ -1147,7 +1151,7 @@ function buildSWWing(
   if (swAnnex) {
     const ring = ensureCCW(swAnnex.footprint);
     const stats = ringTerrainStats(ring, terrain);
-    const datumY = terrain.isFlat ? 0 : stats.medianY;
+    const datumY = terrain.isFlat ? 0 : stats.maxY + 0.04;
     const drop = terrain.isFlat ? 0 : Math.min(0, stats.minY - datumY) - 1.6;
     setBucketsYOffset(buckets, datumY);
     const h = 3.55;
@@ -1176,7 +1180,7 @@ function buildWestPad(b: Building | undefined, buckets: PlazaBuckets, terrain: T
   if (!b) return;
   const ring = ensureCCW(b.footprint);
   const stats = ringTerrainStats(ring, terrain);
-  const datumY = terrain.isFlat ? 0 : stats.medianY;
+  const datumY = terrain.isFlat ? 0 : stats.maxY + 0.04;
   const drop = terrain.isFlat ? 0 : Math.min(0, stats.minY - datumY) - 1.8;
   setBucketsYOffset(buckets, datumY);
 
@@ -1272,7 +1276,7 @@ function buildWestCenterStrip(b: Building | undefined, buckets: PlazaBuckets, te
   const parts = b.parts ?? [];
   const outerRing = ensureCCW(b.footprint);
   const stats = ringTerrainStats(outerRing, terrain);
-  const datumY = terrain.isFlat ? 0 : stats.medianY;
+  const datumY = terrain.isFlat ? 0 : stats.maxY + 0.04;
   const drop = terrain.isFlat ? 0 : Math.min(0, stats.minY - datumY) - 1.8;
   setBucketsYOffset(buckets, datumY);
 
@@ -1382,12 +1386,16 @@ function buildNorthStripAndMollys(
   const allNorthRings = unitRings.map((u) => ensureCCW(u.footprint));
 
   // Build each contiguous unit in 2 clean level roofline tiers (West half idx 0..5, East half idx 6..10)
-  // so the mansard roof runs seamlessly with zero jagged per-unit pyramids!
+  // anchored dynamically to each tier's max terrain so zero units clip underground!
+  const northTierMax = [
+    Math.max(...allNorthRings.slice(0, 6).map((r) => ringTerrainStats(r, terrain).maxY)),
+    Math.max(...allNorthRings.slice(6).map((r) => ringTerrainStats(r, terrain).maxY)),
+  ];
   unitRings.forEach((b, idx) => {
     const ring = allNorthRings[idx];
     const stats = ringTerrainStats(ring, terrain);
     const tier = idx <= 5 ? 0 : 1;
-    const datumY = terrain.isFlat ? 0 : tier === 0 ? 6.18 : 6.72;
+    const datumY = terrain.isFlat ? 0 : Math.max(stats.maxY, northTierMax[tier] ?? stats.maxY) + 0.04;
     const drop = terrain.isFlat ? 0 : Math.min(0, stats.minY - datumY) - 1.8;
     setBucketsYOffset(buckets, datumY);
 
@@ -1451,7 +1459,7 @@ function buildNorthStripAndMollys(
   if (mollys) {
     const ring = ensureCCW(mollys.footprint);
     const stats = ringTerrainStats(ring, terrain);
-    const datumY = terrain.isFlat ? 0 : stats.medianY;
+    const datumY = terrain.isFlat ? 0 : stats.maxY + 0.04;
     const drop = terrain.isFlat ? 0 : Math.min(0, stats.minY - datumY) - 1.8;
     setBucketsYOffset(buckets, datumY);
 
@@ -1529,14 +1537,15 @@ function buildCenterSpine(
     const westPartRings = parts.slice(3, 12).map((p) => ensureCCW(p.footprint));
     const eastPartRings = [parts[0], parts[1], parts[2]].filter(Boolean).map((p) => ensureCCW(p.footprint));
     if (souper) eastPartRings.push(ensureCCW(souper.footprint));
+    const spineEastDatum = Math.max(...eastPartRings.map((r) => ringTerrainStats(r, terrain).maxY)) + 0.04;
+    const spineWestDatum = Math.max(...westPartRings.map((r) => ringTerrainStats(r, terrain).maxY)) + 0.04;
 
     for (let idx = 0; idx < parts.length; idx++) {
       if (idx === 12) continue; // Arcade overhang strip handled directly on south storefront edges
       const ring = ensureCCW(parts[idx].footprint);
       const stats = ringTerrainStats(ring, terrain);
-      // Two clean level roofline tiers: East wider wing (parts 0,1,2: y=7.25m) & West-Central spine (parts 3..11: y=6.50m)
       const isEastTall = idx <= 2;
-      const datumY = terrain.isFlat ? 0 : isEastTall ? 7.25 : 6.50;
+      const datumY = terrain.isFlat ? 0 : Math.max(stats.maxY + 0.04, isEastTall ? spineEastDatum : spineWestDatum);
       const drop = terrain.isFlat ? 0 : Math.min(0, stats.minY - datumY) - 1.9;
       setBucketsYOffset(buckets, datumY);
 
@@ -1701,7 +1710,9 @@ function buildCenterSpine(
   if (souper) {
     const ring = ensureCCW(souper.footprint);
     const stats = ringTerrainStats(ring, terrain);
-    const datumY = terrain.isFlat ? 0 : 7.25;
+    const souperNeighbors = spine ? (spine.parts ?? []).slice(0, 3).map((p) => ensureCCW(p.footprint)) : [];
+    const eastMax = Math.max(stats.maxY, ...souperNeighbors.map((r) => ringTerrainStats(r, terrain).maxY));
+    const datumY = terrain.isFlat ? 0 : eastMax + 0.04;
     const drop = terrain.isFlat ? 0 : Math.min(0, stats.minY - datumY) - 1.8;
     setBucketsYOffset(buckets, datumY);
 
@@ -1709,7 +1720,6 @@ function buildCenterSpine(
     const ridgeY = 5.85;
     addSolidWalls(buckets.brick, ring, drop, eaveY - 0.85, COL_BRICK_DARK, 3.6);
     addSolidWalls(buckets.siding, ring, eaveY - 0.85, eaveY, COL_TAN_SIDING, 3.2, false);
-    const souperNeighbors = spine ? (spine.parts ?? []).slice(0, 3).map((p) => ensureCCW(p.footprint)) : [];
     const souperParty = makePartyEdgeTest(ring, souperNeighbors);
     addMansardHipRoof(buckets.roof, ring, eaveY, ridgeY, 0.30, 2.6, COL_SHINGLE, COL_ROOF_DECK, souperParty);
     addRooftopEquipment(buckets, ring, ridgeY, 39606011, 2);
@@ -1755,7 +1765,7 @@ function buildSEWing(
   // Compute one shared smooth datum across the 3 attached units (terrain spread is only 0.45m!)
   const allPts: Vec2[] = bldgs.flatMap((b) => b.footprint);
   const stats = ringTerrainStats(allPts, terrain);
-  const datumY = terrain.isFlat ? 0 : stats.medianY;
+  const datumY = terrain.isFlat ? 0 : stats.maxY + 0.04;
   const drop = terrain.isFlat ? 0 : Math.min(0, stats.minY - datumY) - 1.8;
   setBucketsYOffset(buckets, datumY);
 
@@ -1863,7 +1873,7 @@ function build158CornerStrip(
 
   const allPts: Vec2[] = bldgs.flatMap((b) => b.footprint);
   const stats = ringTerrainStats(allPts, terrain);
-  const datumY = terrain.isFlat ? 0 : stats.medianY;
+  const datumY = terrain.isFlat ? 0 : stats.maxY + 0.04;
   const drop = terrain.isFlat ? 0 : Math.min(0, stats.minY - datumY) - 1.8;
   setBucketsYOffset(buckets, datumY);
 
@@ -2255,7 +2265,7 @@ function buildPlazaParking(
         // Busy student plaza: park cars in ~38% of valid stalls!
         const cE = edge.x1 + sCenter * tE + (stallD * 0.54) * inE;
         const cN = edge.y1 + sCenter * tN + (stallD * 0.54) * inN;
-        if (rand() < 0.38 && parkedCars.every(([pe, pn]) => Math.hypot(pe - cE, pn - cN) > 3.1)) {
+        if (rand() < 0.38 && parkedCars.every(([pe, pn]) => Math.hypot(pe - cE, pn - cN) > 4.6)) {
           parkedCars.push([cE, cN]);
           const backedIn = rand() < 0.38;
           const fE = backedIn ? inE : -inE;

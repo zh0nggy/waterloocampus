@@ -8,3 +8,4 @@ tools/.dtm_cache.tif
 tools/.dtm_cache.npz
 tools/.streetview_cache/
 tools/.streetview_usage.json
+tools/.verify_scene.mjs

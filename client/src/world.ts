@@ -854,14 +854,28 @@ function pushMiterQuad(
   }
 
   const pushCell = (ax: number, ay: number, bx: number, by: number, cx: number, cy: number, dx: number, dy: number) => {
-    const ya = terrain.heightAt(ax, ay) + yOff0;
-    const yb = terrain.heightAt(bx, by) + yOff0;
-    const yc = terrain.heightAt(cx, cy) + yOff1;
-    const yd = terrain.heightAt(dx, dy) + yOff1;
+    let ya = terrain.heightAt(ax, ay) + yOff0;
+    let yb = terrain.heightAt(bx, by) + yOff0;
+    let yc = terrain.heightAt(cx, cy) + yOff1;
+    let yd = terrain.heightAt(dx, dy) + yOff1;
     const mx = (ax + bx + cx + dx) * 0.25;
     const my = (ay + by + cy + dy) * 0.25;
     const yOffM = (yOff0 + yOff1) * 0.5;
-    const ym = Math.max(terrain.heightAt(mx, my) + yOffM + 0.022, (ya + yb + yc + yd) * 0.25);
+    // Protect against sharp convex embankment crests along edges or sub-triangle centroids
+    const sagAB = (terrain.heightAt((ax + bx) * 0.5, (ay + by) * 0.5) + yOff0) - (ya + yb) * 0.5;
+    const sagBC = (terrain.heightAt((bx + cx) * 0.5, (by + cy) * 0.5) + yOffM) - (yb + yc) * 0.5;
+    const sagCD = (terrain.heightAt((cx + dx) * 0.5, (cy + dy) * 0.5) + yOff1) - (yc + yd) * 0.5;
+    const sagDA = (terrain.heightAt((dx + ax) * 0.5, (dy + ay) * 0.5) + yOffM) - (yd + ya) * 0.5;
+    const edgeLift = Math.max(0, sagAB, sagBC, sagCD, sagDA);
+    if (edgeLift > 0.002) { ya += edgeLift; yb += edgeLift; yc += edgeLift; yd += edgeLift; }
+    let ym = Math.max(terrain.heightAt(mx, my) + yOffM + 0.022, (ya + yb + yc + yd) * 0.25);
+    // Also lift ym if any of the 4 sub-triangle centroids sit below terrain
+    const c1 = terrain.heightAt((ax + bx + mx) / 3, (ay + by + my) / 3) + yOffM;
+    const c2 = terrain.heightAt((bx + cx + mx) / 3, (by + cy + my) / 3) + yOffM;
+    const c3 = terrain.heightAt((cx + dx + mx) / 3, (cy + dy + my) / 3) + yOffM;
+    const c4 = terrain.heightAt((dx + ax + mx) / 3, (dy + ay + my) / 3) + yOffM;
+    const subLift = Math.max(0, c1 - (ya + yb + ym) / 3, c2 - (yb + yc + ym) / 3, c3 - (yc + yd + ym) / 3, c4 - (yd + ya + ym) / 3);
+    if (subLift > 0.002) { ya += subLift; yb += subLift; yc += subLift; yd += subLift; ym += subLift; }
     const za = -ay, zb = -by, zc = -cy, zd = -dy, zm = -my;
     acc.pushFlatTriXYZ(ax, ya, za, bx, yb, zb, mx, ym, zm, cr, cg, cb);
     acc.pushFlatTriXYZ(bx, yb, zb, cx, yc, zc, mx, ym, zm, cr, cg, cb);
@@ -900,10 +914,14 @@ function pushMiterBar(
 ): void {
   const tr = col.r * 1.06, tg = col.g * 1.06, tb = col.b * 1.06;
   const sr = col.r * 0.84, sg = col.g * 0.84, sb = col.b * 0.84;
-  const gl0 = terrain.heightAt(left0[0], left0[1]);
-  const gr0 = terrain.heightAt(right0[0], right0[1]);
-  const gl1 = terrain.heightAt(left1[0], left1[1]);
-  const gr1 = terrain.heightAt(right1[0], right1[1]);
+  let gl0 = terrain.heightAt(left0[0], left0[1]);
+  let gr0 = terrain.heightAt(right0[0], right0[1]);
+  let gl1 = terrain.heightAt(left1[0], left1[1]);
+  let gr1 = terrain.heightAt(right1[0], right1[1]);
+  const midE = (left0[0] + right0[0] + left1[0] + right1[0]) * 0.25;
+  const midN = (left0[1] + right0[1] + left1[1] + right1[1]) * 0.25;
+  const midSag = terrain.heightAt(midE, midN) - (gl0 + gr0 + gl1 + gr1) * 0.25;
+  if (midSag > 0.002) { gl0 += midSag; gr0 += midSag; gl1 += midSag; gr1 += midSag; }
 
   const l0x = left0[0], l0z = -left0[1];
   const r0x = right0[0], r0z = -right0[1];
@@ -1492,6 +1510,7 @@ export function buildScene(
   const pavement = new PavementIndex(world.paths, parking);
   // Smoothly grade terrain across road & rail corridors, parking lots, and water basins/creeks.
   const lotHeights = terrain.gradePavementTerrain(parking, world.paths, pavement, world.railways ?? []);
+  terrain.gradeBuildingTerrain(world.buildings, pavement);
   const waterInfo = terrain.gradeWaterTerrain(world.water ?? [], world.waterways ?? [], pavement);
   scene.add(terrain.buildGroundGroup());
   scene.add(buildWater(world, pavement, terrain, waterInfo, maxAnisotropy));
@@ -1541,6 +1560,7 @@ export async function buildSceneAsync(
   );
   const pavement = new PavementIndex(world.paths, parking);
   const lotHeights = terrain.gradePavementTerrain(parking, world.paths, pavement, world.railways ?? []);
+  terrain.gradeBuildingTerrain(world.buildings, pavement);
   const waterInfo = terrain.gradeWaterTerrain(world.water ?? [], world.waterways ?? [], pavement);
   scene.add(terrain.buildGroundGroup());
 

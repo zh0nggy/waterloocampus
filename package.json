@@ -9,6 +9,7 @@
     "typecheck": "npm run typecheck -w client && npm run typecheck -w server",
     "data": "python tools/fetch_osm.py",
     "data:terrain": "python tools/fetch_terrain.py",
-    "streetview": "python tools/fetch_streetview.py"
+    "streetview": "python tools/fetch_streetview.py",
+    "verify": "esbuild tools/verify_scene.ts --bundle --platform=node --format=esm --outfile=tools/.verify_scene.mjs && node tools/.verify_scene.mjs"
   }
 }

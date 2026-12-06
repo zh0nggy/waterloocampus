@@ -2,8 +2,12 @@ import * as THREE from "three";
 import type { ParkingLot, WorldData } from "@wc/shared";
 import type { PavementIndex } from "../pavement";
 import { Terrain } from "../terrain";
+import { buildEastCampusLandmarks } from "./eastCampus";
 import { buildEngineeringLandmarks } from "./engineering";
+import { buildLesterColumbiaLandmarks } from "./lesterColumbia";
+import { buildPhillipCorridorLandmarks } from "./phillipCorridor";
 import { buildPlazaLandmarks } from "./plaza";
+import { buildSeagramSouthLandmarks } from "./seagramSouth";
 import { buildTerminusLandmarks } from "./terminus";
 import { buildUWPLandmarks } from "./uwp";
 
@@ -35,26 +39,48 @@ export function buildLandmarks(
   const handledPartKeys = new Set<string>();
   const handledParkingIds = new Set<string>();
 
+  const unclaimedParking = () => parking.filter((l) => !handledParkingIds.has(l.id));
+
   const uwp = buildUWPLandmarks(world, parking, pavement, terrain, lotHeights, maxAnisotropy);
   group.add(uwp.group);
   for (const id of uwp.handledIds) handledIds.add(id);
   for (const id of uwp.handledParkingIds) handledParkingIds.add(id);
 
-  const plaza = buildPlazaLandmarks(world, parking, pavement, terrain, lotHeights, maxAnisotropy);
+  const plaza = buildPlazaLandmarks(world, unclaimedParking(), pavement, terrain, lotHeights, maxAnisotropy);
   group.add(plaza.group);
   for (const id of plaza.handledIds) handledIds.add(id);
   for (const id of plaza.handledParkingIds) handledParkingIds.add(id);
 
-  const eng = buildEngineeringLandmarks(world, parking, pavement, terrain, lotHeights, maxAnisotropy);
+  const eng = buildEngineeringLandmarks(world, unclaimedParking(), pavement, terrain, lotHeights, maxAnisotropy);
   group.add(eng.group);
   for (const id of eng.handledIds) handledIds.add(id);
   for (const key of eng.handledPartKeys) handledPartKeys.add(key);
   for (const id of eng.handledParkingIds) handledParkingIds.add(id);
 
-  const terminus = buildTerminusLandmarks(world, parking, pavement, terrain, lotHeights, maxAnisotropy);
+  const terminus = buildTerminusLandmarks(world, unclaimedParking(), pavement, terrain, lotHeights, maxAnisotropy);
   group.add(terminus.group);
   for (const id of terminus.handledIds) handledIds.add(id);
   for (const id of terminus.handledParkingIds) handledParkingIds.add(id);
+
+  const eastCampus = buildEastCampusLandmarks(world, unclaimedParking(), pavement, terrain, maxAnisotropy);
+  group.add(eastCampus.group);
+  for (const id of eastCampus.handledIds) handledIds.add(id);
+  for (const id of eastCampus.handledParkingIds) handledParkingIds.add(id);
+
+  const phillip = buildPhillipCorridorLandmarks(world, unclaimedParking(), pavement, terrain, maxAnisotropy);
+  group.add(phillip.group);
+  for (const id of phillip.handledIds) handledIds.add(id);
+  for (const id of phillip.handledParkingIds) handledParkingIds.add(id);
+
+  const lester = buildLesterColumbiaLandmarks(world, unclaimedParking(), pavement, terrain, maxAnisotropy);
+  group.add(lester.group);
+  for (const id of lester.handledIds) handledIds.add(id);
+  for (const id of lester.handledParkingIds) handledParkingIds.add(id);
+
+  const seagram = buildSeagramSouthLandmarks(world, unclaimedParking(), pavement, terrain, maxAnisotropy);
+  group.add(seagram.group);
+  for (const id of seagram.handledIds) handledIds.add(id);
+  for (const id of seagram.handledParkingIds) handledParkingIds.add(id);
 
   return { group, handledIds, handledPartKeys, handledParkingIds };
 }

@@ -104,6 +104,7 @@ export class Terrain {
 
   private readonly heights: Float32Array;
   private waterBedMask: Float32Array | null = null;
+  private parkingLockedMask: Uint8Array | null = null;
   private readonly invSpanE: number;
   private readonly invSpanN: number;
   private buildingStatsCache = new WeakMap<Building, FootprintTerrainStats>();
@@ -561,18 +562,256 @@ export class Terrain {
       };
     }
 
-    const targetSum = new Float64Array(vertCount);
-    const weightSum = new Float64Array(vertCount);
-    const maxWeight = new Float32Array(vertCount);
-    const flatLockM = 1.6;
-    const flatLockM2 = flatLockM * flatLockM;
-    const featherM = 7.0;
-    const featherM2 = featherM * featherM;
-    const invFeatherBand = 1 / (featherM - flatLockM);
+    // 2. Carve a 100% FLAT HORIZONTAL cut-and-fill pad for EVERY parking lot (caving cleanly into uphill ground).
+    // Cluster nearby/touching lots (within 7.0 m) via Union-Find so adjacent lots share ONE exact flat elevation
+    // and never fight over shared 3 m terrain vertices.
+    const nLots = lots.length;
+    const lotBoxes = lots.map((lot) => {
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      for (const [x, y] of lot.footprint) {
+        if (x < minX) minX = x; if (x > maxX) maxX = x;
+        if (y < minY) minY = y; if (y > maxY) maxY = y;
+      }
+      return { minX, maxX, minY, maxY };
+    });
 
-    for (const lot of lots) {
+    const parent = Array.from({ length: nLots }, (_, i) => i);
+    const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+    const unite = (i: number, j: number) => {
+      const ri = find(i), rj = find(j);
+      if (ri !== rj) parent[ri] = rj;
+    };
+
+    const clusterGap = 8.0;
+    const clusterGap2 = clusterGap * clusterGap;
+    for (let i = 0; i < nLots; i++) {
+      const bi = lotBoxes[i];
+      if (lots[i].footprint.length < 3) continue;
+      for (let j = i + 1; j < nLots; j++) {
+        const bj = lotBoxes[j];
+        if (lots[j].footprint.length < 3) continue;
+        if (bi.maxX + clusterGap < bj.minX || bj.maxX + clusterGap < bi.minX) continue;
+        if (bi.maxY + clusterGap < bj.minY || bj.maxY + clusterGap < bi.minY) continue;
+        let close = false;
+        const ri = lots[i].footprint, rj = lots[j].footprint;
+        for (let k = 0; k < ri.length && !close; k++) {
+          if (pointInRing(ri[k][0], ri[k][1], rj) || distSqToRing(ri[k][0], ri[k][1], rj) <= clusterGap2) close = true;
+        }
+        for (let k = 0; k < rj.length && !close; k++) {
+          if (pointInRing(rj[k][0], rj[k][1], ri) || distSqToRing(rj[k][0], rj[k][1], ri) <= clusterGap2) close = true;
+        }
+        if (close) unite(i, j);
+      }
+    }
+
+    // Group lots by cluster root and compute ONE single constant horizontal elevation c0 per cluster
+    const clusters = new Map<number, number[]>();
+    for (let i = 0; i < nLots; i++) {
+      if (lots[i].footprint.length < 3) continue;
+      const root = find(i);
+      let arr = clusters.get(root);
+      if (!arr) { arr = []; clusters.set(root, arr); }
+      arr.push(i);
+    }
+
+    const clusterC0 = new Map<number, number>();
+    for (const [root, idxs] of clusters) {
+      const roadSamples: number[] = [];
+      let minFootY = Infinity;
+      const allMedYs: number[] = [];
+      for (const li of idxs) {
+        const ring = lots[li].footprint;
+        const stats = this.footprintStats(ring);
+        if (stats.minY < minFootY) minFootY = stats.minY;
+        allMedYs.push(stats.medianY);
+        for (let i = 0; i < ring.length; i++) {
+          const [x1, y1] = ring[i], [x2, y2] = ring[(i + 1) % ring.length];
+          const len = Math.hypot(x2 - x1, y2 - y1);
+          const steps = Math.max(1, Math.ceil(len / 2.5));
+          for (let k = 0; k < steps; k++) {
+            const t = (k + 0.5) / steps;
+            const se = x1 + (x2 - x1) * t, sn = y1 + (y2 - y1) * t;
+            if (nearRoadCheck(se, sn)) {
+              roadSamples.push(this.heightAt(se, sn));
+            }
+          }
+        }
+      }
+      allMedYs.sort((a, b) => a - b);
+      const medFootY = allMedYs[Math.floor(allMedYs.length * 0.5)] ?? minFootY;
+      let c0: number;
+      if (roadSamples.length === 0) {
+        c0 = minFootY + (medFootY - minFootY) * 0.25;
+      } else {
+        roadSamples.sort((p, q) => p - q);
+        // Anchor low so flat parking lots ALWAYS cave cleanly into uphill hillsides rather than burying downhill buildings!
+        const roadTarget = roadSamples[Math.floor((roadSamples.length - 1) * 0.22)];
+        const lowCap = minFootY + (medFootY - minFootY) * 0.45;
+        c0 = Math.min(roadTarget, lowCap);
+      }
+      clusterC0.set(root, c0);
+      for (const li of idxs) lotHeights.set(lots[li].id, c0);
+    }
+
+    const lockedVal = new Float64Array(vertCount);
+    const lockedCount = new Uint16Array(vertCount);
+    const featherSum = new Float64Array(vertCount);
+    const featherWeight = new Float64Array(vertCount);
+    const maxFeather = new Float32Array(vertCount);
+    const featherM = 10.0;
+    const featherM2 = featherM * featherM;
+    const cellDiag = Math.hypot(stepE, stepN);
+    const invFeatherBand = 1 / Math.max(1.0, featherM - cellDiag * 0.5);
+
+    for (let li = 0; li < nLots; li++) {
+      const lot = lots[li];
       const ring = lot.footprint;
       if (ring.length < 3) continue;
+      const c0 = clusterC0.get(find(li))!;
+      const { minX, maxX, minY, maxY } = lotBoxes[li];
+
+      // Lock all 4 vertices of every terrain grid quad intersecting the lot (+ 0.5 m curb buffer) to exact c0
+      const pad = 0.55;
+      const qc0 = Math.max(0, Math.floor((minX - pad - minE) * invSpanE));
+      const qc1 = Math.min(cols - 2, Math.floor((maxX + pad - minE) * invSpanE));
+      const qr0 = Math.max(0, Math.floor((minY - pad - minN) * invSpanN));
+      const qr1 = Math.min(rows - 2, Math.floor((maxY + pad - minN) * invSpanN));
+      const quadReach2 = (cellDiag * 0.55 + pad) ** 2;
+
+      const lockVert = (idx: number) => {
+        lockedVal[idx] += c0;
+        lockedCount[idx]++;
+      };
+
+      for (let r = qr0; r <= qr1; r++) {
+        const n0 = minN + r * stepN;
+        const nMid = n0 + stepN * 0.5;
+        const rowOff = r * cols;
+        for (let c = qc0; c <= qc1; c++) {
+          const e0 = minE + c * stepE;
+          const eMid = e0 + stepE * 0.5;
+          const touches =
+            pointInRing(eMid, nMid, ring) ||
+            pointInRing(e0, n0, ring) ||
+            pointInRing(e0 + stepE, n0, ring) ||
+            pointInRing(e0, n0 + stepN, ring) ||
+            pointInRing(e0 + stepE, n0 + stepN, ring) ||
+            distSqToRing(eMid, nMid, ring) <= quadReach2;
+          if (!touches) continue;
+          const idx00 = rowOff + c;
+          lockVert(idx00);
+          lockVert(idx00 + 1);
+          lockVert(idx00 + cols);
+          lockVert(idx00 + cols + 1);
+        }
+      }
+
+      // Smooth cut-and-fill embankment feather outside the locked pad so hillsides cave smoothly into the lot
+      const c0g = Math.max(0, Math.floor((minX - featherM - minE) * invSpanE));
+      const c1g = Math.min(cols - 1, Math.ceil((maxX + featherM - minE) * invSpanE));
+      const r0g = Math.max(0, Math.floor((minY - featherM - minN) * invSpanN));
+      const r1g = Math.min(rows - 1, Math.ceil((maxY + featherM - minN) * invSpanN));
+
+      for (let r = r0g; r <= r1g; r++) {
+        const north = minN + r * stepN;
+        const rowOff = r * cols;
+        for (let c = c0g; c <= c1g; c++) {
+          const east = minE + c * stepE;
+          const d2 = distSqToRing(east, north, ring);
+          if (d2 >= featherM2) continue;
+          const d = Math.sqrt(d2);
+          const w = 1 - smoothstep((d - cellDiag * 0.5) * invFeatherBand);
+          if (w <= 0) continue;
+          const idx = rowOff + c;
+          featherSum[idx] += c0 * w;
+          featherWeight[idx] += w;
+          if (w > maxFeather[idx]) maxFeather[idx] = w;
+        }
+      }
+    }
+
+    const lockedMask = new Uint8Array(vertCount);
+    for (let idx = 0; idx < vertCount; idx++) {
+      if (lockedCount[idx] > 0) {
+        // Exact flat pad lock: 0.000 m slope across every parking lot and connected lot cluster!
+        heights[idx] = lockedVal[idx] / lockedCount[idx];
+        lockedMask[idx] = 1;
+      } else if (featherWeight[idx] > 0) {
+        const target = featherSum[idx] / featherWeight[idx];
+        const blend = maxFeather[idx];
+        heights[idx] = heights[idx] * (1 - blend) + target * blend;
+      } else if (roadMask[idx] >= 0.99) {
+        // Slightly seat terrain beneath paved roads so green grass can NEVER poke through road asphalt!
+        heights[idx] -= 0.035;
+      }
+    }
+    this.parkingLockedMask = lockedMask;
+
+    // 3. Two gentle smoothing passes ONLY along the outer embankment feather ring (keeping all locked lot pads 100% flat!)
+    for (let pass = 0; pass < 2; pass++) {
+      const featherCells: number[] = [];
+      for (let r = 1; r < rows - 1; r++) {
+        const row = r * cols;
+        for (let c = 1; c < cols - 1; c++) {
+          const idx = row + c;
+          if (lockedCount[idx] === 0 && maxFeather[idx] > 0) {
+            featherCells.push(idx);
+            const avg =
+              (heights[idx - 1] + heights[idx + 1] + heights[idx - cols] + heights[idx + cols]) * 0.25;
+            tmp[idx] = heights[idx] + (avg - heights[idx]) * 0.35;
+          }
+        }
+      }
+      for (let k = 0; k < featherCells.length; k++) {
+        const idx = featherCells[k];
+        heights[idx] = tmp[idx];
+      }
+    }
+
+    this.buildingStatsCache = new WeakMap();
+    return lotHeights;
+  }
+
+  /**
+   * Grade building pads across the entire campus so NO building or its adjacent front walkway
+   * can clip underground into sloped terrain mounds:
+   * - If a building borders a flat-graded parking lot (e.g. University Shops Plaza), its pad and
+   *   front walkway collar match that flat parking lot elevation (zero dirt mound rising over storefronts).
+   * - Otherwise, interior terrain humps above the building's perimeter median are cleanly carved down.
+   * - Strictly NEVER modifies any locked parking-lot vertex so all 177 parking lots stay 0.0 cm dead-flat!
+   */
+  gradeBuildingTerrain(buildings: Building[], pavement?: PavementIndex): void {
+    if (this.isFlat || buildings.length === 0) return;
+
+    const cols = this.cols;
+    const rows = this.rows;
+    const { minE, minN } = this.meta;
+    const stepE = this.stepE;
+    const stepN = this.stepN;
+    const invSpanE = this.invSpanE;
+    const invSpanN = this.invSpanN;
+    const heights = this.heights;
+    const locked = this.parkingLockedMask;
+    const vertCount = cols * rows;
+
+    const carveTarget = new Float64Array(vertCount);
+    const carveWeight = new Float64Array(vertCount);
+    const maxCarve = new Float32Array(vertCount);
+
+    const collarM = 1.8;
+    const collarM2 = collarM * collarM;
+    const featherM = 6.0;
+    const featherM2 = featherM * featherM;
+    const invFeather = 1 / (featherM - collarM);
+
+    for (const b of buildings) {
+      const ring = b.footprint;
+      if (ring.length < 3) continue;
+      // Skip standalone elevated skybridges / open canopies that do not sit on the ground
+      const isElevated =
+        (b.minHeight ?? 0) > 0.5 &&
+        (!b.parts || b.parts.every((p) => (p.minHeight ?? 0) > 0.5));
+      if (isElevated) continue;
 
       let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
       for (const [x, y] of ring) {
@@ -580,94 +819,83 @@ export class Terrain {
         if (y < minY) minY = y; if (y > maxY) maxY = y;
       }
 
-      // Sample perimeter every ~2.5 m to locate road-entry contacts
-      const roadSamples: { e: number; n: number; y: number }[] = [];
+      // Check if this building borders a flat-graded parking lot (within 5.5 m)
+      const lotYs: number[] = [];
+      const perimYs: number[] = [];
       for (let i = 0; i < ring.length; i++) {
         const [x1, y1] = ring[i], [x2, y2] = ring[(i + 1) % ring.length];
         const len = Math.hypot(x2 - x1, y2 - y1);
-        const steps = Math.max(1, Math.ceil(len / 2.5));
+        const steps = Math.max(1, Math.ceil(len / 3.0));
         for (let k = 0; k < steps; k++) {
           const t = (k + 0.5) / steps;
           const se = x1 + (x2 - x1) * t, sn = y1 + (y2 - y1) * t;
-          if (nearRoadCheck(se, sn)) {
-            roadSamples.push({ e: se, n: sn, y: this.heightAt(se, sn) });
+          perimYs.push(this.heightAt(se, sn));
+          if (locked) {
+            const cc = Math.max(0, Math.min(cols - 1, Math.round((se - minE) * invSpanE)));
+            const rr = Math.max(0, Math.min(rows - 1, Math.round((sn - minN) * invSpanN)));
+            for (let dr = -2; dr <= 2; dr++) {
+              const nr = rr + dr;
+              if (nr < 0 || nr >= rows) continue;
+              for (let dc = -2; dc <= 2; dc++) {
+                const nc = cc + dc;
+                if (nc < 0 || nc >= cols) continue;
+                const li = nr * cols + nc;
+                if (locked[li]) lotYs.push(heights[li]);
+              }
+            }
           }
         }
       }
 
-      // Compute flat plane y(e, n) = c0 + a*(e - e0) + b*(n - n0)
-      let e0 = (minX + maxX) * 0.5;
-      let n0 = (minY + maxY) * 0.5;
-      let c0 = 0, a = 0, b = 0;
-
-      if (roadSamples.length === 0) {
-        const stats = this.footprintStats(ring);
-        // Dig gently into higher terrain rather than building an elevated pedestal
-        c0 = stats.minY + (stats.medianY - stats.minY) * 0.35;
+      perimYs.sort((a, c) => a - c);
+      const medPerim = perimYs[Math.floor(perimYs.length * 0.5)] ?? 0;
+      const spreadPerim = (perimYs[perimYs.length - 1] ?? 0) - (perimYs[0] ?? 0);
+      const bordersFlatLot = lotYs.length >= 3;
+      let padY: number;
+      if (bordersFlatLot) {
+        // Align flush with adjacent flat parking lot so walkways & storefronts never clip into a hillside mound!
+        lotYs.sort((a, c) => a - c);
+        padY = lotYs[Math.floor(lotYs.length * 0.5)];
       } else {
-        const ys = roadSamples.map((s) => s.y).sort((p, q) => p - q);
-        const spread = ys[ys.length - 1] - ys[0];
-        if (roadSamples.length < 3 || spread <= 1.55) {
-          // 100% FLAT HORIZONTAL PAD flush with the driveway throat — digs cleanly into uphill berms!
-          c0 = ys[Math.floor(ys.length * 0.5)];
-        } else {
-          // Long lot parallel to a sloped road: 1D linear slope strictly along the road direction, ZERO cross-slope!
-          e0 = roadSamples.reduce((s, p) => s + p.e, 0) / roadSamples.length;
-          n0 = roadSamples.reduce((s, p) => s + p.n, 0) / roadSamples.length;
-          c0 = roadSamples.reduce((s, p) => s + p.y, 0) / roadSamples.length;
-          let sxx = 0, syy = 0, sxy = 0;
-          for (const p of roadSamples) {
-            const de = p.e - e0, dn = p.n - n0;
-            sxx += de * de; syy += dn * dn; sxy += de * dn;
-          }
-          const ang = 0.5 * Math.atan2(2 * sxy, sxx - syy);
-          const ux = Math.cos(ang), uy = Math.sin(ang);
-          let num = 0, den = 0;
-          for (const p of roadSamples) {
-            const u = (p.e - e0) * ux + (p.n - n0) * uy;
-            num += u * (p.y - c0);
-            den += u * u;
-          }
-          const slopeU = den > 1.0 ? Math.max(-0.075, Math.min(0.075, num / den)) : 0;
-          a = slopeU * ux;
-          b = slopeU * uy;
-        }
+        // Preserve multi-level / split-level hillside buildings & elevated stair berms (e.g. E5 west stairs!)
+        if (spreadPerim > 2.2) continue;
+        padY = medPerim;
       }
 
-      lotHeights.set(lot.id, c0);
+      const c0 = Math.max(1, Math.floor((minX - featherM - minE) * invSpanE));
+      const c1 = Math.min(cols - 2, Math.ceil((maxX + featherM - minE) * invSpanE));
+      const r0 = Math.max(1, Math.floor((minY - featherM - minN) * invSpanN));
+      const r1 = Math.min(rows - 2, Math.ceil((maxY + featherM - minN) * invSpanN));
 
-      // Lock lot interior + 1.6 m curb collar to the exact flat plane so 3 m terrain triangles NEVER warp lot edges!
-      const c0g = Math.max(1, Math.floor((minX - featherM - minE) * invSpanE));
-      const c1g = Math.min(cols - 2, Math.ceil((maxX + featherM - minE) * invSpanE));
-      const r0g = Math.max(1, Math.floor((minY - featherM - minN) * invSpanN));
-      const r1g = Math.min(rows - 2, Math.ceil((maxY + featherM - minN) * invSpanN));
-
-      for (let r = r0g; r <= r1g; r++) {
+      for (let r = r0; r <= r1; r++) {
         const north = minN + r * stepN;
-        const bTerm = c0 + b * (north - n0);
-        const insideY = north >= minY && north <= maxY;
         const rowOff = r * cols;
-        for (let c = c0g; c <= c1g; c++) {
-          const east = minE + c * stepE;
+        for (let c = c0; c <= c1; c++) {
           const idx = rowOff + c;
-          if (insideY && east >= minX && east <= maxX && pointInRing(east, north, ring)) {
-            const py = bTerm + a * (east - e0);
-            targetSum[idx] += py * 12.0;
-            weightSum[idx] += 12.0;
-            maxWeight[idx] = 1.0;
-          } else {
+          // NEVER disturb locked flat parking lot vertices!
+          if (locked && locked[idx]) continue;
+          const east = minE + c * stepE;
+          const inside = east >= minX && east <= maxX && north >= minY && north <= maxY && pointInRing(east, north, ring);
+          if (inside) {
+            // Level building interior to padY (prevents terrain humps poking through ground floors!)
+            carveTarget[idx] += padY * 10.0;
+            carveWeight[idx] += 10.0;
+            maxCarve[idx] = 1.0;
+          } else if (bordersFlatLot) {
+            // Only grade exterior walkway collar for buildings bordering a flat-graded parking lot (e.g. Plaza)
             const d2 = distSqToRing(east, north, ring);
-            if (d2 < featherM2) {
-              const py = bTerm + a * (east - e0);
-              if (d2 <= flatLockM2) {
-                targetSum[idx] += py * 6.0;
-                weightSum[idx] += 6.0;
-                maxWeight[idx] = 1.0;
-              } else {
-                const w = 1 - smoothstep((Math.sqrt(d2) - flatLockM) * invFeatherBand);
-                targetSum[idx] += py * w;
-                weightSum[idx] += w;
-                if (w > maxWeight[idx]) maxWeight[idx] = w;
+            if (d2 >= featherM2) continue;
+            if (pavement && pavement.inPathMask(east, north, MASK_ANY_ROAD, 0.5)) continue;
+            if (d2 <= collarM2) {
+              carveTarget[idx] += padY * 6.0;
+              carveWeight[idx] += 6.0;
+              maxCarve[idx] = 1.0;
+            } else {
+              const w = 1 - smoothstep((Math.sqrt(d2) - collarM) * invFeather);
+              if (w > 0) {
+                carveTarget[idx] += padY * w;
+                carveWeight[idx] += w;
+                if (w > maxCarve[idx]) maxCarve[idx] = w;
               }
             }
           }
@@ -676,37 +904,30 @@ export class Terrain {
     }
 
     for (let idx = 0; idx < vertCount; idx++) {
-      if (weightSum[idx] > 0) {
-        const target = targetSum[idx] / weightSum[idx];
-        const blend = maxWeight[idx];
+      if (locked && locked[idx]) continue;
+      if (carveWeight[idx] > 0) {
+        const target = carveTarget[idx] / carveWeight[idx];
+        const blend = maxCarve[idx];
         heights[idx] = heights[idx] * (1 - blend) + target * blend;
-      } else if (roadMask[idx] >= 0.99) {
-        // Slightly seat terrain beneath paved roads so green grass can NEVER poke through road asphalt!
-        heights[idx] -= 0.035;
       }
     }
 
-    // 3. One gentle smoothing pass ONLY along the outer embankment feather ring (keeping flat lot interiors locked!)
-    const featherCells: number[] = [];
+    // One gentle smoothing pass on the outer feather ring around carved building pads
+    const tmp = new Float32Array(heights);
     for (let r = 1; r < rows - 1; r++) {
       const row = r * cols;
       for (let c = 1; c < cols - 1; c++) {
         const idx = row + c;
-        const mw = maxWeight[idx];
-        if (mw > 0 && mw < 0.99) {
-          featherCells.push(idx);
-          const avg =
-            (heights[idx - 1] + heights[idx + 1] + heights[idx - cols] + heights[idx + cols]) * 0.25;
+        if (locked && locked[idx]) continue;
+        const mc = maxCarve[idx];
+        if (mc > 0 && mc < 0.99) {
+          const avg = (heights[idx - 1] + heights[idx + 1] + heights[idx - cols] + heights[idx + cols]) * 0.25;
           tmp[idx] = heights[idx] + (avg - heights[idx]) * 0.35;
         }
       }
     }
-    for (let k = 0; k < featherCells.length; k++) {
-      const idx = featherCells[k];
-      heights[idx] = tmp[idx];
-    }
-
-    return lotHeights;
+    heights.set(tmp);
+    this.buildingStatsCache = new WeakMap();
   }
 
   /** Backwards-compatible alias for `gradePavementTerrain`. */

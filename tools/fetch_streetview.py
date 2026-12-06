@@ -34,7 +34,7 @@ CACHE_DIR = TOOLS_DIR / ".streetview_cache"
 USAGE_FILE = TOOLS_DIR / ".streetview_usage.json"
 
 # Hard caps on billed image requests. Google's free tier is far above these.
-DAILY_CAP = 200
+DAILY_CAP = 1000
 MONTHLY_CAP = 2000
 
 META_URL = "https://maps.googleapis.com/maps/api/streetview/metadata"

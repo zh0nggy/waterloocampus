@@ -945,13 +945,13 @@ function splitCourtIntoSteppedWings(b: Building, terrain: Terrain): SteppedCourt
   }
 
   if (!bestCut) {
-    const baseY = terrain.isFlat ? 0 : Math.min(maxY(ring), medianY(ring) + 0.5);
+    const baseY = terrain.isFlat ? 0 : maxY(ring) + 0.04;
     return [{ ring, baseY, floors: 3, cutLine: null }];
   }
 
   const cutLine = { cx, cy, ux, uy, uCut: bestCut.uCut };
   const makeWing = (subRing: Vec2[], isLowWaterlooNW: boolean): SteppedCourtWing => {
-    const baseY = terrain.isFlat ? 0 : Math.min(maxY(subRing), medianY(subRing) + 0.45);
+    const baseY = terrain.isFlat ? 0 : maxY(subRing) + 0.04;
     return {
       ring: subRing,
       baseY,
@@ -2805,8 +2805,9 @@ export function buildUWPLandmarks(
   ) => {
     if (!b) return;
     const stats = terrain.buildingStats(b, world.entrances);
-    const datumY = terrain.isFlat ? 0 : Math.min(stats.maxY, stats.medianY + datumCapAboveMedian);
+    const datumY = terrain.isFlat ? 0 : stats.maxY + 0.04;
     const foundationDrop = terrain.isFlat ? 0 : Math.min(0, stats.minY - datumY) - 1.8;
+    void datumCapAboveMedian;
     setBucketsYOffset(buckets, datumY);
     build(b, datumY, foundationDrop);
     setBucketsYOffset(buckets, 0);

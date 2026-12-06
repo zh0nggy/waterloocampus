@@ -543,7 +543,7 @@ function ringCentroid(ring: Vec2[]): Vec2 {
   return [sx / ring.length, sy / ring.length];
 }
 
-/** Robust median terrain elevation around a ring (ignores LiDAR roof-bleed outliers). */
+/** Robust median terrain elevation around a ring (preserves E5's true Level-1 base below its Level-2 west entrance landing). */
 function ringMedianTerrainY(ring: Vec2[], terrain: Terrain): number {
   const ys = ring.map(([e, n]) => terrain.heightAt(e, n)).sort((a, b) => a - b);
   return ys[Math.floor(ys.length * 0.5)] ?? 0;
@@ -869,11 +869,123 @@ function buildE5(b: Building, buckets: Buckets, terrain: Terrain): void {
         addWallBand(buckets.trim, a, c, 0.02, 0.04, baseY + 8.85, baseY + 16.4, 0.26, darkMetal);
         addWallBand(buckets.trim, a, c, 0.22, 0.24, baseY + 8.85, baseY + 16.4, 0.26, darkMetal);
 
-        // Main West Entrance doors at top of west berm/stairs under the cutout (230.8, 246.5, y ~8.4m)
+        // Main West Level-2 Entrance Doors + Monumental Concrete Grand Staircase (Oct 2026 Street View!)
+        // E5's west main entrance sits ONE FULL FLOOR UP at Level 2 (gfTop = baseY + 4.2 m, ~8.5 m)
+        // directly beneath the 2-storey recessed dark cutout, reached by a wide concrete staircase from the LRT crossing!
         const mx = a[0] + dx * 0.13, my = a[1] + dy * 0.13;
-        const doorGroundY = Math.max(baseY, terrain.heightAt(mx, my) - 0.15);
-        addWallBox(buckets.trim, mx + nx * 0.42, my + ny * 0.42, nx, ny, doorGroundY + 2.95, doorGroundY + 3.25, 6.8, 0.9, copingCol);
-        addWallBand(buckets.glass, a, c, 0.05, 0.21, doorGroundY, doorGroundY + 2.95, 0.38, new THREE.Color(0x2a3d48), 3, 3);
+        const tx = dx / len, ty = dy / len;
+        const landingY = gfTop + 0.05; // Level-2 terrace flush with 2nd-floor glass band (~8.5 m)
+        const concreteCol = new THREE.Color(0xd2cfc6);
+        const cheekCol = new THREE.Color(0xb8b5ac);
+        const railCol = new THREE.Color(0x3a4046);
+        const doorFrameCol = new THREE.Color(0xb8c0c6);
+
+        // Triple silver-framed double glass doors at Level 2 + overhanging slim canopy
+        addWallBox(buckets.trim, mx + nx * 0.48, my + ny * 0.48, nx, ny, landingY + 2.85, landingY + 3.18, 7.6, 1.0, copingCol);
+        addWallBand(buckets.glass, a, c, 0.04, 0.22, landingY, landingY + 2.85, 0.36, new THREE.Color(0x2a3e4c), 2.5, 3);
+        for (const ds of [-3.4, -1.15, 1.15, 3.4]) {
+          addWallBox(buckets.trim, mx + tx * ds + nx * 0.40, my + ty * ds + ny * 0.40, nx, ny, landingY, landingY + 2.85, 0.14, 0.16, doorFrameCol);
+        }
+
+        // Level-2 concrete terrace landing projecting 3.4 m out from the wall (solid foundation down to foundY!)
+        const landDepth = 3.4;
+        const stairW = 8.4;
+        addWallBox(
+          buckets.trim,
+          mx + nx * (landDepth * 0.5),
+          my + ny * (landDepth * 0.5),
+          nx, ny,
+          foundY, landingY,
+          stairW + 0.9, landDepth,
+          concreteCol,
+        );
+
+        // Monumental 20-step concrete grand staircase descending outward from Level-2 landing to ION LRT crossing plaza!
+        const stairRun = 11.2;
+        const footDist = landDepth + stairRun;
+        const footE = mx + nx * footDist, footN = my + ny * footDist;
+        const footY = Math.min(landingY - 1.2, terrain.heightAt(footE, footN) + 0.06);
+        const nSteps = 20;
+        const stepRun = stairRun / nSteps;
+        const stepRise = (landingY - footY) / nSteps;
+
+        for (let s = 0; s < nSteps; s++) {
+          const d0 = landDepth + s * stepRun;
+          const dMid = d0 + stepRun * 0.5;
+          const yTop = landingY - (s + 1) * stepRise;
+          const yBot = Math.min(foundY, footY - 1.2);
+          addWallBox(
+            buckets.trim,
+            mx + nx * dMid,
+            my + ny * dMid,
+            nx, ny,
+            yBot, yTop,
+            stairW, stepRun + 0.06,
+            s % 2 === 0 ? concreteCol : new THREE.Color(0xc8c5bc),
+          );
+        }
+
+        // Solid sloped cheek / retaining walls flanking both sides of the grand stairs + 3 handrails (left, center, right)
+        for (const side of [-1, 1]) {
+          const lat = side * (stairW * 0.5 + 0.25);
+          for (let k = 0; k < 5; k++) {
+            const f0 = k / 5, f1 = (k + 1) / 5;
+            const dm = landDepth + ((f0 + f1) * 0.5) * stairRun;
+            const yTop = landingY - ((f0 + f1) * 0.5) * (landingY - footY) + 0.45;
+            addWallBox(
+              buckets.trim,
+              mx + tx * lat + nx * dm,
+              my + ty * lat + ny * dm,
+              nx, ny,
+              foundY, yTop,
+              0.48, (stairRun / 5) + 0.08,
+              cheekCol,
+            );
+          }
+        }
+        // Continuous sloped handrails + stanchion posts (left, center, right) — true sloped 3D rail beams!
+        const rHW = 0.032;
+        const rHH = 0.032;
+        for (const lat of [-stairW * 0.46, 0, stairW * 0.46]) {
+          for (let k = 0; k <= 4; k++) {
+            const f = k / 4;
+            const d = landDepth + f * stairRun;
+            const yBase = landingY - f * (landingY - footY);
+            const pe = mx + tx * lat + nx * d;
+            const pn = my + ty * lat + ny * d;
+            buckets.trim.prism(pe, pn, yBase, yBase + 0.96, 0.030, 0.030, 6, railCol, true);
+          }
+          // One continuous sloped 4-sided rail bar from top post (d = landDepth) to bottom post (d = footDist)
+          const tE = mx + tx * lat + nx * landDepth;
+          const tN = my + ty * lat + ny * landDepth;
+          const bE = mx + tx * lat + nx * footDist;
+          const bN = my + ty * lat + ny * footDist;
+          const tY = landingY + 0.95;
+          const bY = footY + 0.95;
+          const ox = tx * rHW, on = ty * rHW;
+          const pTLB: [number, number, number] = [tE - ox, tY - rHH, -(tN - on)];
+          const pTRB: [number, number, number] = [tE + ox, tY - rHH, -(tN + on)];
+          const pTLT: [number, number, number] = [tE - ox, tY + rHH, -(tN - on)];
+          const pTRT: [number, number, number] = [tE + ox, tY + rHH, -(tN + on)];
+          const pBLB: [number, number, number] = [bE - ox, bY - rHH, -(bN - on)];
+          const pBRB: [number, number, number] = [bE + ox, bY - rHH, -(bN + on)];
+          const pBLT: [number, number, number] = [bE - ox, bY + rHH, -(bN - on)];
+          const pBRT: [number, number, number] = [bE + ox, bY + rHH, -(bN + on)];
+          buckets.trim.quad(pTLT, pTRT, pBRT, pBLT, railCol); // top
+          buckets.trim.quad(pBRB, pTRB, pTLB, pBLB, railCol); // bottom
+          buckets.trim.quad(pTLB, pTLT, pBLT, pBLB, railCol); // left side
+          buckets.trim.quad(pTRT, pTRB, pBRB, pBRT, railCol); // right side
+        }
+        // Lower flat concrete landing apron seamlessly meeting the ION LRT crossing walkway
+        addWallBox(
+          buckets.trim,
+          mx + nx * (footDist + 1.4),
+          my + ny * (footDist + 1.4),
+          nx, ny,
+          footY - 0.6, footY + 0.04,
+          stairW + 0.6, 2.8,
+          concreteCol,
+        );
       }
     }
 
@@ -1239,6 +1351,7 @@ function buildEngParkingLots(
     new THREE.Color(0xb8b2a6),
   ];
   const rand = rng(567001);
+  const placedCars: [number, number][] = [];
 
   for (const lot of lots) {
     const ring = ensureCCW(lot.footprint);
@@ -1292,7 +1405,7 @@ function buildEngParkingLots(
         const inNx = -nx, inNy = -ny;
         const stallW = 2.75;
         const stallD = 4.9;
-        const margin = 3.2;
+        const margin = 5.6;
         const count = Math.floor((len - margin * 2) / stallW);
         for (let k = 0; k <= count; k++) {
           const distAlong = margin + k * stallW;
@@ -1307,7 +1420,7 @@ function buildEngParkingLots(
 
           addDrapedStripe(buckets.paint, p0E, p0N, p1E, p1N, 0.06, terrain, 0.072, stripeCol, 2);
 
-          // Scatter level parked cars inside ~42% of stalls
+          // Scatter level parked cars inside ~42% of stalls (zero overlapping cars)
           if (k < count && rand() < 0.42) {
             const cDist = distAlong + stallW * 0.5;
             const ce = a[0] + (dx / len) * cDist + inNx * (0.45 + stallD * 0.52);
@@ -1315,8 +1428,10 @@ function buildEngParkingLots(
             if (
               pointInRing(ce, cn, ring) &&
               !pavement.inPathMask(ce, cn, MASK_ALL_PATHS, 0.9) &&
-              !nearBuildings.some((nb) => distSqToRing(ce, cn, nb.footprint) < 4.0)
+              !nearBuildings.some((nb) => distSqToRing(ce, cn, nb.footprint) < 4.0) &&
+              placedCars.every(([pe, pn]) => Math.hypot(pe - ce, pn - cn) > 4.6)
             ) {
+              placedCars.push([ce, cn]);
               const carYaw = Math.atan2(inNy, inNx) + (rand() < 0.5 ? 0 : Math.PI);
               const carY = terrain.heightAt(ce, cn) + 0.06;
               addCar(buckets.car, ce, cn, carY, carYaw, carPalette[Math.floor(rand() * carPalette.length)]);
@@ -1487,7 +1602,8 @@ function buildEngGrass(
     // Avoid double-density overlap with Plaza's grass bbox (E >= 262 && N <= 294 where Plaza retail sits)
     if (e >= 262 && n <= 232) return true;
     if (e >= 370 && n <= 265) return true;
-    // Skip E7 south concrete plaza & AVRIL west concrete garage apron / south threshold
+    // Skip E5 west grand concrete staircase & Level-2 landing, E7 south concrete plaza, and AVRIL west apron
+    if (e >= 214 && e <= 238 && n >= 232 && n <= 252) return true;
     if (e >= 278 && e <= 328 && n >= 210 && n <= 244) return true;
     if (e >= 246 && e <= 284 && n >= 378) return true;
     if (pavement.inPathMask(e, n, MASK_ALL_PATHS, 0.45)) return true;
