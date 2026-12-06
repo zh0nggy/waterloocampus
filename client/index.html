@@ -25,9 +25,13 @@
         </div>
       </div>
     </div>
-    <div id="overlay">
+    <div id="overlay" class="loading">
       <h1>Waterloo Campus</h1>
-      <p id="status">Loading campus…</p>
+      <div id="loading-wrap" role="progressbar" aria-label="Loading campus" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+        <div id="loading-bar"><div id="loading-fill"></div></div>
+        <div id="loading-pct">0%</div>
+      </div>
+      <p id="status">Downloading campus data…</p>
       <p class="keys">Click to play · WASD move · Mouse look · Shift run · Space jump · V first/third person · M map (click to teleport) · Esc release mouse</p>
     </div>
     <div id="attribution">Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors</div>

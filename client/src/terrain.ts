@@ -1,5 +1,8 @@
 import * as THREE from "three";
 import type { Building, Entrance, ParkingLot, Path, TerrainMeta, Vec2 } from "@wc/shared";
+import { MASK_ANY_ROAD, type PavementIndex } from "./pavement";
+
+const IS_LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
 
 export interface FootprintTerrainStats {
   /** Lowest terrain height under/around the footprint (metres, relative to origin). */
@@ -24,16 +27,49 @@ function pointInRing(x: number, y: number, ring: Vec2[]): boolean {
   return inside;
 }
 
-function distToRing(x: number, y: number, ring: Vec2[]): number {
+function distSqToRing(x: number, y: number, ring: Vec2[]): number {
   let best = Infinity;
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    const [ax, ay] = ring[j], [bx, by] = ring[i];
-    const dx = bx - ax, dy = by - ay;
+    const a = ring[j], b = ring[i];
+    const ax = a[0], ay = a[1];
+    const dx = b[0] - ax, dy = b[1] - ay;
     const len2 = dx * dx + dy * dy;
-    const t = len2 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / len2)) : 0;
-    best = Math.min(best, Math.hypot(x - (ax + t * dx), y - (ay + t * dy)));
+    let t = len2 > 0 ? ((x - ax) * dx + (y - ay) * dy) / len2 : 0;
+    if (t < 0) t = 0; else if (t > 1) t = 1;
+    const ex = x - (ax + t * dx), ey = y - (ay + t * dy);
+    const d2 = ex * ex + ey * ey;
+    if (d2 < best) best = d2;
   }
   return best;
+}
+
+async function readArrayBufferWithProgress(
+  res: Response,
+  onProgress?: (loaded: number, total: number) => void,
+): Promise<ArrayBuffer> {
+  if (!onProgress || !res.body) {
+    const buf = await res.arrayBuffer();
+    onProgress?.(buf.byteLength, buf.byteLength);
+    return buf;
+  }
+  const totalHeader = Number(res.headers.get("content-length") ?? 0);
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let loaded = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    loaded += value.byteLength;
+    onProgress(loaded, totalHeader || loaded);
+  }
+  const out = new Uint8Array(loaded);
+  let offset = 0;
+  for (const c of chunks) {
+    out.set(c, offset);
+    offset += c.byteLength;
+  }
+  return out.buffer;
 }
 
 function smoothstep(t: number): number {
@@ -62,6 +98,7 @@ export class Terrain {
   private readonly heights: Float32Array;
   private readonly invSpanE: number;
   private readonly invSpanN: number;
+  private buildingStatsCache = new WeakMap<Building, FootprintTerrainStats>();
 
   constructor(meta: TerrainMeta, cols: number, rows: number, heights: Float32Array, isFlat = false) {
     this.meta = meta;
@@ -98,14 +135,23 @@ export class Terrain {
   }
 
   /** Fetch `terrain.json` and decode the little-endian Uint16 heightmap binary into metres. */
-  static async load(metaUrl = "/data/terrain.json"): Promise<Terrain> {
-    const metaRes = await fetch(metaUrl);
+  static async load(
+    metaUrl = "/data/terrain.json",
+    onProgress?: (loaded: number, total: number) => void,
+  ): Promise<Terrain> {
+    // Speculatively fetch the default binary in parallel with metadata to avoid a sequential network RTT.
+    const defaultBinUrl = metaUrl === "/data/terrain.json" ? "/data/terrain.bin" : null;
+    const metaPromise = fetch(metaUrl);
+    const specBinPromise = defaultBinUrl ? fetch(defaultBinUrl) : null;
+
+    const metaRes = await metaPromise;
     if (!metaRes.ok) throw new Error(`Failed to load ${metaUrl}: ${metaRes.status}`);
     const meta = (await metaRes.json()) as TerrainMeta;
 
-    const binRes = await fetch(meta.url);
+    const binRes =
+      specBinPromise && meta.url === defaultBinUrl ? await specBinPromise : await fetch(meta.url);
     if (!binRes.ok) throw new Error(`Failed to load ${meta.url}: ${binRes.status}`);
-    const buf = await binRes.arrayBuffer();
+    const buf = await readArrayBufferWithProgress(binRes, onProgress);
 
     const expected = meta.cols * meta.rows;
     if (buf.byteLength < expected * 2) {
@@ -114,42 +160,86 @@ export class Terrain {
       );
     }
 
-    const view = new DataView(buf);
-    const raw = new Float32Array(expected);
     const scale = (meta.maxY - meta.minY) / 65535;
     const minY = meta.minY;
-    for (let i = 0; i < expected; i++) {
-      raw[i] = minY + view.getUint16(i * 2, true) * scale;
-    }
 
     // Resample to a clean ~3 m runtime grid shared by both the rendered mesh and heightAt()
-    // so triangle geometry and height queries are bit-identical (~345k verts, fast in WebGL).
+    // so triangle geometry and height queries are bit-identical (~447k verts, fast in WebGL).
     const spanE = Math.max(meta.maxE - meta.minE, 1);
     const spanN = Math.max(meta.maxN - meta.minN, 1);
     const meshCols = Math.min(meta.cols, Math.max(2, Math.round(spanE / TARGET_MESH_SPACING_M) + 1));
     const meshRows = Math.min(meta.rows, Math.max(2, Math.round(spanN / TARGET_MESH_SPACING_M) + 1));
 
+    // Decode & bilinearly resample in a single pass directly from Uint16 (avoids 4 MB intermediate Float32Array).
+    const srcU16 = IS_LITTLE_ENDIAN ? new Uint16Array(buf, 0, expected) : null;
+    const view = srcU16 ? null : new DataView(buf);
+    const readU16 = srcU16
+      ? (idx: number) => srcU16[idx]
+      : (idx: number) => view!.getUint16(idx * 2, true);
+
     if (meshCols === meta.cols && meshRows === meta.rows) {
-      return new Terrain(meta, meta.cols, meta.rows, raw, false);
+      const heights = new Float32Array(expected);
+      if (srcU16) {
+        for (let i = 0; i < expected; i++) heights[i] = minY + srcU16[i] * scale;
+      } else {
+        for (let i = 0; i < expected; i++) heights[i] = minY + readU16(i) * scale;
+      }
+      return new Terrain(meta, meta.cols, meta.rows, heights, false);
     }
 
     const sampled = new Float32Array(meshCols * meshRows);
     const srcCols = meta.cols;
     const srcRows = meta.rows;
-    for (let r = 0; r < meshRows; r++) {
-      const sv = (r / (meshRows - 1)) * (srcRows - 1);
-      const r0 = Math.min(srcRows - 2, Math.floor(sv));
-      const fy = sv - r0;
-      const row0 = r0 * srcCols;
-      const row1 = row0 + srcCols;
-      const dstRow = r * meshCols;
-      for (let c = 0; c < meshCols; c++) {
-        const su = (c / (meshCols - 1)) * (srcCols - 1);
-        const c0 = Math.min(srcCols - 2, Math.floor(su));
-        const fx = su - c0;
-        const h0 = raw[row0 + c0] + (raw[row0 + c0 + 1] - raw[row0 + c0]) * fx;
-        const h1 = raw[row1 + c0] + (raw[row1 + c0 + 1] - raw[row1 + c0]) * fx;
-        sampled[dstRow + c] = h0 + (h1 - h0) * fy;
+    const rowScale = (srcRows - 1) / (meshRows - 1);
+    const colScale = (srcCols - 1) / (meshCols - 1);
+    const colIdx = new Int32Array(meshCols);
+    const colFx = new Float32Array(meshCols);
+    for (let c = 0; c < meshCols; c++) {
+      const su = c * colScale;
+      const c0 = Math.min(srcCols - 2, Math.floor(su));
+      colIdx[c] = c0;
+      colFx[c] = su - c0;
+    }
+
+    if (srcU16) {
+      for (let r = 0; r < meshRows; r++) {
+        const sv = r * rowScale;
+        const r0 = Math.min(srcRows - 2, Math.floor(sv));
+        const fy = sv - r0;
+        const row0 = r0 * srcCols;
+        const row1 = row0 + srcCols;
+        const dstRow = r * meshCols;
+        for (let c = 0; c < meshCols; c++) {
+          const c0 = colIdx[c];
+          const fx = colFx[c];
+          const u00 = srcU16[row0 + c0];
+          const u10 = srcU16[row0 + c0 + 1];
+          const u01 = srcU16[row1 + c0];
+          const u11 = srcU16[row1 + c0 + 1];
+          const h0 = u00 + (u10 - u00) * fx;
+          const h1 = u01 + (u11 - u01) * fx;
+          sampled[dstRow + c] = minY + (h0 + (h1 - h0) * fy) * scale;
+        }
+      }
+    } else {
+      for (let r = 0; r < meshRows; r++) {
+        const sv = r * rowScale;
+        const r0 = Math.min(srcRows - 2, Math.floor(sv));
+        const fy = sv - r0;
+        const row0 = r0 * srcCols;
+        const row1 = row0 + srcCols;
+        const dstRow = r * meshCols;
+        for (let c = 0; c < meshCols; c++) {
+          const c0 = colIdx[c];
+          const fx = colFx[c];
+          const u00 = readU16(row0 + c0);
+          const u10 = readU16(row0 + c0 + 1);
+          const u01 = readU16(row1 + c0);
+          const u11 = readU16(row1 + c0 + 1);
+          const h0 = u00 + (u10 - u00) * fx;
+          const h1 = u01 + (u11 - u01) * fx;
+          sampled[dstRow + c] = minY + (h0 + (h1 - h0) * fy) * scale;
+        }
       }
     }
 
@@ -225,44 +315,63 @@ export class Terrain {
    * - Where uphill terrain is higher than the lot plane, the parking lot DIGS cleanly into the
    *   hillside, with a smooth 5.5 m grassy cut-embankment outside non-road curbs (zero cliffs at roads!).
    */
-  gradePavementTerrain(lots: ParkingLot[], paths: Path[] = []): Map<string, number> {
+  gradePavementTerrain(lots: ParkingLot[], paths: Path[] = [], pavement?: PavementIndex): Map<string, number> {
     const lotHeights = new Map<string, number>();
     if (this.isFlat) {
       for (const lot of lots) lotHeights.set(lot.id, 0);
       return lotHeights;
     }
 
+    this.buildingStatsCache = new WeakMap();
+
     const m = this.meta;
     const cols = this.cols;
     const rows = this.rows;
     const vertCount = cols * rows;
+    const stepE = this.stepE;
+    const stepN = this.stepN;
+    const invSpanE = this.invSpanE;
+    const invSpanN = this.invSpanN;
+    const minE = m.minE;
+    const minN = m.minN;
 
     // 1. Gently smooth paved road corridors first so road elevations at lot throats are clean.
     const roadMask = new Float32Array(vertCount);
-    const pavedRoads = paths.filter((p) => p.kind === "arterial" || p.kind === "road" || p.kind === "service");
 
-    for (const p of paths) {
+    for (let pi = 0; pi < paths.length; pi++) {
+      const p = paths[pi];
       const halfW = p.kind === "arterial" ? 7.5 : p.kind === "road" ? 5.5 : p.kind === "service" ? 4.0 : 2.5;
       const pad = halfW + 4.0;
-      for (let i = 0; i < p.points.length - 1; i++) {
-        const [ax, ay] = p.points[i], [bx, by] = p.points[i + 1];
+      const halfW2 = halfW * halfW;
+      const pad2 = pad * pad;
+      const invBand = 1 / (pad - halfW);
+      const pts = p.points;
+      for (let i = 0; i < pts.length - 1; i++) {
+        const ax = pts[i][0], ay = pts[i][1];
+        const bx = pts[i + 1][0], by = pts[i + 1][1];
         const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
         if (l2 < 0.04) continue;
-        const c0 = Math.max(1, Math.floor((Math.min(ax, bx) - pad - m.minE) * this.invSpanE));
-        const c1 = Math.min(cols - 2, Math.ceil((Math.max(ax, bx) + pad - m.minE) * this.invSpanE));
-        const r0 = Math.max(1, Math.floor((Math.min(ay, by) - pad - m.minN) * this.invSpanN));
-        const r1 = Math.min(rows - 2, Math.ceil((Math.max(ay, by) + pad - m.minN) * this.invSpanN));
+        const invL2 = 1 / l2;
+        const c0 = Math.max(1, Math.floor(((ax < bx ? ax : bx) - pad - minE) * invSpanE));
+        const c1 = Math.min(cols - 2, Math.ceil(((ax > bx ? ax : bx) + pad - minE) * invSpanE));
+        const r0 = Math.max(1, Math.floor(((ay < by ? ay : by) - pad - minN) * invSpanN));
+        const r1 = Math.min(rows - 2, Math.ceil(((ay > by ? ay : by) + pad - minN) * invSpanN));
         for (let r = r0; r <= r1; r++) {
-          const north = m.minN + r * this.stepN;
+          const north = minN + r * stepN;
+          const dyN = north - ay;
+          const rowOff = r * cols;
           for (let c = c0; c <= c1; c++) {
-            const east = m.minE + c * this.stepE;
-            const t = Math.max(0, Math.min(1, ((east - ax) * dx + (north - ay) * dy) / l2));
-            const d = Math.hypot(east - (ax + t * dx), north - (ay + t * dy));
-            if (d <= halfW) {
-              roadMask[r * cols + c] = 1.0;
-            } else if (d < pad) {
-              const w = 1 - smoothstep((d - halfW) / (pad - halfW));
-              const idx = r * cols + c;
+            const idx = rowOff + c;
+            if (roadMask[idx] === 1.0) continue;
+            const east = minE + c * stepE;
+            let t = ((east - ax) * dx + dyN * dy) * invL2;
+            if (t < 0) t = 0; else if (t > 1) t = 1;
+            const ex = east - (ax + t * dx), ey = north - (ay + t * dy);
+            const d2 = ex * ex + ey * ey;
+            if (d2 <= halfW2) {
+              roadMask[idx] = 1.0;
+            } else if (d2 < pad2) {
+              const w = 1 - smoothstep((Math.sqrt(d2) - halfW) * invBand);
               if (w > roadMask[idx]) roadMask[idx] = w;
             }
           }
@@ -270,48 +379,102 @@ export class Terrain {
       }
     }
 
-    const tmp = new Float32Array(vertCount);
-    for (let pass = 0; pass < 3; pass++) {
-      tmp.set(this.heights);
-      for (let r = 1; r < rows - 1; r++) {
-        const row = r * cols;
-        for (let c = 1; c < cols - 1; c++) {
-          const idx = row + c;
-          const w = roadMask[idx];
-          if (w <= 0) continue;
-          const avg =
-            (this.heights[idx - 1] +
-              this.heights[idx + 1] +
-              this.heights[idx - cols] +
-              this.heights[idx + cols] +
-              0.5 * (this.heights[idx - cols - 1] + this.heights[idx - cols + 1] + this.heights[idx + cols - 1] + this.heights[idx + cols + 1])) /
-            6.0;
-          tmp[idx] = this.heights[idx] + (avg - this.heights[idx]) * (0.60 * w);
-        }
+    // Collect active road-corridor cells once so 3 smoothing passes skip untouched lawn cells.
+    let activeCount = 0;
+    for (let r = 1; r < rows - 1; r++) {
+      const row = r * cols;
+      for (let c = 1; c < cols - 1; c++) {
+        if (roadMask[row + c] > 0) activeCount++;
       }
-      this.heights.set(tmp);
+    }
+    const activeRoadIdx = new Int32Array(activeCount);
+    let ai = 0;
+    for (let r = 1; r < rows - 1; r++) {
+      const row = r * cols;
+      for (let c = 1; c < cols - 1; c++) {
+        const idx = row + c;
+        if (roadMask[idx] > 0) activeRoadIdx[ai++] = idx;
+      }
+    }
+
+    const heights = this.heights;
+    const tmp = new Float32Array(vertCount);
+    const inv6 = 1 / 6;
+    for (let pass = 0; pass < 3; pass++) {
+      for (let k = 0; k < activeCount; k++) {
+        const idx = activeRoadIdx[k];
+        const h0 = heights[idx];
+        const avg =
+          (heights[idx - 1] +
+            heights[idx + 1] +
+            heights[idx - cols] +
+            heights[idx + cols] +
+            0.5 * (heights[idx - cols - 1] + heights[idx - cols + 1] + heights[idx + cols - 1] + heights[idx + cols + 1])) *
+          inv6;
+        tmp[idx] = h0 + (avg - h0) * (0.60 * roadMask[idx]);
+      }
+      for (let k = 0; k < activeCount; k++) {
+        const idx = activeRoadIdx[k];
+        heights[idx] = tmp[idx];
+      }
     }
 
     // 2. Fit a cut-and-fill flat plane to each parking lot anchored to its road-entry elevations.
-    const distToRoad = (px: number, py: number): number => {
-      let best = Infinity;
-      for (const r of pavedRoads) {
+    // Use PavementIndex when provided, otherwise build a fast local spatial grid for paved road segments.
+    let nearRoadCheck: (px: number, py: number) => boolean;
+    if (pavement) {
+      nearRoadCheck = (px, py) => pavement.withinPathCenterline(px, py, MASK_ANY_ROAD, 5.5);
+    } else {
+      const pavedSegs: { ax: number; ay: number; dx: number; dy: number; invL2: number }[] = [];
+      const roadGrid = new Map<number, number[]>();
+      const cellSz = 20;
+      const gKey = (cx: number, cy: number) => ((cx + 32768) << 16) | ((cy + 32768) & 0xffff);
+      for (const r of paths) {
+        if (r.kind !== "arterial" && r.kind !== "road" && r.kind !== "service") continue;
         for (let i = 0; i < r.points.length - 1; i++) {
-          const [ax, ay] = r.points[i], [bx, by] = r.points[i + 1];
+          const ax = r.points[i][0], ay = r.points[i][1];
+          const bx = r.points[i + 1][0], by = r.points[i + 1][1];
           const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
-          const t = l2 > 1e-6 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / l2)) : 0;
-          const d = Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
-          if (d < best) best = d;
+          if (l2 < 1e-6) continue;
+          const si = pavedSegs.length;
+          pavedSegs.push({ ax, ay, dx, dy, invL2: 1 / l2 });
+          const c0 = Math.floor((Math.min(ax, bx) - 6) / cellSz);
+          const c1 = Math.floor((Math.max(ax, bx) + 6) / cellSz);
+          const r0 = Math.floor((Math.min(ay, by) - 6) / cellSz);
+          const r1 = Math.floor((Math.max(ay, by) + 6) / cellSz);
+          for (let cx = c0; cx <= c1; cx++) {
+            for (let cy = r0; cy <= r1; cy++) {
+              const k = gKey(cx, cy);
+              let list = roadGrid.get(k);
+              if (!list) { list = []; roadGrid.set(k, list); }
+              list.push(si);
+            }
+          }
         }
       }
-      return best;
-    };
+      const rSq = 5.5 * 5.5;
+      nearRoadCheck = (px, py) => {
+        const list = roadGrid.get(gKey(Math.floor(px / cellSz), Math.floor(py / cellSz)));
+        if (!list) return false;
+        for (let k = 0; k < list.length; k++) {
+          const s = pavedSegs[list[k]];
+          let t = ((px - s.ax) * s.dx + (py - s.ay) * s.dy) * s.invL2;
+          if (t < 0) t = 0; else if (t > 1) t = 1;
+          const ex = px - (s.ax + t * s.dx), ey = py - (s.ay + t * s.dy);
+          if (ex * ex + ey * ey < rSq) return true;
+        }
+        return false;
+      };
+    }
 
     const targetSum = new Float64Array(vertCount);
     const weightSum = new Float64Array(vertCount);
     const maxWeight = new Float32Array(vertCount);
     const flatLockM = 1.6;
+    const flatLockM2 = flatLockM * flatLockM;
     const featherM = 7.0;
+    const featherM2 = featherM * featherM;
+    const invFeatherBand = 1 / (featherM - flatLockM);
 
     for (const lot of lots) {
       const ring = lot.footprint;
@@ -332,7 +495,7 @@ export class Terrain {
         for (let k = 0; k < steps; k++) {
           const t = (k + 0.5) / steps;
           const se = x1 + (x2 - x1) * t, sn = y1 + (y2 - y1) * t;
-          if (distToRoad(se, sn) < 5.5) {
+          if (nearRoadCheck(se, sn)) {
             roadSamples.push({ e: se, n: sn, y: this.heightAt(se, sn) });
           }
         }
@@ -380,32 +543,38 @@ export class Terrain {
       lotHeights.set(lot.id, c0);
 
       // Lock lot interior + 1.6 m curb collar to the exact flat plane so 3 m terrain triangles NEVER warp lot edges!
-      const c0g = Math.max(1, Math.floor((minX - featherM - m.minE) * this.invSpanE));
-      const c1g = Math.min(cols - 2, Math.ceil((maxX + featherM - m.minE) * this.invSpanE));
-      const r0g = Math.max(1, Math.floor((minY - featherM - m.minN) * this.invSpanN));
-      const r1g = Math.min(rows - 2, Math.ceil((maxY + featherM - m.minN) * this.invSpanN));
+      const c0g = Math.max(1, Math.floor((minX - featherM - minE) * invSpanE));
+      const c1g = Math.min(cols - 2, Math.ceil((maxX + featherM - minE) * invSpanE));
+      const r0g = Math.max(1, Math.floor((minY - featherM - minN) * invSpanN));
+      const r1g = Math.min(rows - 2, Math.ceil((maxY + featherM - minN) * invSpanN));
 
       for (let r = r0g; r <= r1g; r++) {
-        const north = m.minN + r * this.stepN;
+        const north = minN + r * stepN;
+        const bTerm = c0 + b * (north - n0);
+        const insideY = north >= minY && north <= maxY;
+        const rowOff = r * cols;
         for (let c = c0g; c <= c1g; c++) {
-          const east = m.minE + c * this.stepE;
-          const py = c0 + a * (east - e0) + b * (north - n0);
-          const idx = r * cols + c;
-          if (pointInRing(east, north, ring)) {
+          const east = minE + c * stepE;
+          const idx = rowOff + c;
+          if (insideY && east >= minX && east <= maxX && pointInRing(east, north, ring)) {
+            const py = bTerm + a * (east - e0);
             targetSum[idx] += py * 12.0;
             weightSum[idx] += 12.0;
             maxWeight[idx] = 1.0;
           } else {
-            const d = distToRing(east, north, ring);
-            if (d <= flatLockM) {
-              targetSum[idx] += py * 6.0;
-              weightSum[idx] += 6.0;
-              maxWeight[idx] = 1.0;
-            } else if (d < featherM) {
-              const w = 1 - smoothstep((d - flatLockM) / (featherM - flatLockM));
-              targetSum[idx] += py * w;
-              weightSum[idx] += w;
-              if (w > maxWeight[idx]) maxWeight[idx] = w;
+            const d2 = distSqToRing(east, north, ring);
+            if (d2 < featherM2) {
+              const py = bTerm + a * (east - e0);
+              if (d2 <= flatLockM2) {
+                targetSum[idx] += py * 6.0;
+                weightSum[idx] += 6.0;
+                maxWeight[idx] = 1.0;
+              } else {
+                const w = 1 - smoothstep((Math.sqrt(d2) - flatLockM) * invFeatherBand);
+                targetSum[idx] += py * w;
+                weightSum[idx] += w;
+                if (w > maxWeight[idx]) maxWeight[idx] = w;
+              }
             }
           }
         }
@@ -416,27 +585,32 @@ export class Terrain {
       if (weightSum[idx] > 0) {
         const target = targetSum[idx] / weightSum[idx];
         const blend = maxWeight[idx];
-        this.heights[idx] = this.heights[idx] * (1 - blend) + target * blend;
+        heights[idx] = heights[idx] * (1 - blend) + target * blend;
       } else if (roadMask[idx] >= 0.99) {
         // Slightly seat terrain beneath paved roads so green grass can NEVER poke through road asphalt!
-        this.heights[idx] -= 0.035;
+        heights[idx] -= 0.035;
       }
     }
 
     // 3. One gentle smoothing pass ONLY along the outer embankment feather ring (keeping flat lot interiors locked!)
-    tmp.set(this.heights);
+    const featherCells: number[] = [];
     for (let r = 1; r < rows - 1; r++) {
       const row = r * cols;
       for (let c = 1; c < cols - 1; c++) {
         const idx = row + c;
         const mw = maxWeight[idx];
-        if (mw <= 0 || mw >= 0.99) continue;
-        const avg =
-          (this.heights[idx - 1] + this.heights[idx + 1] + this.heights[idx - cols] + this.heights[idx + cols]) * 0.25;
-        tmp[idx] = this.heights[idx] + (avg - this.heights[idx]) * 0.35;
+        if (mw > 0 && mw < 0.99) {
+          featherCells.push(idx);
+          const avg =
+            (heights[idx - 1] + heights[idx + 1] + heights[idx - cols] + heights[idx + cols]) * 0.25;
+          tmp[idx] = heights[idx] + (avg - heights[idx]) * 0.35;
+        }
       }
     }
-    this.heights.set(tmp);
+    for (let k = 0; k < featherCells.length; k++) {
+      const idx = featherCells[k];
+      heights[idx] = tmp[idx];
+    }
 
     return lotHeights;
   }
@@ -471,6 +645,7 @@ export class Terrain {
     const vertCount = cols * rows;
 
     const positions = new Float32Array(vertCount * 3);
+    const normals = new Float32Array(vertCount * 3);
     const colors = new Float32Array(vertCount * 3);
 
     // Subtle biome shading over campus lawn color (0x7fa35a) for crisp topographic readability.
@@ -478,22 +653,30 @@ export class Terrain {
     const valleyGrass = new THREE.Color(0x6c934e);
     const ridgeGrass = new THREE.Color(0x88ab62);
     const slopeBank = new THREE.Color(0x768555);
-    const tmpCol = new THREE.Color();
+    const br = baseGrass.r, bg = baseGrass.g, bb = baseGrass.b;
+    const vr = valleyGrass.r, vg = valleyGrass.g, vb = valleyGrass.b;
+    const rr = ridgeGrass.r, rg = ridgeGrass.g, rb = ridgeGrass.b;
+    const sr = slopeBank.r, sg = slopeBank.g, sb = slopeBank.b;
 
     const stepE = this.stepE;
     const stepN = this.stepN;
+    const minE = m.minE;
+    const minN = m.minN;
     const h = this.heights;
 
     for (let r = 0; r < rows; r++) {
-      const north = m.minN + r * stepN;
+      const north = minN + r * stepN;
       const z = -north;
-      const rPrev = Math.max(0, r - 1);
-      const rNext = Math.min(rows - 1, r + 1);
-      const dN = Math.max(1e-4, (rNext - rPrev) * stepN);
+      const rPrev = r > 0 ? r - 1 : 0;
+      const rNext = r < rows - 1 ? r + 1 : rows - 1;
+      const invDN = 1 / Math.max(1e-4, (rNext - rPrev) * stepN);
+      const rowOff = r * cols;
+      const rowPrev = rPrev * cols;
+      const rowNext = rNext * cols;
 
       for (let c = 0; c < cols; c++) {
-        const east = m.minE + c * stepE;
-        const idx = r * cols + c;
+        const east = minE + c * stepE;
+        const idx = rowOff + c;
         const y = h[idx];
 
         const p3 = idx * 3;
@@ -501,27 +684,40 @@ export class Terrain {
         positions[p3 + 1] = y;
         positions[p3 + 2] = z;
 
-        // Estimate local slope magnitude for subtle bank shading
-        const cPrev = Math.max(0, c - 1);
-        const cNext = Math.min(cols - 1, c + 1);
-        const dE = Math.max(1e-4, (cNext - cPrev) * stepE);
-        const dhde = (h[r * cols + cNext] - h[r * cols + cPrev]) / dE;
-        const dhdn = (h[rNext * cols + c] - h[rPrev * cols + c]) / dN;
-        const slope = Math.hypot(dhde, dhdn);
+        // Analytical heightfield normal + slope magnitude in one pass (avoids 891k-triangle computeVertexNormals!)
+        const cPrev = c > 0 ? c - 1 : 0;
+        const cNext = c < cols - 1 ? c + 1 : cols - 1;
+        const invDE = 1 / Math.max(1e-4, (cNext - cPrev) * stepE);
+        const dhde = (h[rowOff + cNext] - h[rowOff + cPrev]) * invDE;
+        const dhdn = (h[rowNext + c] - h[rowPrev + c]) * invDN;
+        const slopeSq = dhde * dhde + dhdn * dhdn;
+        const invNLen = 1 / Math.sqrt(slopeSq + 1);
+        normals[p3] = -dhde * invNLen;
+        normals[p3 + 1] = invNLen;
+        normals[p3 + 2] = dhdn * invNLen;
 
-        tmpCol.copy(baseGrass);
+        let cr = br, cg = bg, cb = bb;
         if (y < 0) {
-          tmpCol.lerp(valleyGrass, Math.min(1, -y / 8.0) * 0.65);
+          const t = Math.min(1, -y * 0.125) * 0.65;
+          cr += (vr - cr) * t;
+          cg += (vg - cg) * t;
+          cb += (vb - cb) * t;
         } else if (y > 2) {
-          tmpCol.lerp(ridgeGrass, Math.min(1, (y - 2) / 14.0) * 0.45);
+          const t = Math.min(1, (y - 2) / 14.0) * 0.45;
+          cr += (rr - cr) * t;
+          cg += (rg - cg) * t;
+          cb += (rb - cb) * t;
         }
-        if (slope > 0.14) {
-          tmpCol.lerp(slopeBank, Math.min(1, (slope - 0.14) / 0.35) * 0.55);
+        if (slopeSq > 0.0196) {
+          const t = Math.min(1, (Math.sqrt(slopeSq) - 0.14) / 0.35) * 0.55;
+          cr += (sr - cr) * t;
+          cg += (sg - cg) * t;
+          cb += (sb - cb) * t;
         }
 
-        colors[p3] = tmpCol.r;
-        colors[p3 + 1] = tmpCol.g;
-        colors[p3 + 2] = tmpCol.b;
+        colors[p3] = cr;
+        colors[p3 + 1] = cg;
+        colors[p3 + 2] = cb;
       }
     }
 
@@ -533,9 +729,9 @@ export class Terrain {
       const row1 = row0 + cols;
       for (let c = 0; c < cols - 1; c++) {
         const sw = row0 + c;
-        const se = row0 + c + 1;
+        const se = sw + 1;
         const nw = row1 + c;
-        const ne = row1 + c + 1;
+        const ne = nw + 1;
         // SW -> SE -> NE and SW -> NE -> NW (matches heightAt() diagonal split & faces +Y)
         indices[ptr++] = sw;
         indices[ptr++] = se;
@@ -548,9 +744,9 @@ export class Terrain {
 
     const geo = new THREE.BufferGeometry();
     geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
     geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
     geo.setIndex(new THREE.BufferAttribute(indices, 1));
-    geo.computeVertexNormals();
 
     const mat = new THREE.MeshStandardMaterial({
       vertexColors: true,
@@ -671,6 +867,9 @@ export class Terrain {
       return { minY: 0, maxY: 0, medianY: 0, datumY: 0 };
     }
 
+    const cached = this.buildingStatsCache.get(building);
+    if (cached) return cached;
+
     // Standalone elevated skybridges (no ground-touching base): anchor to max terrain underneath
     // so walk-under clearance remains safe even across sloped paths/creek banks.
     const isStandaloneElevated =
@@ -678,7 +877,9 @@ export class Terrain {
       (!building.parts || building.parts.every((p) => (p.minHeight ?? 0) > 0.5));
     if (isStandaloneElevated) {
       const stats = this.footprintStats(building.footprint);
-      return { ...stats, datumY: stats.maxY };
+      const res = { ...stats, datumY: stats.maxY };
+      this.buildingStatsCache.set(building, res);
+      return res;
     }
 
     let stats = this.footprintStats(building.footprint);
@@ -694,6 +895,7 @@ export class Terrain {
       stats = { minY, maxY, medianY: stats.medianY, datumY: maxY + 0.04 };
     }
 
+    this.buildingStatsCache.set(building, stats);
     return stats;
   }
 }

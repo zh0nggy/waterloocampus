@@ -12,8 +12,12 @@ interface SegItem {
   ay: number;
   bx: number;
   by: number;
+  dx: number;
+  dy: number;
+  invL2: number;
   halfW: number;
   kind: PathKind;
+  kindBit: number;
   pathIdx: number;
   segIdx: number;
 }
@@ -34,6 +38,21 @@ export const PAVEMENT_HALF_W: Record<PathKind, number> = {
   sidewalk: 1.0,
   crossing: 1.6,
 };
+
+export const PATH_KIND_BIT: Record<PathKind, number> = {
+  arterial: 1,
+  road: 2,
+  service: 4,
+  cycleway: 8,
+  footway: 16,
+  sidewalk: 32,
+  crossing: 64,
+};
+
+export const MASK_ANY_ROAD = PATH_KIND_BIT.arterial | PATH_KIND_BIT.road | PATH_KIND_BIT.service;
+export const MASK_MAIN_ROAD = PATH_KIND_BIT.arterial | PATH_KIND_BIT.road;
+export const MASK_WALKWAY = PATH_KIND_BIT.sidewalk | PATH_KIND_BIT.footway | PATH_KIND_BIT.cycleway;
+export const MASK_ALL_PATHS = 127;
 
 function pointInRing(x: number, y: number, ring: Vec2[]): boolean {
   let inside = false;
@@ -63,25 +82,35 @@ function polyBox(ring: Vec2[]): Box2D {
   return { minX, minY, maxX, maxY };
 }
 
+function cellKey(cx: number, cy: number): number {
+  return ((cx + 32768) << 16) | ((cy + 32768) & 0xffff);
+}
+
 /**
  * Fast 2D spatial index over all parking lots and road/sidewalk segments so we can enforce
  * clean pavement priority (`parking lot > main road > small road`) and clip curbs/sidewalks
  * out of intersections and parking lots.
  */
 export class PavementIndex {
-  private segCells = new Map<string, number[]>();
-  private lotCells = new Map<string, number[]>();
+  private segCells = new Map<number, number[]>();
+  private lotCells = new Map<number, number[]>();
   private segs: SegItem[] = [];
   private lots: LotItem[] = [];
+  private segStamp: Uint32Array;
+  private lotStamp: Uint32Array;
+  private stamp = 0;
 
-  constructor(paths: Path[], parking: ParkingLot[], private cellSize = 40) {
+  constructor(paths: Path[], parking: ParkingLot[], private cellSize = 20) {
     paths.forEach((p, pathIdx) => {
       const halfW = PAVEMENT_HALF_W[p.kind];
+      const kindBit = PATH_KIND_BIT[p.kind];
       for (let segIdx = 0; segIdx < p.points.length - 1; segIdx++) {
         const [ax, ay] = p.points[segIdx], [bx, by] = p.points[segIdx + 1];
-        if (Math.hypot(bx - ax, by - ay) < 0.05) continue;
+        const dx = bx - ax, dy = by - ay;
+        const l2 = dx * dx + dy * dy;
+        if (l2 < 0.0025) continue;
         const idx = this.segs.length;
-        this.segs.push({ ax, ay, bx, by, halfW, kind: p.kind, pathIdx, segIdx });
+        this.segs.push({ ax, ay, bx, by, dx, dy, invL2: 1 / l2, halfW, kind: p.kind, kindBit, pathIdx, segIdx });
         const pad = halfW + 1.5;
         const minCx = this.cell(Math.min(ax, bx) - pad);
         const maxCx = this.cell(Math.max(ax, bx) + pad);
@@ -89,8 +118,10 @@ export class PavementIndex {
         const maxCy = this.cell(Math.max(ay, by) + pad);
         for (let cx = minCx; cx <= maxCx; cx++)
           for (let cy = minCy; cy <= maxCy; cy++) {
-            const key = `${cx},${cy}`;
-            (this.segCells.get(key) ?? this.segCells.set(key, []).get(key)!).push(idx);
+            const key = cellKey(cx, cy);
+            let bucket = this.segCells.get(key);
+            if (!bucket) { bucket = []; this.segCells.set(key, bucket); }
+            bucket.push(idx);
           }
       }
     });
@@ -101,42 +132,88 @@ export class PavementIndex {
       this.lots.push({ id: lot.id, footprint: lot.footprint, holes: lot.holes ?? [], box });
       for (let cx = this.cell(box.minX - 2); cx <= this.cell(box.maxX + 2); cx++)
         for (let cy = this.cell(box.minY - 2); cy <= this.cell(box.maxY + 2); cy++) {
-          const key = `${cx},${cy}`;
-          (this.lotCells.get(key) ?? this.lotCells.set(key, []).get(key)!).push(idx);
+          const key = cellKey(cx, cy);
+          let bucket = this.lotCells.get(key);
+          if (!bucket) { bucket = []; this.lotCells.set(key, bucket); }
+          bucket.push(idx);
         }
     }
+
+    this.segStamp = new Uint32Array(this.segs.length);
+    this.lotStamp = new Uint32Array(this.lots.length);
+  }
+
+  private nextStamp(): number {
+    this.stamp++;
+    if (this.stamp === 0xffffffff) {
+      this.segStamp.fill(0);
+      this.lotStamp.fill(0);
+      this.stamp = 1;
+    }
+    return this.stamp;
   }
 
   private cell(v: number): number {
     return Math.floor(v / this.cellSize);
   }
 
+  /** Fast coarse check: true if any road segment or parking lot overlaps the expanded bounding box. */
+  hasRoadOrLotInBox(minX: number, minY: number, maxX: number, maxY: number): boolean {
+    const minCx = this.cell(minX), maxCx = this.cell(maxX);
+    const minCy = this.cell(minY), maxCy = this.cell(maxY);
+    for (let cx = minCx; cx <= maxCx; cx++) {
+      for (let cy = minCy; cy <= maxCy; cy++) {
+        const key = cellKey(cx, cy);
+        const lotList = this.lotCells.get(key);
+        if (lotList) {
+          for (let k = 0; k < lotList.length; k++) {
+            const box = this.lots[lotList[k]].box;
+            if (box.maxX >= minX && box.minX <= maxX && box.maxY >= minY && box.minY <= maxY) return true;
+          }
+        }
+        const segList = this.segCells.get(key);
+        if (segList) {
+          for (let k = 0; k < segList.length; k++) {
+            const s = this.segs[segList[k]];
+            if ((s.kindBit & MASK_ANY_ROAD) === 0) continue;
+            const sMinX = (s.ax < s.bx ? s.ax : s.bx) - s.halfW;
+            const sMaxX = (s.ax > s.bx ? s.ax : s.bx) + s.halfW;
+            const sMinY = (s.ay < s.by ? s.ay : s.by) - s.halfW;
+            const sMaxY = (s.ay > s.by ? s.ay : s.by) + s.halfW;
+            if (sMaxX >= minX && sMinX <= maxX && sMaxY >= minY && sMinY <= maxY) return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
   /** True if `(x, y)` lies inside any parking lot (optionally excluding one lot ID). */
   inParking(x: number, y: number, excludeLotId?: string): boolean {
-    const list = this.lotCells.get(`${this.cell(x)},${this.cell(y)}`);
+    const list = this.lotCells.get(cellKey(this.cell(x), this.cell(y)));
     if (!list) return false;
-    for (const i of list) {
-      const lot = this.lots[i];
+    for (let k = 0; k < list.length; k++) {
+      const lot = this.lots[list[k]];
       if (excludeLotId && lot.id === excludeLotId) continue;
       if (x < lot.box.minX || x > lot.box.maxX || y < lot.box.minY || y > lot.box.maxY) continue;
-      if (pointInRing(x, y, lot.footprint) && !lot.holes.some((h) => pointInRing(x, y, h))) return true;
+      if (pointInRing(x, y, lot.footprint) && (lot.holes.length === 0 || !lot.holes.some((h) => pointInRing(x, y, h)))) return true;
     }
     return false;
   }
 
   /** True only if `(x, y)` lies at least `inset` m strictly inside a parking lot (lets roads tuck cleanly under lot edges with zero grass seam). */
   inParkingDeep(x: number, y: number, inset = 0.45): boolean {
-    const list = this.lotCells.get(`${this.cell(x)},${this.cell(y)}`);
+    const list = this.lotCells.get(cellKey(this.cell(x), this.cell(y)));
     if (!list) return false;
     const insetSq = inset * inset;
-    for (const i of list) {
-      const lot = this.lots[i];
+    for (let k = 0; k < list.length; k++) {
+      const lot = this.lots[list[k]];
       if (x < lot.box.minX + inset || x > lot.box.maxX - inset || y < lot.box.minY + inset || y > lot.box.maxY - inset) continue;
-      if (!pointInRing(x, y, lot.footprint) || lot.holes.some((h) => pointInRing(x, y, h))) continue;
+      if (!pointInRing(x, y, lot.footprint) || (lot.holes.length > 0 && lot.holes.some((h) => pointInRing(x, y, h)))) continue;
       let tooClose = false;
       const r = lot.footprint;
-      for (let k = 0; k < r.length; k++) {
-        const a = r[k], b = r[(k + 1) % r.length];
+      for (let e = 0; e < r.length; e++) {
+        const a = r[e], b = r[(e + 1) % r.length];
         if (distSqToSeg(x, y, a[0], a[1], b[0], b[1]) < insetSq) { tooClose = true; break; }
       }
       if (!tooClose) return true;
@@ -156,16 +233,112 @@ export class PavementIndex {
     skipPathIdx = -1,
     skipSegIdx = -1,
   ): boolean {
-    const list = this.segCells.get(`${this.cell(x)},${this.cell(y)}`);
+    const list = this.segCells.get(cellKey(this.cell(x), this.cell(y)));
     if (!list) return false;
-    for (const i of list) {
-      const s = this.segs[i];
+    for (let k = 0; k < list.length; k++) {
+      const s = this.segs[list[k]];
       if (!predicate(s.kind)) continue;
       if (s.pathIdx === skipPathIdx && Math.abs(s.segIdx - skipSegIdx) <= 1) continue;
       const r = s.halfW + margin;
-      if (distSqToSeg(x, y, s.ax, s.ay, s.bx, s.by) <= r * r) return true;
+      let t = ((x - s.ax) * s.dx + (y - s.ay) * s.dy) * s.invL2;
+      if (t < 0) t = 0; else if (t > 1) t = 1;
+      const ex = x - (s.ax + t * s.dx), ey = y - (s.ay + t * s.dy);
+      if (ex * ex + ey * ey <= r * r) return true;
     }
     return false;
+  }
+
+  /** Bitmask fast-path equivalent of `inPath` (zero predicate callback overhead). */
+  inPathMask(
+    x: number,
+    y: number,
+    kindMask: number,
+    margin = 0.0,
+    skipPathIdx = -1,
+    skipSegIdx = -1,
+  ): boolean {
+    const list = this.segCells.get(cellKey(this.cell(x), this.cell(y)));
+    if (!list) return false;
+    for (let k = 0; k < list.length; k++) {
+      const s = this.segs[list[k]];
+      if ((s.kindBit & kindMask) === 0) continue;
+      if (s.pathIdx === skipPathIdx && Math.abs(s.segIdx - skipSegIdx) <= 1) continue;
+      const r = s.halfW + margin;
+      let t = ((x - s.ax) * s.dx + (y - s.ay) * s.dy) * s.invL2;
+      if (t < 0) t = 0; else if (t > 1) t = 1;
+      const ex = x - (s.ax + t * s.dx), ey = y - (s.ay + t * s.dy);
+      if (ex * ex + ey * ey <= r * r) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Fast check: true if `(x, y)` is within `maxDist` of any path centerline matching `kindMask`.
+   */
+  withinPathCenterline(x: number, y: number, kindMask: number, maxDist: number): boolean {
+    const maxD2 = maxDist * maxDist;
+    const minCx = this.cell(x - maxDist), maxCx = this.cell(x + maxDist);
+    const minCy = this.cell(y - maxDist), maxCy = this.cell(y + maxDist);
+    const st = this.nextStamp();
+    for (let cx = minCx; cx <= maxCx; cx++) {
+      for (let cy = minCy; cy <= maxCy; cy++) {
+        const list = this.segCells.get(cellKey(cx, cy));
+        if (!list) continue;
+        for (let k = 0; k < list.length; k++) {
+          const i = list[k];
+          if (this.segStamp[i] === st) continue;
+          this.segStamp[i] = st;
+          const s = this.segs[i];
+          if ((s.kindBit & kindMask) === 0) continue;
+          let t = ((x - s.ax) * s.dx + (y - s.ay) * s.dy) * s.invL2;
+          if (t < 0) t = 0; else if (t > 1) t = 1;
+          const ex = x - (s.ax + t * s.dx), ey = y - (s.ay + t * s.dy);
+          if (ex * ex + ey * ey < maxD2) return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /** Bitmask fast-path equivalent of `nearestPath`. */
+  nearestPathMask(
+    x: number,
+    y: number,
+    kindMask: number,
+    maxDist: number,
+  ): { dist: number; cx: number; cy: number; halfW: number; kind: PathKind } | null {
+    const minCx = this.cell(x - maxDist), maxCx = this.cell(x + maxDist);
+    const minCy = this.cell(y - maxDist), maxCy = this.cell(y + maxDist);
+    let bestD2 = maxDist * maxDist;
+    let bestCx = 0, bestCy = 0, bestIdx = -1;
+    const st = this.nextStamp();
+    for (let cx = minCx; cx <= maxCx; cx++) {
+      for (let cy = minCy; cy <= maxCy; cy++) {
+        const list = this.segCells.get(cellKey(cx, cy));
+        if (!list) continue;
+        for (let k = 0; k < list.length; k++) {
+          const i = list[k];
+          if (this.segStamp[i] === st) continue;
+          this.segStamp[i] = st;
+          const s = this.segs[i];
+          if ((s.kindBit & kindMask) === 0) continue;
+          let t = ((x - s.ax) * s.dx + (y - s.ay) * s.dy) * s.invL2;
+          if (t < 0) t = 0; else if (t > 1) t = 1;
+          const px = s.ax + t * s.dx, py = s.ay + t * s.dy;
+          const ex = x - px, ey = y - py;
+          const d2 = ex * ex + ey * ey;
+          if (d2 < bestD2) {
+            bestD2 = d2;
+            bestCx = px;
+            bestCy = py;
+            bestIdx = i;
+          }
+        }
+      }
+    }
+    if (bestIdx < 0) return null;
+    const s = this.segs[bestIdx];
+    return { dist: Math.sqrt(bestD2), cx: bestCx, cy: bestCy, halfW: s.halfW, kind: s.kind };
   }
 
   /**
@@ -178,24 +351,38 @@ export class PavementIndex {
     predicate: (kind: PathKind) => boolean,
     maxDist: number,
   ): { dist: number; cx: number; cy: number; halfW: number; kind: PathKind } | null {
-    const r = Math.ceil(maxDist / this.cellSize);
+    const minCx = this.cell(x - maxDist), maxCx = this.cell(x + maxDist);
+    const minCy = this.cell(y - maxDist), maxCy = this.cell(y + maxDist);
     let bestD2 = maxDist * maxDist;
-    let best: { dist: number; cx: number; cy: number; halfW: number; kind: PathKind } | null = null;
-    const seen = new Set<number>();
-    for (let cx = this.cell(x) - r; cx <= this.cell(x) + r; cx++)
-      for (let cy = this.cell(y) - r; cy <= this.cell(y) + r; cy++)
-        for (const i of this.segCells.get(`${cx},${cy}`) ?? []) {
-          if (seen.has(i)) continue;
-          seen.add(i);
+    let bestCx = 0, bestCy = 0, bestIdx = -1;
+    const st = this.nextStamp();
+    for (let cx = minCx; cx <= maxCx; cx++) {
+      for (let cy = minCy; cy <= maxCy; cy++) {
+        const list = this.segCells.get(cellKey(cx, cy));
+        if (!list) continue;
+        for (let k = 0; k < list.length; k++) {
+          const i = list[k];
+          if (this.segStamp[i] === st) continue;
+          this.segStamp[i] = st;
           const s = this.segs[i];
           if (!predicate(s.kind)) continue;
-          const res = distSqToSegWithClosest(x, y, s.ax, s.ay, s.bx, s.by);
-          if (res.d2 < bestD2) {
-            bestD2 = res.d2;
-            best = { dist: Math.sqrt(res.d2), cx: res.cx, cy: res.cy, halfW: s.halfW, kind: s.kind };
+          let t = ((x - s.ax) * s.dx + (y - s.ay) * s.dy) * s.invL2;
+          if (t < 0) t = 0; else if (t > 1) t = 1;
+          const px = s.ax + t * s.dx, py = s.ay + t * s.dy;
+          const ex = x - px, ey = y - py;
+          const d2 = ex * ex + ey * ey;
+          if (d2 < bestD2) {
+            bestD2 = d2;
+            bestCx = px;
+            bestCy = py;
+            bestIdx = i;
           }
         }
-    return best;
+      }
+    }
+    if (bestIdx < 0) return null;
+    const s = this.segs[bestIdx];
+    return { dist: Math.sqrt(bestD2), cx: bestCx, cy: bestCy, halfW: s.halfW, kind: s.kind };
   }
 
   /**
@@ -207,31 +394,59 @@ export class PavementIndex {
     y: number,
     maxDist: number,
   ): { inside: boolean; dist: number; cx: number; cy: number } | null {
-    const r = Math.ceil(maxDist / this.cellSize);
+    const minCx = this.cell(x - maxDist), maxCx = this.cell(x + maxDist);
+    const minCy = this.cell(y - maxDist), maxCy = this.cell(y + maxDist);
     let bestD2 = maxDist * maxDist;
-    let best: { inside: boolean; dist: number; cx: number; cy: number } | null = null;
-    const seen = new Set<number>();
-    for (let cx = this.cell(x) - r; cx <= this.cell(x) + r; cx++)
-      for (let cy = this.cell(y) - r; cy <= this.cell(y) + r; cy++)
-        for (const i of this.lotCells.get(`${cx},${cy}`) ?? []) {
-          if (seen.has(i)) continue;
-          seen.add(i);
+    let bestInside = false;
+    let bestEdgeD2 = Infinity;
+    let bestCx = 0, bestCy = 0;
+    let found = false;
+    const st = this.nextStamp();
+    for (let cx = minCx; cx <= maxCx; cx++) {
+      for (let cy = minCy; cy <= maxCy; cy++) {
+        const list = this.lotCells.get(cellKey(cx, cy));
+        if (!list) continue;
+        for (let m = 0; m < list.length; m++) {
+          const i = list[m];
+          if (this.lotStamp[i] === st) continue;
+          this.lotStamp[i] = st;
           const lot = this.lots[i];
           if (x < lot.box.minX - maxDist || x > lot.box.maxX + maxDist || y < lot.box.minY - maxDist || y > lot.box.maxY + maxDist) continue;
-          const inside = pointInRing(x, y, lot.footprint) && !lot.holes.some((h) => pointInRing(x, y, h));
+          const inside =
+            x >= lot.box.minX && x <= lot.box.maxX && y >= lot.box.minY && y <= lot.box.maxY &&
+            pointInRing(x, y, lot.footprint) &&
+            (lot.holes.length === 0 || !lot.holes.some((h) => pointInRing(x, y, h)));
           const ring = lot.footprint;
           for (let k = 0; k < ring.length; k++) {
             const a = ring[k], b = ring[(k + 1) % ring.length];
-            const res = distSqToSegWithClosest(x, y, a[0], a[1], b[0], b[1]);
-            if (res.d2 < bestD2 || (inside && (!best || !best.inside || res.d2 < best.dist * best.dist))) {
-              if (inside || res.d2 < bestD2) {
-                if (!inside) bestD2 = res.d2;
-                best = { inside, dist: Math.sqrt(res.d2), cx: res.cx, cy: res.cy };
+            const dx = b[0] - a[0], dy = b[1] - a[1];
+            const l2 = dx * dx + dy * dy;
+            let t = l2 > 1e-8 ? ((x - a[0]) * dx + (y - a[1]) * dy) / l2 : 0;
+            if (t < 0) t = 0; else if (t > 1) t = 1;
+            const px = a[0] + t * dx, py = a[1] + t * dy;
+            const ex = x - px, ey = y - py;
+            const d2 = ex * ex + ey * ey;
+            if (inside) {
+              if (!found || !bestInside || d2 < bestEdgeD2) {
+                found = true;
+                bestInside = true;
+                bestEdgeD2 = d2;
+                bestCx = px;
+                bestCy = py;
               }
+            } else if (!bestInside && d2 < bestD2) {
+              found = true;
+              bestD2 = d2;
+              bestEdgeD2 = d2;
+              bestCx = px;
+              bestCy = py;
             }
           }
         }
-    return best;
+      }
+    }
+    if (!found) return null;
+    return { inside: bestInside, dist: Math.sqrt(bestEdgeD2), cx: bestCx, cy: bestCy };
   }
 }
 
@@ -395,14 +610,18 @@ export function connectParkingLotsToRoads(parking: ParkingLot[], paths: Path[]):
     }
   }
 
-  const swSegs: { ax: number; ay: number; bx: number; by: number }[] = [];
+  const swSegs: { ax: number; ay: number; bx: number; by: number; minX: number; maxX: number; minY: number; maxY: number }[] = [];
   for (const p of sidewalks) {
     for (let i = 0; i < p.points.length - 1; i++) {
-      swSegs.push({ ax: p.points[i][0], ay: p.points[i][1], bx: p.points[i + 1][0], by: p.points[i + 1][1] });
+      const ax = p.points[i][0], ay = p.points[i][1];
+      const bx = p.points[i + 1][0], by = p.points[i + 1][1];
+      swSegs.push({
+        ax, ay, bx, by,
+        minX: Math.min(ax, bx) - 2.0, maxX: Math.max(ax, bx) + 2.0,
+        minY: Math.min(ay, by) - 2.0, maxY: Math.max(ay, by) + 2.0,
+      });
     }
   }
-  const nearSidewalk = (x: number, y: number, r: number) =>
-    swSegs.some((s) => distSqToSeg(x, y, s.ax, s.ay, s.bx, s.by) < r * r);
 
   return parking.map((lot) => {
     const ring = lot.footprint;
@@ -413,6 +632,18 @@ export function connectParkingLotsToRoads(parking: ParkingLot[], paths: Path[]):
       (s) => s.maxX >= box.minX && s.minX <= box.maxX && s.maxY >= box.minY && s.minY <= box.maxY,
     );
     if (nearRoads.length === 0) return lot;
+    const nearSw = swSegs.filter(
+      (s) => s.maxX >= box.minX - 3.0 && s.minX <= box.maxX + 3.0 && s.maxY >= box.minY - 3.0 && s.minY <= box.maxY + 3.0,
+    );
+    const nearSidewalk = (x: number, y: number, r: number) => {
+      const r2 = r * r;
+      for (let k = 0; k < nearSw.length; k++) {
+        const s = nearSw[k];
+        if (x < s.minX || x > s.maxX || y < s.minY || y > s.maxY) continue;
+        if (distSqToSeg(x, y, s.ax, s.ay, s.bx, s.by) < r2) return true;
+      }
+      return false;
+    };
 
     const edgeOut = new Float64Array(n);
     const edgeOutX = new Float64Array(n);

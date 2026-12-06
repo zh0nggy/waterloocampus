@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import type { Building, ParkingLot, Path, Vec2, WorldData } from "@wc/shared";
-import { isAnyRoad, isWalkway, type PavementIndex } from "../pavement";
+import { isAnyRoad, isWalkway, MASK_ALL_PATHS, MASK_ANY_ROAD, type PavementIndex } from "../pavement";
 import { Terrain } from "../terrain";
 
 // University Shops Plaza (170 University Ave W) + 158 University Ave W corner strip OSM building IDs
@@ -383,15 +383,23 @@ function pointInRing(x: number, y: number, ring: Vec2[]): boolean {
   return inside;
 }
 
-function distToRing(x: number, y: number, ring: Vec2[]): number {
+function distSqToRing(x: number, y: number, ring: Vec2[]): number {
   let best = Infinity;
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    const [ax, ay] = ring[j], [bx, by] = ring[i];
-    const dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy;
-    const t = len2 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / len2)) : 0;
-    best = Math.min(best, Math.hypot(x - (ax + t * dx), y - (ay + t * dy)));
+    const a = ring[j], b = ring[i];
+    const ax = a[0], ay = a[1];
+    const dx = b[0] - ax, dy = b[1] - ay, len2 = dx * dx + dy * dy;
+    let t = len2 > 0 ? ((x - ax) * dx + (y - ay) * dy) / len2 : 0;
+    if (t < 0) t = 0; else if (t > 1) t = 1;
+    const ex = x - (ax + t * dx), ey = y - (ay + t * dy);
+    const d2 = ex * ex + ey * ey;
+    if (d2 < best) best = d2;
   }
   return best;
+}
+
+function distToRing(x: number, y: number, ring: Vec2[]): number {
+  return Math.sqrt(distSqToRing(x, y, ring));
 }
 
 function distToPolyline(x: number, y: number, pts: Vec2[]): number {
@@ -2054,7 +2062,7 @@ function addClippedLotCurb(
     if (len < 0.18) continue;
 
     const steps = Math.max(1, Math.ceil(len / 0.35));
-    const maxRun = terrain.isFlat ? steps : 2;
+    const maxRun = terrain.isFlat ? steps : 6;
     let runStart = -1;
     const lerpPt = (a: Vec2, b: Vec2, t: number): Vec2 => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
 
@@ -2073,7 +2081,7 @@ function addClippedLotCurb(
       const mo = lerpPt(ro0, ro1, tm);
       const cx = (mi[0] + mo[0]) * 0.5, cn = (mi[1] + mo[1]) * 0.5;
       // Open curbs ONLY for roads & adjacent parking lots — never cut curb gaps for sidewalks!
-      const blocked = pavement.inParking(cx, cn, lotId) || pavement.inPath(cx, cn, isAnyRoad, 0.05);
+      const blocked = pavement.inParking(cx, cn, lotId) || pavement.inPathMask(cx, cn, MASK_ANY_ROAD, 0.05);
       if (blocked) {
         flush(k);
       } else {
@@ -2435,37 +2443,103 @@ function buildPlazaGrass(
 ): THREE.InstancedMesh | null {
   const rand = rng(170511);
   const SPACING = 0.85;
-  const matrices: THREE.Matrix4[] = [];
-  const colors: THREE.Color[] = [];
   const base = new THREE.Color(0x7fa35a);
-  const tmp = new THREE.Object3D();
+  const tmpCol = new THREE.Color();
+
+  // Spatial grid of padded building & lot footprints so each grass cell only tests overlapping polygons.
+  type PadPoly = { ring: Vec2[]; minX: number; maxX: number; minY: number; maxY: number; padSq: number; checkInside: boolean };
+  const CELL = 16;
+  const gCols = Math.ceil((PLAZA_MAX_E - PLAZA_MIN_E + 2) / CELL) + 1;
+  const gRows = Math.ceil((PLAZA_MAX_N - PLAZA_MIN_N + 2) / CELL) + 1;
+  const grid: (PadPoly[] | null)[] = new Array(gCols * gRows).fill(null);
+
+  const insertPoly = (ring: Vec2[], pad: number, checkInside: boolean) => {
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (let i = 0; i < ring.length; i++) {
+      const x = ring[i][0], y = ring[i][1];
+      if (x < minX) minX = x; if (x > maxX) maxX = x;
+      if (y < minY) minY = y; if (y > maxY) maxY = y;
+    }
+    const item: PadPoly = {
+      ring,
+      minX: minX - pad, maxX: maxX + pad,
+      minY: minY - pad, maxY: maxY + pad,
+      padSq: pad * pad,
+      checkInside,
+    };
+    const c0 = Math.max(0, Math.floor((item.minX - PLAZA_MIN_E) / CELL));
+    const c1 = Math.min(gCols - 1, Math.floor((item.maxX - PLAZA_MIN_E) / CELL));
+    const r0 = Math.max(0, Math.floor((item.minY - PLAZA_MIN_N) / CELL));
+    const r1 = Math.min(gRows - 1, Math.floor((item.maxY - PLAZA_MIN_N) / CELL));
+    for (let r = r0; r <= r1; r++) {
+      for (let c = c0; c <= c1; c++) {
+        const idx = r * gCols + c;
+        let bucket = grid[idx];
+        if (!bucket) { bucket = []; grid[idx] = bucket; }
+        bucket.push(item);
+      }
+    }
+  };
+
+  for (const lot of plazaLots) insertPoly(lot.footprint, 0.45, false);
+  for (const b of nearBuildings) insertPoly(b.footprint, 2.55, true);
 
   const blocked = (e: number, n: number): boolean => {
     // Avoid double-density overlap with UWP's existing grass bbox (E >= 430 && N <= 180)
     if (e >= 430 && n <= 180) return true;
-    if (pavement.inPath(e, n, () => true, 0.40)) return true;
+    if (pavement.inPathMask(e, n, MASK_ALL_PATHS, 0.40)) return true;
     if (pavement.inParking(e, n)) return true;
-    for (const lot of plazaLots) if (distToRing(e, n, lot.footprint) < 0.45) return true;
-    for (const b of nearBuildings) {
-      if (pointInRing(e, n, b.footprint) || distToRing(e, n, b.footprint) < 2.55) return true;
+    const gc = Math.floor((e - PLAZA_MIN_E) / CELL);
+    const gr = Math.floor((n - PLAZA_MIN_N) / CELL);
+    if (gc >= 0 && gc < gCols && gr >= 0 && gr < gRows) {
+      const list = grid[gr * gCols + gc];
+      if (list) {
+        for (let i = 0; i < list.length; i++) {
+          const p = list[i];
+          if (e < p.minX || e > p.maxX || n < p.minY || n > p.maxY) continue;
+          if (p.checkInside && pointInRing(e, n, p.ring)) return true;
+          if (distSqToRing(e, n, p.ring) < p.padSq) return true;
+        }
+      }
     }
     return false;
   };
+
+  const maxTufts = Math.ceil((PLAZA_MAX_E - PLAZA_MIN_E) / SPACING) * Math.ceil((PLAZA_MAX_N - PLAZA_MIN_N) / SPACING);
+  const matBuf = new Float32Array(maxTufts * 16);
+  const colBuf = new Float32Array(maxTufts * 3);
+  let count = 0;
 
   for (let e = PLAZA_MIN_E; e < PLAZA_MAX_E; e += SPACING) {
     for (let n = PLAZA_MIN_N; n < PLAZA_MAX_N; n += SPACING) {
       const pe = e + rand() * SPACING, pn = n + rand() * SPACING;
       if (blocked(pe, pn)) continue;
       const s = 0.75 + rand() * 0.55;
-      tmp.position.set(pe, terrain.heightAt(pe, pn) - 0.02, -pn);
-      tmp.rotation.set(0, rand() * Math.PI, 0);
-      tmp.scale.set(s, s * (0.8 + rand() * 0.45), s);
-      tmp.updateMatrix();
-      matrices.push(tmp.matrix.clone());
-      colors.push(base.clone().offsetHSL((rand() - 0.5) * 0.04, (rand() - 0.5) * 0.1, (rand() - 0.5) * 0.12));
+      const rotY = rand() * Math.PI;
+      const sy = s * (0.8 + rand() * 0.45);
+      const y = terrain.heightAt(pe, pn) - 0.02;
+      const cosR = Math.cos(rotY), sinR = Math.sin(rotY);
+
+      const mOff = count * 16;
+      matBuf[mOff] = cosR * s;
+      matBuf[mOff + 2] = -sinR * s;
+      matBuf[mOff + 5] = sy;
+      matBuf[mOff + 8] = sinR * s;
+      matBuf[mOff + 10] = cosR * s;
+      matBuf[mOff + 12] = pe;
+      matBuf[mOff + 13] = y;
+      matBuf[mOff + 14] = -pn;
+      matBuf[mOff + 15] = 1;
+
+      tmpCol.copy(base).offsetHSL((rand() - 0.5) * 0.04, (rand() - 0.5) * 0.1, (rand() - 0.5) * 0.12);
+      const cOff = count * 3;
+      colBuf[cOff] = tmpCol.r;
+      colBuf[cOff + 1] = tmpCol.g;
+      colBuf[cOff + 2] = tmpCol.b;
+      count++;
     }
   }
-  if (matrices.length === 0) return null;
+  if (count === 0) return null;
 
   const pos: number[] = [];
   const col: number[] = [];
@@ -2486,13 +2560,11 @@ function buildPlazaGrass(
   for (let i = 0; i < nrm.count; i++) nrm.setXYZ(i, 0, 1, 0);
 
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 });
-  const mesh = new THREE.InstancedMesh(geo, mat, matrices.length);
-  for (let i = 0; i < matrices.length; i++) {
-    mesh.setMatrixAt(i, matrices[i]);
-    mesh.setColorAt(i, colors[i]);
-  }
+  const mesh = new THREE.InstancedMesh(geo, mat, count);
+  (mesh.instanceMatrix.array as Float32Array).set(matBuf.subarray(0, count * 16));
+  mesh.instanceColor = new THREE.InstancedBufferAttribute(colBuf.slice(0, count * 3), 3);
   mesh.instanceMatrix.needsUpdate = true;
-  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  mesh.instanceColor.needsUpdate = true;
   mesh.name = "plaza-grass";
   mesh.receiveShadow = true;
   mesh.castShadow = false;

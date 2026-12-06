@@ -6,9 +6,28 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #b9d3e8; fon
 #coords { font-size: 12px; opacity: .8; margin-top: 4px; font-variant-numeric: tabular-nums; }
 #overlay { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
   background: rgba(20, 24, 40, .55); cursor: pointer; text-align: center; }
+#overlay.loading { cursor: progress; }
 #overlay.hidden { display: none; }
 #overlay h1 { margin: 0 0 8px; font-size: 44px; letter-spacing: .5px; color: #ffd54f; }
-#overlay .keys { opacity: .8; font-size: 14px; }
+#overlay #status { margin: 8px 0 10px; min-height: 22px; font-size: 15px; }
+#overlay .keys { opacity: .8; font-size: 14px; max-width: 90vw; }
+#loading-wrap { display: flex; align-items: center; gap: 10px; width: min(360px, 78vw); margin: 10px 0 2px;
+  max-height: 28px; opacity: 1; transition: opacity 280ms ease, max-height 280ms ease, margin 280ms ease; }
+#loading-wrap.done { opacity: 0; max-height: 0; margin: 0; overflow: hidden; pointer-events: none; }
+#loading-bar { flex: 1; height: 10px; border-radius: 999px; background: rgba(255, 255, 255, .18);
+  border: 1px solid rgba(255, 255, 255, .16); box-shadow: inset 0 1px 3px rgba(0, 0, 0, .35); overflow: hidden; }
+#loading-fill { height: 100%; width: 0%; border-radius: 999px;
+  background: linear-gradient(90deg, #f0b429, #ffd54f, #ffe885, #ffd54f); background-size: 200% 100%;
+  box-shadow: 0 0 12px rgba(255, 213, 79, .45); transition: width 150ms ease-out;
+  animation: loading-shimmer 1.4s linear infinite; }
+#loading-wrap.done #loading-fill { animation: none; }
+#loading-wrap.error #loading-fill { animation: none; background: #ef5350; box-shadow: 0 0 10px rgba(239, 83, 80, .5); }
+#loading-pct { min-width: 38px; text-align: right; font-size: 13px; font-weight: 600;
+  font-variant-numeric: tabular-nums; color: #ffd54f; text-shadow: 0 1px 2px rgba(0, 0, 0, .5); }
+@keyframes loading-shimmer {
+  from { background-position: 200% 0; }
+  to { background-position: 0% 0; }
+}
 #attribution { position: fixed; right: 8px; bottom: 6px; font-size: 11px; opacity: .85; }
 #attribution a { color: #fff; }
 #minimap { position: fixed; top: 16px; right: 16px; width: 170px; height: 170px; border-radius: 50%;
