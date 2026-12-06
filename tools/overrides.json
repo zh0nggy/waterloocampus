@@ -195,6 +195,19 @@
       "name": "Waterloo Memorial Recreation Complex",
       "kind": "athletic",
       "height": 12.0
+    },
+    {
+      "match": { "id": "w67691550" },
+      "name": "200 Shakespeare",
+      "kind": "residence",
+      "height": 33.5,
+      "levels": 10
+    },
+    {
+      "match": { "id": "w760113242" },
+      "name": "Beechwood Park Clubhouse",
+      "kind": "athletic",
+      "height": 4.8
     }
   ]
 }

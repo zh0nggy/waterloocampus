@@ -9,6 +9,7 @@ import {
   makeEastBuckets,
   pointInRing,
 } from "./eastShared";
+import { isInWestmountSouth } from "./westmountSouth";
 
 /**
  * Built-areas Streetscape & Transit Furniture across ALL 9 currently built districts:
@@ -45,6 +46,8 @@ function inBuiltAreas(e: number, n: number, pad = 12): boolean {
     const [x0, x1, y0, y1] = BUILT_BOXES[i];
     if (e >= x0 - pad && e <= x1 + pad && n >= y0 - pad && n <= y1 + pad) return true;
   }
+  // Westmount South / Beechwood (strictly south of Westmount Rd N & west of University Ave W, plus Westmount Rd N corridor)
+  if (isInWestmountSouth(e, n, -Math.max(24, pad))) return true;
   return false;
 }
 
@@ -104,6 +107,7 @@ const SIGNALIZED_INTERSECTIONS: SignalizedIntersectionSpec[] = [
   { e: 914.9, n: 358.3, streetA: "UNIVERSITY AVE W", streetB: "ALBERT ST", dirA: [0.89, 0.45], dirB: [-0.46, 0.89], note: "Google Maps 2026" },
   { e: 312.0, n: -201.0, streetA: "UNIVERSITY AVE W", streetB: "SEAGRAM DR", dirA: [0.34, 0.94], dirB: [0.91, -0.41], note: "tIsrjhM05wQEZx3Bqz-P5A 2025-05" },
   { e: 133.3, n: -691.0, streetA: "UNIVERSITY AVE W", streetB: "WESTMOUNT RD N", dirA: [0.34, 0.94], dirB: [0.80, -0.60], note: "mOKgLFeaQIh5szafhoZQbw 2025-05" },
+  { e: -187.0, n: -521.0, streetA: "WESTMOUNT RD N", streetB: "LONGFELLOW DR", dirA: [0.83, -0.56], dirB: [0.70, 0.71], note: "ZZouhcHio2BB3sGLqa_XxA 2025-07" },
   { e: 247.3, n: 716.6, streetA: "COLUMBIA ST W", streetB: "PHILLIP ST", dirA: [0.89, 0.45], dirB: [-0.45, 0.89], note: "wUO9Jfw0iGjfxg5sDJgb6A 2025-05" },
   { e: 432.9, n: 807.3, streetA: "COLUMBIA ST W", streetB: "LESTER ST", dirA: [0.89, 0.45], dirB: [-0.45, 0.89], note: "kZVkqP4IHZo6FXJtJp-8Pw 2025-05" },
   { e: 370.9, n: 488.4, streetA: "PHILLIP ST", streetB: "TRANSIT PLAZA RD", dirA: [-0.46, 0.89], dirB: [0.88, 0.47], note: "tsXAp4fR5bYCZcwZWHLaWg 2025-05" },
@@ -132,6 +136,25 @@ const LOCAL_INTERSECTIONS: LocalIntersectionSpec[] = [
   { e: 525.0, n: -658.0, mainStreet: "FATHER DAVID BAUER DR", minorStreet: "WATERLOO PARK DR", mainDir: [0.89, 0.45], minorDir: [-0.45, 0.89], stopSigns: true },
   { e: 735.0, n: -612.0, mainStreet: "FATHER DAVID BAUER DR", minorStreet: "WMRC ENTRY", mainDir: [0.98, 0.18], minorDir: [-0.22, 0.97], stopSigns: true },
   { e: 87.3, n: 338.5, mainStreet: "RING RD", minorStreet: "TRANSIT PLAZA RD", mainDir: [-0.56, 0.83], minorDir: [0.88, 0.47], stopSigns: true },
+  // Westmount South / Beechwood intersections (verified on May-July 2025 Street View & Google Maps Roadmap)
+  { e: -470.4, n: -220.9, mainStreet: "WESTMOUNT RD N", minorStreet: "THE LIONS GATE", mainDir: [0.74, -0.67], minorDir: [-0.67, -0.74], stopSigns: true },
+  { e: -713.0, n: -153.0, mainStreet: "WESTMOUNT RD N", minorStreet: "OLD POST RD", mainDir: [-0.98, -0.21], minorDir: [-0.18, 0.98], stopSigns: true },
+  { e: -678.0, n: -314.2, mainStreet: "THE LIONS GATE", minorStreet: "LIONS CT", mainDir: [-0.90, -0.44], minorDir: [0.47, -0.89], stopSigns: true },
+  { e: -598.6, n: -507.0, mainStreet: "SHAKESPEARE DR", minorStreet: "LONGFELLOW DR", mainDir: [-0.90, -0.44], minorDir: [0.51, -0.86], stopSigns: true },
+  { e: -399.3, n: -593.5, mainStreet: "LONGFELLOW DR", minorStreet: "MOHAWK AVE", mainDir: [0.92, -0.38], minorDir: [-0.48, -0.87], stopSigns: true },
+  { e: -288.9, n: -597.5, mainStreet: "LONGFELLOW DR", minorStreet: "TENNYSON PL", mainDir: [0.90, 0.44], minorDir: [-0.35, 0.94], stopSigns: true },
+  { e: -233.9, n: -565.5, mainStreet: "LONGFELLOW DR", minorStreet: "IROQUOIS PL", mainDir: [0.74, 0.68], minorDir: [-0.72, 0.69], stopSigns: true },
+  { e: -185.5, n: -611.7, mainStreet: "IROQUOIS PL", minorStreet: "ALGONQUIN DR", mainDir: [-0.72, 0.69], minorDir: [0.53, 0.85], stopSigns: true },
+  { e: -274.3, n: -703.8, mainStreet: "ALGONQUIN DR", minorStreet: "APACHE DR", mainDir: [0.91, 0.41], minorDir: [0.19, -0.98], stopSigns: true },
+  { e: -730.4, n: -666.6, mainStreet: "SHAKESPEARE DR", minorStreet: "MOHAWK AVE", mainDir: [0.21, -0.98], minorDir: [-0.97, -0.25], stopSigns: true },
+  { e: -722.6, n: -703.2, mainStreet: "SHAKESPEARE DR", minorStreet: "BROWNING PL", mainDir: [0.30, -0.95], minorDir: [-0.96, -0.28], stopSigns: true },
+  { e: -834.8, n: -288.2, mainStreet: "OLD POST RD", minorStreet: "ACADEMY CRES", mainDir: [0.78, 0.63], minorDir: [-0.72, 0.70], stopSigns: true },
+  { e: -893.9, n: -353.8, mainStreet: "OLD POST RD", minorStreet: "ACADEMY CRES", mainDir: [0.49, 0.87], minorDir: [0.94, -0.34], stopSigns: true },
+  { e: -919.1, n: -411.1, mainStreet: "OLD POST RD", minorStreet: "POST HORN PL", mainDir: [0.40, 0.92], minorDir: [0.91, -0.41], stopSigns: true },
+  { e: -1015.2, n: -409.9, mainStreet: "OLD POST RD", minorStreet: "OLD POST CROSSING", mainDir: [0.93, -0.38], minorDir: [-0.40, -0.92], stopSigns: true },
+  { e: -1045.0, n: -526.6, mainStreet: "CRAIGLEITH DR", minorStreet: "OLD POST CROSSING", mainDir: [-1.00, 0.02], minorDir: [-0.14, -0.99], stopSigns: true },
+  { e: -980.0, n: -594.3, mainStreet: "CRAIGLEITH DR", minorStreet: "COMBERMERE CRES", mainDir: [-0.61, 0.79], minorDir: [0.79, 0.62], stopSigns: true },
+  { e: -951.4, n: -691.6, mainStreet: "CRAIGLEITH DR", minorStreet: "COMBERMERE CRES", mainDir: [-0.16, 0.99], minorDir: [-0.98, -0.21], stopSigns: true },
 ];
 
 /**
@@ -871,7 +894,7 @@ export function buildStreetscape(
     ];
     for (const c of corners) {
       let placed = false;
-      for (const rad of [8.2, 9.6, 11.2, 12.8, 14.5]) {
+      for (const rad of [8.2, 9.6, 11.2, 12.8, 14.5, 16.2, 18.0, 19.8]) {
         const pe = ix.e + (ix.dirA[0] * c.signA + ix.dirB[0] * c.signB) * rad;
         const pn = ix.n + (ix.dirA[1] * c.signA + ix.dirB[1] * c.signB) * rad;
         if (!isPoleClear(pe, pn, 0.55, 0.35) || tooCloseToPole(pe, pn, 4.5)) continue;
