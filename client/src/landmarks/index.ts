@@ -4,6 +4,7 @@ import type { PavementIndex } from "../pavement";
 import { Terrain } from "../terrain";
 import { buildEngineeringLandmarks } from "./engineering";
 import { buildPlazaLandmarks } from "./plaza";
+import { buildTerminusLandmarks } from "./terminus";
 import { buildUWPLandmarks } from "./uwp";
 
 export interface LandmarkBuildResult {
@@ -49,6 +50,11 @@ export function buildLandmarks(
   for (const id of eng.handledIds) handledIds.add(id);
   for (const key of eng.handledPartKeys) handledPartKeys.add(key);
   for (const id of eng.handledParkingIds) handledParkingIds.add(id);
+
+  const terminus = buildTerminusLandmarks(world, parking, pavement, terrain, lotHeights, maxAnisotropy);
+  group.add(terminus.group);
+  for (const id of terminus.handledIds) handledIds.add(id);
+  for (const id of terminus.handledParkingIds) handledParkingIds.add(id);
 
   return { group, handledIds, handledPartKeys, handledParkingIds };
 }

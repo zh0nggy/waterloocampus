@@ -1473,8 +1473,9 @@ function buildEngGrass(
     // Avoid double-density overlap with Plaza's grass bbox (E >= 262 && N <= 294 where Plaza retail sits)
     if (e >= 262 && n <= 232) return true;
     if (e >= 370 && n <= 265) return true;
-    // Skip E7 south concrete plaza
+    // Skip E7 south concrete plaza & AVRIL west concrete garage apron / south threshold
     if (e >= 278 && e <= 328 && n >= 210 && n <= 244) return true;
+    if (e >= 246 && e <= 284 && n >= 378) return true;
     if (pavement.inPathMask(e, n, MASK_ALL_PATHS, 0.45)) return true;
     if (pavement.inParking(e, n)) return true;
     for (const lot of lots) {

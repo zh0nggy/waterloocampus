@@ -170,6 +170,8 @@ def parse_height(tags: dict[str, str], default: float = DEFAULT_HEIGHT) -> tuple
     levels = parse_levels(tags)
     if levels is not None:
         return max(3.0, levels * LEVEL_HEIGHT + 1.0), True
+    if tags.get("building") == "roof":
+        return 4.6, False
     return default, False
 
 
@@ -188,6 +190,8 @@ def parse_min_height(tags: dict[str, str]) -> float:
             pass
     if tags.get("building") == "bridge" or tags.get("bridge") in ("yes", "covered", "enclosed"):
         return DEFAULT_BRIDGE_MIN_HEIGHT
+    if tags.get("building") == "roof":
+        return 3.4
     return 0.0
 
 
@@ -591,12 +595,13 @@ def build_world(data: dict[str, Any]) -> dict[str, Any]:
             kind = classify(merged_tags)
             name = merged_tags.get("name") or merged_tags.get("short_name") or merged_tags.get("ref")
 
+            min_span = 1.0 if merged_tags.get("building") == "roof" else 2.5
             for i, (outer, holes) in enumerate(polys):
                 b: dict[str, Any] = {
                     "id": osm_key + (f"-{i}" if i else ""),
                     "name": name,
                     "kind": kind,
-                    "height": round(max(height, min_height + 2.5), 1),
+                    "height": round(max(height, min_height + min_span), 1),
                     "footprint": outer,
                 }
                 if min_height > 0:
@@ -639,9 +644,17 @@ def build_world(data: dict[str, Any]) -> dict[str, Any]:
             elif hw in ("tertiary", "residential", "unclassified"):
                 kind = "road"
             elif hw == "service":
-                kind = "service"
+                kind = "road" if tags.get("bus") == "designated" else "service"
             elif hw == "cycleway":
-                kind = "cycleway"
+                kind = (
+                    "crossing"
+                    if (
+                        tags.get("cycleway") == "crossing"
+                        or tags.get("path") == "crossing"
+                        or tags.get("footway") == "crossing"
+                    )
+                    else "cycleway"
+                )
             elif fw_sub == "crossing":
                 kind = "crossing"
             elif fw_sub == "sidewalk":
@@ -784,6 +797,38 @@ def build_world(data: dict[str, Any]) -> dict[str, Any]:
 
     # 5. Apply curated Waterloo overrides.
     n_overrides = apply_overrides(buildings)
+
+    # 6. Chain contiguous Transit Plaza Road segments into one continuous mitered polyline
+    #    so slight segment bends never open butt-cap green seams across the road asphalt.
+    tpr_segs = [p["points"] for p in paths if p.get("name") == "Transit Plaza Road" and p.get("kind") == "road"]
+    if len(tpr_segs) > 1:
+        other_paths = [p for p in paths if not (p.get("name") == "Transit Plaza Road" and p.get("kind") == "road")]
+        remaining = [list(seg) for seg in tpr_segs]
+        merged_tpr: list[list[list[float]]] = []
+        while remaining:
+            chain = remaining.pop(0)
+            changed = True
+            while changed:
+                changed = False
+                for idx in range(len(remaining)):
+                    seg = remaining[idx]
+                    if chain[-1] == seg[0]:
+                        chain.extend(seg[1:])
+                    elif chain[-1] == seg[-1]:
+                        chain.extend(reversed(seg[:-1]))
+                    elif chain[0] == seg[-1]:
+                        chain = seg[:-1] + chain
+                    elif chain[0] == seg[0]:
+                        chain = list(reversed(seg[1:])) + chain
+                    else:
+                        continue
+                    remaining.pop(idx)
+                    changed = True
+                    break
+            merged_tpr.append(chain)
+        for chain in merged_tpr:
+            other_paths.append({"kind": "road", "name": "Transit Plaza Road", "points": chain})
+        paths = other_paths
 
     return {
         "origin": {"lat": ORIGIN[0], "lon": ORIGIN[1]},
