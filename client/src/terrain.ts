@@ -299,14 +299,14 @@ export class Terrain {
   /**
    * Exact height (metres relative to origin) on the triangulated ground mesh at `(east, north)`.
    * Uses the same SW->NE diagonal split as `buildGroundGroup()` for zero chord mismatch.
-   * Outside the LiDAR bounds, returns the feathered `borderY` elevation seamlessly.
+   * Outside the bounds, returns the height at the nearest edge point.
    */
   heightAt(east: number, north: number): number {
     if (this.isFlat) return 0;
     const m = this.meta;
-    if (east <= m.minE || east >= m.maxE || north <= m.minN || north >= m.maxN) {
-      return m.borderY;
-    }
+    // Clamp to the map edge so geometry that overhangs the border (roads, water) stays at edge height.
+    if (east < m.minE) east = m.minE; else if (east > m.maxE) east = m.maxE;
+    if (north < m.minN) north = m.minN; else if (north > m.maxN) north = m.maxN;
 
     const u = (east - m.minE) * this.invSpanE;
     const v = (north - m.minN) * this.invSpanN;
@@ -744,7 +744,8 @@ export class Terrain {
     // Snapshot heights prior to water carving so creeks and bridges can sample bank elevations accurately.
     const rawH = new Float32Array(this.heights);
     const preCarveHeightAt = (east: number, north: number): number => {
-      if (east <= m.minE || east >= m.maxE || north <= m.minN || north >= m.maxN) return m.borderY;
+      if (east < m.minE) east = m.minE; else if (east > m.maxE) east = m.maxE;
+      if (north < m.minN) north = m.minN; else if (north > m.maxN) north = m.maxN;
       const u = (east - m.minE) * invSpanE;
       const v = (north - m.minN) * invSpanN;
       const c0 = Math.min(cols - 2, Math.max(0, Math.floor(u)));
