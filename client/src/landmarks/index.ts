@@ -8,6 +8,7 @@ import { buildLesterColumbiaLandmarks } from "./lesterColumbia";
 import { buildPhillipCorridorLandmarks } from "./phillipCorridor";
 import { buildPlazaLandmarks } from "./plaza";
 import { buildSeagramSouthLandmarks } from "./seagramSouth";
+import { buildStreetscape } from "./streetscape";
 import { buildTerminusLandmarks } from "./terminus";
 import { buildUWPLandmarks } from "./uwp";
 import { buildWaterlooParkSouthLandmarks } from "./waterlooParkSouth";
@@ -87,6 +88,10 @@ export function buildLandmarks(
   group.add(wps.group);
   for (const id of wps.handledIds) handledIds.add(id);
   for (const id of wps.handledParkingIds) handledParkingIds.add(id);
+
+  // Road streetlights, Waterloo street signs, Ontario traffic signals, all 18 roadside GRT bus stops,
+  // and both ION LRT stations across all 9 built districts.
+  group.add(buildStreetscape(world, parking, pavement, terrain, maxAnisotropy));
 
   return { group, handledIds, handledPartKeys, handledParkingIds };
 }

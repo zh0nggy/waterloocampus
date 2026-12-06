@@ -2552,6 +2552,8 @@ function buildUWPGrass(
   for (const b of nearBuildings) insertPoly(b.footprint, 0.7, true);
 
   const blocked = (e: number, n: number): boolean => {
+    // Stay strictly north of Seagram Dr so UWP grass never leaks onto Waterloo Park Baseball Diamond 4
+    if (n < -140 + (e - 670) * 0.74) return true;
     if (pavement.inPathMask(e, n, MASK_ALL_PATHS, 0.35)) return true;
     if (pavement.inParking(e, n)) return true;
     const gc = Math.floor((e - UWP_MIN_E) / CELL);

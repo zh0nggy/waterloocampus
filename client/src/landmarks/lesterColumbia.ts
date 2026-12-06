@@ -6,11 +6,13 @@ import {
   buildDistrictEntrances,
   buildDistrictGrass,
   buildEastParkingLots,
+  buildGasStationCanopy,
   buildRoadLampposts,
   buildStyledBuilding,
   buildSurveyedTrees,
   finalizeEastBuckets,
   makeEastBuckets,
+  orientedRectRing,
   type SurveyedTree,
 } from "./eastShared";
 
@@ -46,6 +48,22 @@ const LC_PARKING_IDS = new Set<string>([
 ]);
 
 const LC_MIN_E = 240, LC_MAX_E = 935, LC_MIN_N = 195, LC_MAX_N = 875;
+
+/**
+ * Unmapped-in-OSM 6-storey student residence NE of Batavia Place cul-de-sac,
+ * confirmed on Google Maps satellite (`07_lesterColumbia_sat_overlay.png`) and
+ * May 2025 Street View (`Bsj-BtAtUwL00c4sEaqiRA`).
+ */
+const BATAVIA_UNMAPPED_RESIDENCE = {
+  e: 646.0,
+  n: 744.0,
+  lenU: 52.0,
+  widV: 22.0,
+  yaw: 0.45, // ~26° CCW from East matching Columbia St W / Batavia Pl alignment
+  floors: 6,
+  height: 21.5,
+  note: "Google Maps satellite 2026 + pano Bsj-BtAtUwL00c4sEaqiRA 2025-05",
+};
 
 /** Street-View-surveyed trees across Lester, Sunview, Hickory, Hemlock, Albert, and Columbia. */
 const LC_TREES: SurveyedTree[] = [
@@ -208,6 +226,28 @@ export function buildLesterColumbiaLandmarks(
       continue;
     }
 
+    if (b.id === "w133938883") {
+      // Shell Gas Station open fuel canopy at Columbia St W & Phillip St (pano wUO9Jfw0iGjfxg5sDJgb6A 2025-05)
+      buildGasStationCanopy(b.footprint, buckets, terrain, "shell");
+      continue;
+    }
+
+    if (b.id === "w133938882" || b.id === "w133938885") {
+      // Shell convenience store & car wash (1-storey white precast with yellow/red accent trim)
+      buildStyledBuilding(b.footprint, b.holes ?? [], {
+        wallBucket: "panel",
+        wallColor: 0xe6e4de,
+        accentColor: 0xf2c629,
+        trimColor: 0xd42b24,
+        glassColor: 0x364856,
+        roofColor: 0x74767a,
+        floors: 1,
+        height: 4.5,
+        windowStyle: "retail",
+      }, buckets, terrain);
+      continue;
+    }
+
     if (b.id === "w767464772") {
       // U-Haul Neighborhood Dealer — 1-storey light precast with orange fascia
       buildStyledBuilding(b.footprint, b.holes ?? [], {
@@ -283,8 +323,29 @@ export function buildLesterColumbiaLandmarks(
     }
   }
 
-  // Verified OSM entrances & walkway-terminating doorways
-  buildDistrictEntrances(districtBuildings, world, buckets, terrain, neighborRings);
+  // Unmapped-in-OSM 6-storey Batavia Place student residence (satellite 2026 + pano Bsj-BtAtUwL00c4sEaqiRA 2025-05)
+  const bataviaRing = orientedRectRing(
+    BATAVIA_UNMAPPED_RESIDENCE.e,
+    BATAVIA_UNMAPPED_RESIDENCE.n,
+    BATAVIA_UNMAPPED_RESIDENCE.lenU,
+    BATAVIA_UNMAPPED_RESIDENCE.widV,
+    BATAVIA_UNMAPPED_RESIDENCE.yaw,
+  );
+  buildStyledBuilding(bataviaRing, [], {
+    wallBucket: "panel",
+    wallColor: 0x9ea2a6,
+    accentColor: 0x3b4148,
+    trimColor: 0xc87b44,
+    glassColor: 0x3a5262,
+    roofColor: 0x64686e,
+    floors: BATAVIA_UNMAPPED_RESIDENCE.floors,
+    height: BATAVIA_UNMAPPED_RESIDENCE.height,
+    windowStyle: "retail",
+    balconies: true,
+  }, buckets, terrain);
+
+  // Verified OSM entrances & walkway-terminating doorways (skip open fuel canopy)
+  buildDistrictEntrances(districtBuildings.filter((b) => b.id !== "w133938883"), world, buckets, terrain, neighborRings);
 
   // All 22 parking lots in Lester-Columbia
   const lcLots = parking.filter((l) => handledParkingIds.has(l.id));

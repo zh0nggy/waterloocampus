@@ -11,6 +11,7 @@ import {
   buildDistrictEntrances,
   buildDistrictGrass,
   buildEastParkingLots,
+  buildGasStationCanopy,
   buildRoadLampposts,
   buildStyledBuilding,
   buildSurveyedTrees,
@@ -297,6 +298,28 @@ export function buildPhillipCorridorLandmarks(
       continue;
     }
 
+    if (b.id === "w143670688") {
+      // Esso Gas Station open fuel canopy at SE corner of Columbia St W & Phillip St (pano wUO9Jfw0iGjfxg5sDJgb6A 2025-05)
+      buildGasStationCanopy(b.footprint, buckets, terrain, "esso");
+      continue;
+    }
+
+    if (b.id === "w143670689") {
+      // Tim Hortons / Esso retail building (1-storey warm cream/tan brick with dark brown cornice & red accent)
+      buildStyledBuilding(b.footprint, b.holes ?? [], {
+        wallBucket: "brick",
+        wallColor: 0xb69c84,
+        accentColor: 0x8e2824,
+        trimColor: 0x4c3a30,
+        glassColor: 0x384b5c,
+        roofColor: 0x6a6c70,
+        floors: 1,
+        height: 4.8,
+        windowStyle: "retail",
+      }, buckets, terrain);
+      continue;
+    }
+
     if (WCRI_BRICK_BLOCKS.has(b.id)) {
       // WCRI A1-A4 — 4-storey warm brown-red brick residences
       buildStyledBuilding(b.footprint, b.holes ?? [], {
@@ -400,8 +423,8 @@ export function buildPhillipCorridorLandmarks(
     }
   }
 
-  // Verified OSM entrances & walkway-terminating doorways
-  buildDistrictEntrances(districtBuildings, world, buckets, terrain, neighborRings);
+  // Verified OSM entrances & walkway-terminating doorways (skip open Esso canopy)
+  buildDistrictEntrances(districtBuildings.filter((b) => b.id !== "w143670688"), world, buckets, terrain, neighborRings);
 
   // All 26 parking lots in Phillip Corridor & East Plaza
   const pcLots = parking.filter((l) => handledParkingIds.has(l.id));

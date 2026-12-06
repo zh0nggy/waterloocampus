@@ -920,8 +920,17 @@ function pushMiterBar(
   let gr1 = terrain.heightAt(right1[0], right1[1]);
   const midE = (left0[0] + right0[0] + left1[0] + right1[0]) * 0.25;
   const midN = (left0[1] + right0[1] + left1[1] + right1[1]) * 0.25;
-  const midSag = terrain.heightAt(midE, midN) - (gl0 + gr0 + gl1 + gr1) * 0.25;
-  if (midSag > 0.002) { gl0 += midSag; gr0 += midSag; gl1 += midSag; gr1 += midSag; }
+  const q1E = (left0[0] + right0[0]) * 0.375 + (left1[0] + right1[0]) * 0.125;
+  const q1N = (left0[1] + right0[1]) * 0.375 + (left1[1] + right1[1]) * 0.125;
+  const q3E = (left0[0] + right0[0]) * 0.125 + (left1[0] + right1[0]) * 0.375;
+  const q3N = (left0[1] + right0[1]) * 0.125 + (left1[1] + right1[1]) * 0.375;
+  const avgY = (gl0 + gr0 + gl1 + gr1) * 0.25;
+  const sag = Math.max(
+    terrain.heightAt(midE, midN) - avgY,
+    terrain.heightAt(q1E, q1N) - ((gl0 + gr0) * 0.375 + (gl1 + gr1) * 0.125),
+    terrain.heightAt(q3E, q3N) - ((gl0 + gr0) * 0.125 + (gl1 + gr1) * 0.375),
+  );
+  if (sag > 0.001) { gl0 += sag; gr0 += sag; gl1 += sag; gr1 += sag; }
 
   const l0x = left0[0], l0z = -left0[1];
   const r0x = right0[0], r0z = -right0[1];
@@ -984,10 +993,13 @@ function pushMiterStripe(
     const bx = r0x + drx * t0, by = r0y + dry * t0;
     const cx = r0x + drx * t1, cy = r0y + dry * t1;
     const dx = l0x + dlx * t1, dy = l0y + dly * t1;
-    const ya = terrain.heightAt(ax, ay) + yOff;
-    const yb = terrain.heightAt(bx, by) + yOff;
-    const yc = terrain.heightAt(cx, cy) + yOff;
-    const yd = terrain.heightAt(dx, dy) + yOff;
+    let ya = terrain.heightAt(ax, ay) + yOff;
+    let yb = terrain.heightAt(bx, by) + yOff;
+    let yc = terrain.heightAt(cx, cy) + yOff;
+    let yd = terrain.heightAt(dx, dy) + yOff;
+    const mx = (ax + bx + cx + dx) * 0.25, my = (ay + by + cy + dy) * 0.25;
+    const sag = terrain.heightAt(mx, my) + yOff - (ya + yb + yc + yd) * 0.25;
+    if (sag > 0.001) { ya += sag; yb += sag; yc += sag; yd += sag; }
     acc.pushFlatQuadXYZ(ax, ya, -ay, bx, yb, -by, cx, yc, -cy, dx, yd, -dy, cr, cg, cb);
   };
 

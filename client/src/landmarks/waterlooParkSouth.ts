@@ -13,6 +13,7 @@ import {
   buildDistrictEntrances,
   buildDistrictGrass,
   buildEastParkingLots,
+  buildGasStationCanopy,
   buildRoadLampposts,
   buildStyledBuilding,
   buildSurveyedTrees,
@@ -20,6 +21,7 @@ import {
   finalizeEastBuckets,
   makeEastBuckets,
   offsetRing,
+  orientedRectRing,
   ringCentroid,
   ringTerrainRange,
   type EastBuckets,
@@ -1140,7 +1142,99 @@ function buildWaterlooParkFeatures(buckets: EastBuckets, terrain: Terrain): void
   buckets.trim.prism(netB[0], netB[1], yNB, yNB + 2.45, 0.06, 0.06, 6, fencePostCol);
   addBeam3D(buckets.paint, [netA[0], yNA + 2.38, -netA[1]], [netB[0], yNB + 2.38, -netB[1]], 0.06, 0.10, chalkCol);
 
-  // 4. Limestone armour-stone boulders along Waterloo Park south park drive
+  // 4. Waterloo Park West Basketball Court (visible on Google Maps satellite E=780..812, N=-504..-478)
+  const bCourtCol = new THREE.Color(0xc4c7ca);
+  const bCx = 796.0, bCn = -492.0, bYaw = 0.56;
+  const bc = Math.cos(bYaw), bs = Math.sin(bYaw);
+  const bSteps = 6;
+  for (let ix = 0; ix < bSteps; ix++) {
+    for (let iz = 0; iz < bSteps; iz++) {
+      const x0 = -13.5 + (ix / bSteps) * 27.0, x1 = -13.5 + ((ix + 1) / bSteps) * 27.0;
+      const z0 = -7.5 + (iz / bSteps) * 15.0, z1 = -7.5 + ((iz + 1) / bSteps) * 15.0;
+      const toEN = (lx: number, lz: number): Vec2 => [bCx + lx * bc - lz * bs, bCn + lx * bs + lz * bc];
+      const q00 = toEN(x0, z0), q10 = toEN(x1, z0), q11 = toEN(x1, z1), q01 = toEN(x0, z1);
+      buckets.roof.quad(
+        [q00[0], terrain.heightAt(q00[0], q00[1]) + 0.14, -q00[1]],
+        [q10[0], terrain.heightAt(q10[0], q10[1]) + 0.14, -q10[1]],
+        [q11[0], terrain.heightAt(q11[0], q11[1]) + 0.14, -q11[1]],
+        [q01[0], terrain.heightAt(q01[0], q01[1]) + 0.14, -q01[1]],
+        bCourtCol,
+      );
+    }
+  }
+  // Twin basketball hoop poles & white backboards at court ends
+  for (const s of [-1, 1]) {
+    const he = bCx + s * 12.2 * bc, hn = bCn + s * 12.2 * bs;
+    const hy = terrain.heightAt(he, hn);
+    buckets.trim.prism(he, hn, hy - 0.1, hy + 3.45, 0.08, 0.08, 6, fencePostCol);
+    const be = bCx + s * 11.4 * bc, bn = bCn + s * 11.4 * bs;
+    buckets.panel.box(be, hy + 3.35, -bn, 0.08, 1.05, 1.75, bYaw, chalkCol, 1, 1);
+    buckets.trim.box(bCx + s * 11.0 * bc, hy + 3.05, -(bCn + s * 11.0 * bs), 0.48, 0.05, 0.48, bYaw, new THREE.Color(0xd84e24));
+  }
+
+  // 5. Waterloo Park Soccer Field #1 (twin painted grass pitches & white goal frames, satellite 11_waterlooParkSouth_S)
+  const sYaw = 0.34;
+  const sc = Math.cos(sYaw), ss = Math.sin(sYaw);
+  const paintLine = (cx: number, cn: number, lx0: number, lz0: number, lx1: number, lz1: number) => {
+    const segs = 28;
+    const dxL = lx1 - lx0, dzL = lz1 - lz0;
+    const lenL = Math.hypot(dxL, dzL);
+    if (lenL < 0.2) return;
+    const nxL = (-dzL / lenL) * 0.08, nzL = (dxL / lenL) * 0.08;
+    const toEN = (ax: number, az: number): Vec2 => [cx + ax * sc - az * ss, cn + ax * ss + az * sc];
+    for (let k = 0; k < segs; k++) {
+      const f0 = k / segs, f1 = (k + 1) / segs;
+      const ax = lx0 + dxL * f0, az = lz0 + dzL * f0;
+      const bx = lx0 + dxL * f1, bz = lz0 + dzL * f1;
+      const a0 = toEN(ax - nxL, az - nzL), b0 = toEN(ax + nxL, az + nzL);
+      const b1 = toEN(bx + nxL, bz + nzL), a1 = toEN(bx - nxL, bz - nzL);
+      let y0 = terrain.heightAt(a0[0], a0[1]) + 0.15;
+      let y1 = terrain.heightAt(b0[0], b0[1]) + 0.15;
+      let y2 = terrain.heightAt(b1[0], b1[1]) + 0.15;
+      let y3 = terrain.heightAt(a1[0], a1[1]) + 0.15;
+      const m = toEN((ax + bx) * 0.5, (az + bz) * 0.5);
+      const sag = terrain.heightAt(m[0], m[1]) + 0.15 - (y0 + y1 + y2 + y3) * 0.25;
+      if (sag > 0.001) { y0 += sag; y1 += sag; y2 += sag; y3 += sag; }
+      buckets.paint.quad([a0[0], y0, -a0[1]], [b0[0], y1, -b0[1]], [b1[0], y2, -b1[1]], [a1[0], y3, -a1[1]], chalkCol);
+    }
+  };
+  for (const [sCx, sCn] of [[358.0, -522.0], [372.0, -558.0]] as Vec2[]) {
+    const hw = 30.0, hd = 16.5;
+    paintLine(sCx, sCn, -hw, -hd, hw, -hd);
+    paintLine(sCx, sCn, -hw, hd, hw, hd);
+    paintLine(sCx, sCn, -hw, -hd, -hw, hd);
+    paintLine(sCx, sCn, hw, -hd, hw, hd);
+    paintLine(sCx, sCn, 0, -hd, 0, hd);
+    // White aluminum soccer goal frames at each end
+    for (const s of [-1, 1]) {
+      const gA: Vec2 = [sCx + s * hw * sc - (-2.8) * ss, sCn + s * hw * ss + (-2.8) * sc];
+      const gB: Vec2 = [sCx + s * hw * sc - (2.8) * ss, sCn + s * hw * ss + (2.8) * sc];
+      const yA = terrain.heightAt(gA[0], gA[1]), yB = terrain.heightAt(gB[0], gB[1]);
+      buckets.trim.prism(gA[0], gA[1], yA - 0.1, yA + 2.25, 0.06, 0.06, 6, chalkCol);
+      buckets.trim.prism(gB[0], gB[1], yB - 0.1, yB + 2.25, 0.06, 0.06, 6, chalkCol);
+      addBeam3D(buckets.trim, [gA[0], yA + 2.25, -gA[1]], [gB[0], yB + 2.25, -gB[1]], 0.10, 0.10, chalkCol);
+    }
+  }
+
+  // 6. Unmapped-in-OSM Shell Gas Station & Open Fuel Canopy at Westmount Rd N & Father David Bauer Dr
+  // Verified on Google Maps satellite (11_waterlooParkSouth_S_sat_overlay.png) & July 2025 Street View (3NxYQ-MwmBx_i_z09rOKbg)
+  const shellYaw = 0.64;
+  const shellStoreRing = orientedRectRing(341.0, -804.0, 18.0, 10.5, shellYaw);
+  buildStyledBuilding(shellStoreRing, [], {
+    wallBucket: "panel",
+    wallColor: 0xeae8e2,
+    accentColor: 0xf2c629,
+    trimColor: 0xd42b24,
+    glassColor: 0x364856,
+    roofColor: 0x76787c,
+    floors: 1,
+    height: 4.2,
+    windowStyle: "retail",
+  }, buckets, terrain);
+  const shellCanopyRing = orientedRectRing(323.5, -818.0, 15.0, 9.2, shellYaw);
+  buildGasStationCanopy(shellCanopyRing, buckets, terrain, "shell");
+
+  // 7. Limestone armour-stone boulders along Waterloo Park south park drive
   const boulderCol = new THREE.Color(0xaba69c);
   for (let i = 0; i < WP_ARMOUR_BOULDERS.length; i++) {
     const [be, bn] = WP_ARMOUR_BOULDERS[i];
@@ -1369,6 +1463,8 @@ export function buildWaterlooParkSouthLandmarks(
   const kindByCode: ("broad" | "pine" | "spruce")[] = ["broad", "pine", "spruce"];
   const inBaseballOrVolleyball = (e: number, n: number): boolean => {
     if (Math.hypot(e - 762.0, n - (-488.0)) < 15.0) return true;
+    if (Math.hypot(e - 796.0, n - (-492.0)) < 17.0) return true; // Basketball court
+    if (Math.hypot(e - 332.0, n - (-811.0)) < 24.0) return true; // Shell gas station forecourt
     for (const dm of WP_BASEBALL_DIAMONDS) {
       const dx = e - dm.homeE, dn = n - dm.homeN;
       const r = Math.hypot(dx, dn);

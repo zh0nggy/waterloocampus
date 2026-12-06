@@ -44,6 +44,24 @@ const SS_PARKING_IDS = new Set<string>([
 
 const SS_MIN_E = 455, SS_MAX_E = 935, SS_MIN_N = -305, SS_MAX_N = 195;
 
+/**
+ * Waterloo Park Baseball Diamonds 3 & 4 (south of KW Granite Club, east of ION LRT),
+ * measured directly from Google Maps satellite (`08_seagramSouth_sat_overlay.png`) and
+ * floodlight poles confirmed in May 2025 Street View (`a0PMHxZgMF31Xlv-8Jo28g`).
+ */
+const SS_BASEBALL_DIAMONDS: {
+  homeE: number;
+  homeN: number;
+  dirE: number;
+  dirN: number;
+  infieldR: number;
+  outfieldR: number;
+  note: string;
+}[] = [
+  { homeE: 896.0, homeN: -96.0, dirE: -0.52, dirN: -0.854, infieldR: 30.0, outfieldR: 62.0, note: "Waterloo Park Baseball Diamond 4 (north, satellite z17 2026)" },
+  { homeE: 836.0, homeN: -222.0, dirE: 0.14, dirN: 0.990, infieldR: 31.0, outfieldR: 66.0, note: "Waterloo Park Baseball Diamond 3 (south, satellite z17 2026)" },
+];
+
 /** Street-View-surveyed trees along University Ave W south side, Albert St, and Seagram Dr. */
 const SS_TREES: SurveyedTree[] = [
   // WCRI Hammar University Ave W front lawn (pano jQVZb3II5wy4WUaNtLbNzQ 2025-05)
@@ -273,6 +291,76 @@ export function buildSeagramSouthLandmarks(
   // Verified OSM entrances & walkway-terminating doorways
   buildDistrictEntrances(districtBuildings, world, buckets, terrain, neighborRings);
 
+  // Waterloo Park Baseball Diamonds 3 & 4 (clay infields, groomed grass outfields, foul lines, backstops, floodlights)
+  const dirtCol = new THREE.Color(0xc8a982);
+  const turfCol = new THREE.Color(0x558443);
+  const chalkCol = new THREE.Color(0xf0efe8);
+  const poleCol = new THREE.Color(0x565c62);
+  const lampHeadCol = new THREE.Color(0xdce2e8);
+  const fencePostCol = new THREE.Color(0x3a4046);
+  for (const dm of SS_BASEBALL_DIAMONDS) {
+    const yawC = Math.atan2(dm.dirN, dm.dirE);
+    const polarPt = (r: number, dAng: number): Vec2 => [
+      dm.homeE + Math.cos(yawC + dAng) * r,
+      dm.homeN + Math.sin(yawC + dAng) * r,
+    ];
+    const emitSector = (r0: number, r1: number, angHalf: number, col: THREE.Color, yOff: number, radSteps: number, angSteps: number) => {
+      for (let ir = 0; ir < radSteps; ir++) {
+        const ra = r0 + ((r1 - r0) * ir) / radSteps;
+        const rb = r0 + ((r1 - r0) * (ir + 1)) / radSteps;
+        for (let ia = 0; ia < angSteps; ia++) {
+          const a0 = -angHalf + ((2 * angHalf) * ia) / angSteps;
+          const a1 = -angHalf + ((2 * angHalf) * (ia + 1)) / angSteps;
+          const p00 = polarPt(ra, a0), p10 = polarPt(rb, a0);
+          const p11 = polarPt(rb, a1), p01 = polarPt(ra, a1);
+          buckets.roof.quad(
+            [p00[0], terrain.heightAt(p00[0], p00[1]) + yOff, -p00[1]],
+            [p10[0], terrain.heightAt(p10[0], p10[1]) + yOff, -p10[1]],
+            [p11[0], terrain.heightAt(p11[0], p11[1]) + yOff, -p11[1]],
+            [p01[0], terrain.heightAt(p01[0], p01[1]) + yOff, -p01[1]],
+            col,
+          );
+        }
+      }
+    };
+    emitSector(0.4, dm.infieldR, Math.PI * 0.255, dirtCol, 0.14, 10, 14);
+    emitSector(dm.infieldR - 0.5, dm.outfieldR, Math.PI * 0.25, turfCol, 0.11, 10, 16);
+    // Home plate dirt circle & terrain-draped foul chalk lines (hugging sloped terrain with zero dips)
+    for (const side of [-1, 1]) {
+      const steps = 28;
+      const lineAng = yawC + side * Math.PI * 0.248;
+      const px = -Math.sin(lineAng) * 0.08, pn = Math.cos(lineAng) * 0.08;
+      for (let k = 0; k < steps; k++) {
+        const ra = (dm.outfieldR * k) / steps, rb = (dm.outfieldR * (k + 1)) / steps;
+        const p0 = polarPt(ra, side * Math.PI * 0.248), p1 = polarPt(rb, side * Math.PI * 0.248);
+        const a0: Vec2 = [p0[0] - px, p0[1] - pn], b0: Vec2 = [p0[0] + px, p0[1] + pn];
+        const b1: Vec2 = [p1[0] + px, p1[1] + pn], a1: Vec2 = [p1[0] - px, p1[1] - pn];
+        let y0 = terrain.heightAt(a0[0], a0[1]) + 0.17;
+        let y1 = terrain.heightAt(b0[0], b0[1]) + 0.17;
+        let y2 = terrain.heightAt(b1[0], b1[1]) + 0.17;
+        let y3 = terrain.heightAt(a1[0], a1[1]) + 0.17;
+        const mx = (p0[0] + p1[0]) * 0.5, mn = (p0[1] + p1[1]) * 0.5;
+        const sag = terrain.heightAt(mx, mn) + 0.17 - (y0 + y1 + y2 + y3) * 0.25;
+        if (sag > 0.001) { y0 += sag; y1 += sag; y2 += sag; y3 += sag; }
+        buckets.paint.quad([a0[0], y0, -a0[1]], [b0[0], y1, -b0[1]], [b1[0], y2, -b1[1]], [a1[0], y3, -a1[1]], chalkCol);
+      }
+    }
+    // Curved backstop fence behind home plate
+    for (let k = 0; k <= 6; k++) {
+      const ang = Math.PI + (-0.52 + (k / 6) * 1.04);
+      const [pe, pn] = polarPt(6.5, ang);
+      const py = terrain.heightAt(pe, pn);
+      buckets.trim.prism(pe, pn, py - 0.2, py + 4.4, 0.08, 0.08, 5, fencePostCol);
+    }
+    // 4 tall stadium floodlight poles (visible in May 2025 Street View a0PMHxZgMF31Xlv-8Jo28g)
+    for (const [rPole, angPole] of [[14, -1.05], [14, 1.05], [dm.outfieldR + 2.5, -0.38], [dm.outfieldR + 2.5, 0.38]] as [number, number][]) {
+      const [pe, pn] = polarPt(rPole, angPole);
+      const py = terrain.heightAt(pe, pn);
+      buckets.trim.prism(pe, pn, py - 0.4, py + 16.0, 0.20, 0.11, 6, poleCol);
+      buckets.panel.box(pe, py + 16.1, -pn, 2.5, 0.65, 0.38, yawC, lampHeadCol, 2, 1);
+    }
+  }
+
   // All 21 parking lots in Seagram South
   const ssLots = parking.filter((l) => handledParkingIds.has(l.id));
   buildEastParkingLots(ssLots, buckets, pavement, terrain, nearBuildings, 640511, 0.36);
@@ -296,6 +384,13 @@ export function buildSeagramSouthLandmarks(
     (e, n) => {
       // Skip UWP's already-grassed territory (E < 790 && N in [-105, 145])
       if (e < 795 && n > -105 && n < 145) return true;
+      // Clear of Waterloo Park Baseball Diamonds 3 & 4
+      for (const dm of SS_BASEBALL_DIAMONDS) {
+        const dx = e - dm.homeE, dn = n - dm.homeN;
+        const r = Math.hypot(dx, dn);
+        if (r < 14.0) return true;
+        if (r <= dm.outfieldR + 5.0 && (dx * dm.dirE + dn * dm.dirN) / Math.max(r, 1e-4) >= 0.55) return true;
+      }
       return false;
     },
   );

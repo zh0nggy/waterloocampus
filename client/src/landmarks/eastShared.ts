@@ -1496,3 +1496,99 @@ export function buildDistrictGrass(
   mesh.frustumCulled = false;
   return mesh;
 }
+
+/** Build a CCW rectangular Vec2 ring centered at (ce, cn) with dimensions (lenU x widV) rotated by yaw (rad CCW from East). */
+export function orientedRectRing(ce: number, cn: number, lenU: number, widV: number, yaw: number): Vec2[] {
+  const c = Math.cos(yaw), s = Math.sin(yaw);
+  const hu = lenU * 0.5, hv = widV * 0.5;
+  return [
+    [ce - hu * c + hv * s, cn - hu * s - hv * c],
+    [ce + hu * c + hv * s, cn + hu * s - hv * c],
+    [ce + hu * c - hv * s, cn + hu * s + hv * c],
+    [ce - hu * c - hv * s, cn - hu * s + hv * c],
+  ];
+}
+
+/**
+ * Build an open-roof gas station fuel canopy (verified on Street View for Shell & Esso at
+ * Columbia/Phillip and Shell at Westmount/FDB): white soffit, steel support piers, brand fascia
+ * (primary + lower stripe), recessed LED canopy lights, and concrete fuel pump islands.
+ */
+export function buildGasStationCanopy(
+  footprint: Vec2[],
+  buckets: EastBuckets,
+  terrain: Terrain,
+  brand: "shell" | "esso",
+): void {
+  const ccw = ensureCCW(footprint);
+  const { minY, maxY } = ringTerrainRange(ccw, terrain);
+  const baseY = maxY + 0.04;
+  const clearY = baseY + 4.45;
+  const topY = clearY + 0.92;
+
+  const fasciaMain = new THREE.Color(brand === "shell" ? 0xf2c629 : 0xc82c2c);
+  const fasciaStripe = new THREE.Color(brand === "shell" ? 0xd42b24 : 0xedeff2);
+  const roofCol = new THREE.Color(0xc8ccd0);
+  const soffitCol = new THREE.Color(0xeaecef);
+  const colCol = new THREE.Color(brand === "shell" ? 0xd8dce0 : 0xc82c2c);
+  const islandCol = new THREE.Color(0x9a9ea4);
+  const pumpCol = new THREE.Color(brand === "shell" ? 0xf0c224 : 0xc42828);
+  const pumpBodyCol = new THREE.Color(0xe6e8ec);
+  const ledCol = new THREE.Color(0xfff8e8);
+
+  // Canopy roof fascia (two horizontal brand color bands) + top cap + bright white soffit underside
+  addRingWalls(buckets.panel, ccw, clearY + 0.24, topY, fasciaMain, 6, 1);
+  addRingWalls(buckets.trim, ccw, clearY, clearY + 0.24, fasciaStripe, 6, 1);
+  addFlatCap(buckets.roof, ccw, topY, roofCol, [], true, 6);
+  addFlatCap(buckets.panel, ccw, clearY, soffitCol, [], false, 6);
+
+  // Compute oriented axes of canopy for evenly spaced piers & pump islands
+  let bestLen = 0, ux = 1, un = 0;
+  for (let i = 0; i < ccw.length; i++) {
+    const a = ccw[i], b = ccw[(i + 1) % ccw.length];
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (len > bestLen) {
+      bestLen = len;
+      ux = (b[0] - a[0]) / len;
+      un = (b[1] - a[1]) / len;
+    }
+  }
+  const vx = -un, vn = ux;
+  const [ce, cn] = ringCentroid(ccw);
+  let uMin = Infinity, uMax = -Infinity, vMin = Infinity, vMax = -Infinity;
+  for (const [e, n] of ccw) {
+    const u = (e - ce) * ux + (n - cn) * un;
+    const v = (e - ce) * vx + (n - cn) * vn;
+    if (u < uMin) uMin = u;
+    if (u > uMax) uMax = u;
+    if (v < vMin) vMin = v;
+    if (v > vMax) vMax = v;
+  }
+  const uSpan = uMax - uMin, vSpan = vMax - vMin;
+  const yaw = Math.atan2(un, ux);
+  const nIslands = Math.max(2, Math.min(4, Math.round(uSpan / 5.5)));
+
+  for (let i = 0; i < nIslands; i++) {
+    const f = (i + 0.5) / nIslands;
+    const u = uMin + uSpan * (0.12 + f * 0.76);
+    const v = (vMin + vMax) * 0.5;
+    const ie = ce + u * ux + v * vx;
+    const inN = cn + u * un + v * vn;
+    const gY = Math.min(minY, terrain.heightAt(ie, inN));
+
+    // Steel canopy support column at island center
+    buckets.trim.box(ie, (gY + clearY) * 0.5, -inN, 0.44, clearY - gY + 0.3, 0.44, yaw, colCol, 1, 2);
+    // Raised concrete pump island
+    const islLen = Math.min(4.8, Math.max(2.6, vSpan * 0.52));
+    buckets.panel.box(ie, gY + 0.14, -inN, 1.05, 0.28, islLen, yaw, islandCol, 1, 2);
+    // Twin fuel dispenser pumps flanking the column
+    for (const s of [-1, 1]) {
+      const pe = ie + vx * (s * Math.min(1.55, islLen * 0.34));
+      const pn = inN + vn * (s * Math.min(1.55, islLen * 0.34));
+      buckets.panel.box(pe, gY + 0.92, -pn, 0.72, 1.45, 0.54, yaw, pumpBodyCol, 1, 1);
+      buckets.trim.box(pe, gY + 1.72, -pn, 0.78, 0.26, 0.58, yaw, pumpCol, 1, 1);
+    }
+    // Recessed bright canopy soffit LED panel
+    buckets.glow.box(ie, clearY - 0.03, -inN, 1.1, 0.04, 1.1, yaw, ledCol);
+  }
+}
