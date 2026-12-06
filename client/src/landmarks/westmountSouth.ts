@@ -1041,9 +1041,15 @@ export function buildWestmountSouthLandmarks(
   buildBeechwood2Pool(buckets, terrain);
   buildParkAndBoulevardFeatures(buckets, terrain, pavement);
 
-  // Entrances on OSM-connected buildings (200 Shakespeare exit & Resurrection College main entry)
+  // Entrances on OSM-connected buildings (Resurrection College main entry + 200 Shakespeare west exit;
+  // skip 200 Shakespeare's main entrance at (22.8, -733.9) which already has its bespoke brick vestibule)
   const entranceBldgs = districtBuildings.filter((b) => b.id === "w43250613" || b.id === "w67691550");
-  buildDistrictEntrances(entranceBldgs, world, buckets, terrain, neighborRings);
+  const filteredWorld: WorldData = {
+    ...world,
+    entrances: (world.entrances ?? []).filter((ent) => Math.hypot(ent.pos[0] - 22.8, ent.pos[1] - -733.9) > 3.0),
+    paths: world.paths.filter((p) => !p.points.some(([pe, pn]) => Math.hypot(pe - 22.8, pn - -733.9) < 2.0)),
+  };
+  buildDistrictEntrances(entranceBldgs, filteredWorld, buckets, terrain, neighborRings);
 
   // All 5 parking lots on flat horizontal pads with continuous curbs, 90-deg stall lines & SAT-separated cars
   const wmsLots = parking.filter((l) => WMS_PARKING_IDS.has(l.id));
@@ -1061,6 +1067,10 @@ export function buildWestmountSouthLandmarks(
     }
     // Resurrection College community garden beds
     if (e >= RESURRECTION_GARDEN_BEDS.minE - 2 && e <= RESURRECTION_GARDEN_BEDS.maxE + 2 && n >= RESURRECTION_GARDEN_BEDS.minN - 2 && n <= RESURRECTION_GARDEN_BEDS.maxN + 2) {
+      return true;
+    }
+    // Keep Westmount Rd N & Longfellow Dr SE traffic signal & overhead green sign unobstructed
+    if (Math.hypot(e - -186.0, n - -542.0) < 9.0) {
       return true;
     }
     return false;

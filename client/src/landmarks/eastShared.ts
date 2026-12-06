@@ -1261,7 +1261,7 @@ export function addTree(buckets: EastBuckets, e: number, n: number, y: number, k
   if (kind === "spruce" || kind === "pine") {
     const trunkH = kind === "pine" ? h * 0.45 : h * 0.22;
     const trunkR = Math.max(0.11, h * 0.022);
-    buckets.trim.prism(e, n, y - 0.15, y + trunkH + 0.5, trunkR * 1.2, trunkR * 0.75, 7, trunkCol, false);
+    buckets.trim.prism(e, n, y - 0.55, y + trunkH + 0.5, trunkR * 1.25, trunkR * 0.75, 7, trunkCol, false);
     const col = new THREE.Color(kind === "pine" ? 0x3b6036 : 0x345834);
     const tiers = 4;
     const baseY = y + trunkH;
@@ -1281,7 +1281,7 @@ export function addTree(buckets: EastBuckets, e: number, n: number, y: number, k
   if (kind === "columnar") {
     const trunkH = h * 0.24;
     const trunkR = Math.max(0.09, h * 0.018);
-    buckets.trim.prism(e, n, y - 0.15, y + trunkH, trunkR * 1.2, trunkR * 0.8, 7, trunkCol, false);
+    buckets.trim.prism(e, n, y - 0.55, y + trunkH, trunkR * 1.25, trunkR * 0.8, 7, trunkCol, false);
     const col = new THREE.Color(0x557e3e);
     const r = h * 0.14;
     buckets.foliage.prism(e, n, y + trunkH * 0.85, y + h * 0.78, r * 0.75, r, 8, col, false);
@@ -1291,7 +1291,7 @@ export function addTree(buckets: EastBuckets, e: number, n: number, y: number, k
 
   const trunkH = kind === "young" ? h * 0.38 : h * 0.36;
   const trunkR = Math.max(0.09, h * 0.021);
-  buckets.trim.prism(e, n, y - 0.15, y + trunkH, trunkR * 1.25, trunkR * 0.78, 7, trunkCol, false);
+  buckets.trim.prism(e, n, y - 0.55, y + trunkH, trunkR * 1.3, trunkR * 0.78, 7, trunkCol, false);
 
   const greenBase = kind === "young" ? new THREE.Color(0x6b944e) : new THREE.Color(0x5a8242);
   const crownR = kind === "young" ? h * 0.30 : h * 0.35;
