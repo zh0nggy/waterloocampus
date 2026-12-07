@@ -12,6 +12,7 @@ import {
 import { isInColleges } from "./colleges";
 import { isInColumbiaNorth } from "./columbiaNorth";
 import { isInWestmountSouth } from "./westmountSouth";
+import { isInWestResidences } from "./westResidences";
 
 /**
  * Built-areas Streetscape & Transit Furniture across ALL 9 currently built districts:
@@ -54,6 +55,8 @@ function inBuiltAreas(e: number, n: number, pad = 12): boolean {
   if (isInColumbiaNorth(e, n, -Math.max(24, pad))) return true;
   // University Colleges District, Health Services, Minota Hagey Residence & Laurel Creek Green Belt
   if (isInColleges(e, n, -Math.max(24, pad))) return true;
+  // West Residences & Federation Hall (REV, MKV, V1, Tutor's Houses, Federation Hall & Laurel Creek green belts)
+  if (isInWestResidences(e, n, -Math.max(24, pad))) return true;
   return false;
 }
 
@@ -105,6 +108,8 @@ const GRT_BUS_STOPS: GrtBusStopSpec[] = [
   { id: "1127", e: -445, n: 792, routes: "13 31", shelter: false, note: "Hagey & Frank Tompa SB (02_center_cif_fields_road + XPNto5O0mNSrmH7HDtIIBQ 2025-05)" },
   // University Colleges / Ring Rd West corridor
   { id: "1128", e: -52, n: -303, routes: "9 13 30", shelter: false, note: "Ring Rd @ EV3 / Colleges EB (04_east_mhr_creek_roadmap + Cvsx3CokuHoshC7JxFoerQ 2025-05)" },
+  // West Residences / Federation Hall corridor
+  { id: "1129", e: -401, n: 244, routes: "9 13 30", shelter: true, note: "Ring Rd @ Federation Hall / Villages Rd (04_fedhall_north_roadmap + 6pvF7cO2Shs3C6mpudGoIA 2025-05)" },
 ];
 
 /** Signalized major intersections verified on May-July 2025 Street View. */
@@ -182,6 +187,10 @@ const LOCAL_INTERSECTIONS: LocalIntersectionSpec[] = [
   // University Colleges / Westmount Rd N & Ring Rd South intersections (May 2025 Street View & Google Maps Roadmap)
   { e: -516.0, n: -178.0, mainStreet: "WESTMOUNT RD N", minorStreet: "UW CAMPUS LN", mainDir: [0.86, -0.51], minorDir: [0.82, 0.57], stopSigns: true },
   { e: 116.0, n: -536.0, mainStreet: "RING RD", minorStreet: "MINOTA HAGEY DR", mainDir: [0.88, -0.47], minorDir: [-0.94, -0.34], stopSigns: true },
+  // West Residences & Federation Hall intersections (exact world.json road junctions, May 2025 Street View & Roadmap)
+  { e: -410.6, n: 234.4, mainStreet: "RING RD", minorStreet: "VILLAGES RD", mainDir: [0.06, 1.00], minorDir: [-0.90, 0.44], stopSigns: true },
+  { e: -827.5, n: 122.0, mainStreet: "VILLAGES RD", minorStreet: "REV RD", mainDir: [0.89, 0.45], minorDir: [-0.14, -0.99], stopSigns: true },
+  { e: -736.9, n: 165.7, mainStreet: "VILLAGES RD", minorStreet: "W CULDESAC", mainDir: [0.89, 0.45], minorDir: [0.46, -0.89], stopSigns: true },
 ];
 
 /**

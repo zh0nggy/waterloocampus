@@ -1144,11 +1144,15 @@ function buildPaths(paths: Path[], pavement: PavementIndex, terrain: Terrain): T
         continue;
       }
       // 4 Colleges Laurel Creek bridges: (-187,45), (-136,-30), (-118,-243), (-30,-519)
+      // plus REV enclosed glazed footbridge over Laurel Creek: (-877.9, -74.5)
+      const cxBridge = (p.points[0][0] + p.points[p.points.length - 1][0]) * 0.5;
+      const cyBridge = (p.points[0][1] + p.points[p.points.length - 1][1]) * 0.5;
       if (
         Math.hypot(mid[0] - -187.2, mid[1] - 45.5) < 10 ||
         Math.hypot(mid[0] - -136.3, mid[1] - -29.6) < 10 ||
         Math.hypot(mid[0] - -118.1, mid[1] - -243.2) < 10 ||
-        Math.hypot(mid[0] - -29.8, mid[1] - -519.1) < 10
+        Math.hypot(mid[0] - -29.8, mid[1] - -519.1) < 10 ||
+        Math.hypot(cxBridge - -877.9, cyBridge - -74.5) < 12
       ) {
         continue;
       }
@@ -1188,6 +1192,91 @@ function buildPaths(paths: Path[], pavement: PavementIndex, terrain: Terrain): T
       }
     }
     if (pts.length < 2) continue;
+
+    // Flat elevated 3D bridge deck for ANY road bridge (arterial, road, service) so bridges never sag into creeks!
+    if (p.bridge && (p.kind === "arterial" || p.kind === "road" || p.kind === "service")) {
+      const a0 = pts[0], bEnd = pts[pts.length - 1];
+      // Lift deck slightly (+0.04 m) above the endpoint samples & approach chord so 3 m terrain triangles never poke through near abutments
+      const yStart = Math.max(
+        terrain.heightAt(a0[0], a0[1]),
+        terrain.heightAt(a0[0] + (bEnd[0] - a0[0]) * 0.08, a0[1] + (bEnd[1] - a0[1]) * 0.08),
+      ) + styleY + 0.03;
+      const yEnd = Math.max(
+        terrain.heightAt(bEnd[0], bEnd[1]),
+        terrain.heightAt(a0[0] + (bEnd[0] - a0[0]) * 0.92, a0[1] + (bEnd[1] - a0[1]) * 0.92),
+      ) + styleY + 0.03;
+      const mitersBr = computeMiterVectors(pts);
+      const cw = style.curbW ?? 0.20;
+      const ch = style.curbH ?? 0.10;
+      const deckThick = 0.48;
+      let totalLen = 0;
+      const cumLen: number[] = [0];
+      for (let i = 0; i < pts.length - 1; i++) {
+        totalLen += Math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]);
+        cumLen.push(totalLen);
+      }
+      if (totalLen < 0.2) continue;
+      const yDeckAt = (s: number) => yStart + (yEnd - yStart) * (s / totalLen);
+      const deckSideCol = new THREE.Color(0x9a978f);
+      const deckUnderCol = new THREE.Color(0x6e6c67);
+      const cr = surfCol.r, cg = surfCol.g, cb = surfCol.b;
+      const kr = curbCol.r, kg = curbCol.g, kb = curbCol.b;
+      const sr = deckSideCol.r, sg = deckSideCol.g, sb = deckSideCol.b;
+      const ur = deckUnderCol.r, ug = deckUnderCol.g, ub = deckUnderCol.b;
+
+      for (let i = 0; i < pts.length - 1; i++) {
+        const p0 = pts[i], p1 = pts[i + 1];
+        const m0 = mitersBr[i], m1 = mitersBr[i + 1];
+        const y0 = yDeckAt(cumLen[i]), y1 = yDeckAt(cumLen[i + 1]);
+        const l0: Vec2 = [p0[0] + m0[0] * hw, p0[1] + m0[1] * hw];
+        const r0: Vec2 = [p0[0] - m0[0] * hw, p0[1] - m0[1] * hw];
+        const l1: Vec2 = [p1[0] + m1[0] * hw, p1[1] + m1[1] * hw];
+        const r1: Vec2 = [p1[0] - m1[0] * hw, p1[1] - m1[1] * hw];
+        const lo0: Vec2 = [p0[0] + m0[0] * (hw + cw), p0[1] + m0[1] * (hw + cw)];
+        const ro0: Vec2 = [p0[0] - m0[0] * (hw + cw), p0[1] - m0[1] * (hw + cw)];
+        const lo1: Vec2 = [p1[0] + m1[0] * (hw + cw), p1[1] + m1[1] * (hw + cw)];
+        const ro1: Vec2 = [p1[0] - m1[0] * (hw + cw), p1[1] - m1[1] * (hw + cw)];
+
+        // 1. Flat elevated road asphalt deck (top +Y upward winding)
+        surfaceAcc.pushFlatQuadXYZ(l0[0], y0, -l0[1], r0[0], y0, -r0[1], r1[0], y1, -r1[1], l1[0], y1, -l1[1], cr, cg, cb);
+
+        // 2. Elevated concrete curbs (top + inner + outer faces) & concrete girder slab sides + soffit
+        const yc0 = y0 + ch, yc1 = y1 + ch;
+        const yb0 = y0 - deckThick, yb1 = y1 - deckThick;
+        // Left curb top & inner face
+        curbAcc.pushFlatQuadXYZ(lo0[0], yc0, -lo0[1], l0[0], yc0, -l0[1], l1[0], yc1, -l1[1], lo1[0], yc1, -lo1[1], kr, kg, kb);
+        curbAcc.pushFlatQuadXYZ(l0[0], y0, -l0[1], l1[0], y1, -l1[1], l1[0], yc1, -l1[1], l0[0], yc0, -l0[1], kr, kg, kb);
+        // Left outer girder vertical wall (curb top down to deck soffit)
+        curbAcc.pushFlatQuadXYZ(lo1[0], yb1, -lo1[1], lo0[0], yb0, -lo0[1], lo0[0], yc0, -lo0[1], lo1[0], yc1, -lo1[1], sr, sg, sb);
+        // Right curb top & inner face
+        curbAcc.pushFlatQuadXYZ(r0[0], yc0, -r0[1], ro0[0], yc0, -ro0[1], ro1[0], yc1, -ro1[1], r1[0], yc1, -r1[1], kr, kg, kb);
+        curbAcc.pushFlatQuadXYZ(r1[0], y1, -r1[1], r0[0], y0, -r0[1], r0[0], yc0, -r0[1], r1[0], yc1, -r1[1], kr, kg, kb);
+        // Right outer girder vertical wall (curb top down to deck soffit)
+        curbAcc.pushFlatQuadXYZ(ro0[0], yb0, -ro0[1], ro1[0], yb1, -ro1[1], ro1[0], yc1, -ro1[1], ro0[0], yc0, -ro0[1], sr, sg, sb);
+        // Underside concrete soffit (-Y downward facing)
+        curbAcc.pushFlatQuadXYZ(lo0[0], yb0, -lo0[1], lo1[0], yb1, -lo1[1], ro1[0], yb1, -ro1[1], ro0[0], yb0, -ro0[1], ur, ug, ub);
+      }
+
+      // 3. Concrete bank abutments seated into both approaches (t = 0..0.11 & 0.89..1.00)
+      const abSpan = Math.min(2.2, totalLen * 0.12);
+      const abDirX = (bEnd[0] - a0[0]) / totalLen, abDirN = (bEnd[1] - a0[1]) / totalLen;
+      const abPx = -abDirN * (hw + cw), abPn = abDirX * (hw + cw);
+      for (const isStart of [true, false]) {
+        const s0 = isStart ? 0 : totalLen - abSpan;
+        const s1 = isStart ? abSpan : totalLen;
+        const e0 = a0[0] + abDirX * s0, n0 = a0[1] + abDirN * s0;
+        const e1 = a0[0] + abDirX * s1, n1 = a0[1] + abDirN * s1;
+        const yt0 = yDeckAt(s0) - deckThick, yt1 = yDeckAt(s1) - deckThick;
+        const yg = Math.min(terrain.heightAt(e0, n0), terrain.heightAt(e1, n1)) - 1.6;
+        const al0: Vec2 = [e0 + abPx, n0 + abPn], ar0: Vec2 = [e0 - abPx, n0 - abPn];
+        const al1: Vec2 = [e1 + abPx, n1 + abPn], ar1: Vec2 = [e1 - abPx, n1 - abPn];
+        curbAcc.pushFlatQuadXYZ(al1[0], yg, -al1[1], al0[0], yg, -al0[1], al0[0], yt0, -al0[1], al1[0], yt1, -al1[1], ur, ug, ub);
+        curbAcc.pushFlatQuadXYZ(ar0[0], yg, -ar0[1], ar1[0], yg, -ar1[1], ar1[0], yt1, -ar1[1], ar0[0], yt0, -ar0[1], ur, ug, ub);
+        curbAcc.pushFlatQuadXYZ(al0[0], yg, -al0[1], ar0[0], yg, -ar0[1], ar0[0], yt0, -ar0[1], al0[0], yt0, -al0[1], ur, ug, ub);
+        curbAcc.pushFlatQuadXYZ(ar1[0], yg, -ar1[1], al1[0], yg, -al1[1], al1[0], yt1, -al1[1], ar1[0], yt1, -ar1[1], ur, ug, ub);
+      }
+      continue;
+    }
 
     if (p.kind === "crossing") {
       // 1. Concrete curb-ramp apron on the boulevard BETWEEN sidewalk and road curb (zero grass gap!)

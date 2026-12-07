@@ -419,10 +419,12 @@ export function buildWater(
         const tm = (t0 + t1) * 0.5;
         const cx = p0[0] + (p1[0] - p0[0]) * tm;
         const cn = p0[1] + (p1[1] - p0[1]) * tm;
-        // Skip segments inside roads, parking lots, or already covered by a lake polygon (zero double-alpha seams).
+        // Skip segments inside non-bridge roads, parking lots, or already covered by a lake polygon (zero double-alpha seams).
+        // Under open road bridges (e.g. Rev Rd Bridge over Laurel Creek), keep the blue creek flowing cleanly beneath the deck!
+        const underRoadBridge = terrain.isUnderRoadBridge(cx, cn);
         if (
           pavement.inParking(cx, cn) ||
-          pavement.inPathMask(cx, cn, MASK_ANY_ROAD, 0.35) ||
+          (!underRoadBridge && pavement.inPathMask(cx, cn, MASK_ANY_ROAD, 0.35)) ||
           insideWaterBody(cx, cn)
         ) continue;
 

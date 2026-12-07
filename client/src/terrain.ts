@@ -94,6 +94,20 @@ function smoothstep(t: number): number {
  * Coordinate convention matches `FootprintCollider` and `PavementIndex`:
  * data `(east, north)` maps to Three.js world `(x = east, y = up, z = -north)`.
  */
+interface RoadBridgeSpan {
+  ax: number;
+  ay: number;
+  bx: number;
+  by: number;
+  dx: number;
+  dy: number;
+  invL2: number;
+  halfW: number;
+  yOffset: number;
+  y0: number;
+  y1: number;
+}
+
 export class Terrain {
   readonly meta: TerrainMeta;
   readonly isFlat: boolean;
@@ -105,6 +119,7 @@ export class Terrain {
   private readonly heights: Float32Array;
   private waterBedMask: Float32Array | null = null;
   private parkingLockedMask: Uint8Array | null = null;
+  private roadBridges: RoadBridgeSpan[] = [];
   private readonly invSpanE: number;
   private readonly invSpanN: number;
   private buildingStatsCache = new WeakMap<Building, FootprintTerrainStats>();
@@ -384,6 +399,25 @@ export class Terrain {
     const invSpanN = this.invSpanN;
     const minE = m.minE;
     const minN = m.minN;
+
+    // 0. Record road bridge spans (p.bridge on arterial/road/service) so world.ts, water.ts & player.ts share one deck plane.
+    this.roadBridges = [];
+    for (let pi = 0; pi < paths.length; pi++) {
+      const p = paths[pi];
+      if (!p.bridge || (p.kind !== "arterial" && p.kind !== "road" && p.kind !== "service")) continue;
+      if (p.points.length < 2) continue;
+      const a = p.points[0], b = p.points[p.points.length - 1];
+      const dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
+      if (l2 < 1.0) continue;
+      const halfW = p.kind === "arterial" ? 6.4 : p.kind === "road" ? 4.2 : 2.8;
+      const yOffset = p.kind === "arterial" ? 0.042 : p.kind === "road" ? 0.036 : 0.024;
+      this.roadBridges.push({
+        ax: a[0], ay: a[1], bx: b[0], by: b[1], dx, dy, invL2: 1 / l2,
+        halfW, yOffset,
+        y0: this.heightAt(a[0], a[1]) + yOffset,
+        y1: this.heightAt(b[0], b[1]) + yOffset,
+      });
+    }
 
     // 1. Gently smooth paved road corridors first so road elevations at lot throats are clean.
     const roadMask = new Float32Array(vertCount);
@@ -819,6 +853,47 @@ export class Terrain {
         if (y < minY) minY = y; if (y > maxY) maxY = y;
       }
 
+      // Federation Hall (w43250640): real flat SW paved service court & main wing sit at lower Villages Rd level,
+      // separated from the tall Columbia St W grass berm by a stepped concrete retaining wall running from
+      // (-478.5, 293.5) SW to (-488.0, 282.5) (May 2025 Street View). Carve strictly SE of that wall so the SW
+      // facade & windows sit 100% level and unburied while preserving the grass hill behind the retaining wall.
+      if (b.id === "w43250640") {
+        const refSamples = [
+          this.heightAt(-472, 276), this.heightAt(-464, 270), this.heightAt(-457, 275),
+          this.heightAt(-448, 270), this.heightAt(-435, 276),
+        ].sort((a, c) => a - c);
+        const courtY = refSamples[Math.floor(refSamples.length * 0.5)];
+        const rAx = -478.5, rAy = 293.5, rDx = -9.5, rDy = -11.0;
+        const rLen = Math.hypot(rDx, rDy);
+        const swCourtPoly: Vec2[] = [
+          [-478.2, 293.2], [-487.5, 282.2], [-465.5, 263.5], [-453.0, 274.5],
+        ];
+        const fc0 = Math.max(1, Math.floor((-492 - minE) * invSpanE));
+        const fc1 = Math.min(cols - 2, Math.ceil((-415 - minE) * invSpanE));
+        const fr0 = Math.max(1, Math.floor((260 - minN) * invSpanN));
+        const fr1 = Math.min(rows - 2, Math.ceil((325 - minN) * invSpanN));
+        for (let r = fr0; r <= fr1; r++) {
+          const north = minN + r * stepN;
+          const rowOff = r * cols;
+          for (let c = fc0; c <= fc1; c++) {
+            const idx = rowOff + c;
+            if (locked && locked[idx]) continue;
+            const east = minE + c * stepE;
+            const seDist = ((east - rAx) * rDy - (north - rAy) * rDx) / rLen;
+            if (seDist < -0.6) continue;
+            const inFed = pointInRing(east, north, ring);
+            const inCourt = pointInRing(east, north, swCourtPoly);
+            if (!inFed && !inCourt) continue;
+            if (pavement && pavement.inPathMask(east, north, MASK_ANY_ROAD, 0.25)) continue;
+            const w = seDist >= 1.8 ? 1.0 : smoothstep((seDist + 0.6) / 2.4);
+            carveTarget[idx] += courtY * (8.0 * w);
+            carveWeight[idx] += 8.0 * w;
+            if (w > maxCarve[idx]) maxCarve[idx] = w;
+          }
+        }
+        continue;
+      }
+
       // Check if this building borders a flat-graded parking lot (within 5.5 m)
       const lotYs: number[] = [];
       const perimYs: number[] = [];
@@ -1121,7 +1196,7 @@ export class Terrain {
             const ex = east - (ax + t * dx), ey = north - (ay + t * dy);
             const d2 = ex * ex + ey * ey;
             if (d2 >= bankPad2) continue;
-            if (isPavedNear(east, north, 1.4)) continue;
+            if (!this.isUnderRoadBridge(east, north) && isPavedNear(east, north, 1.4)) continue;
 
             const dist = Math.sqrt(d2);
             const prof = dist <= halfW ? 1.0 : 1.0 - smoothstep((dist - halfW) * invBank);
@@ -1135,7 +1210,46 @@ export class Terrain {
     }
 
     this.waterBedMask = bedMask;
+    // Refresh road-bridge endpoint elevations against the final graded banks.
+    for (let i = 0; i < this.roadBridges.length; i++) {
+      const br = this.roadBridges[i];
+      br.y0 = this.heightAt(br.ax, br.ay) + br.yOffset;
+      br.y1 = this.heightAt(br.bx, br.by) + br.yOffset;
+    }
     return { lakeHeights, preCarveHeightAt };
+  }
+
+  /** True if `(east, north)` lies inside the open middle channel span underneath a `bridge: true` road. */
+  isUnderRoadBridge(east: number, north: number): boolean {
+    for (let i = 0; i < this.roadBridges.length; i++) {
+      const br = this.roadBridges[i];
+      const t = ((east - br.ax) * br.dx + (north - br.ay) * br.dy) * br.invL2;
+      if (t < 0.14 || t > 0.86) continue;
+      const ex = east - (br.ax + t * br.dx);
+      const ey = north - (br.ay + t * br.dy);
+      if (ex * ex + ey * ey <= (br.halfW + 1.5) * (br.halfW + 1.5)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Walkable surface elevation at `(east, north)`: returns the flat elevated road-bridge deck height
+   * when standing on a road bridge, otherwise bare-earth `heightAt(east, north)`.
+   */
+  surfaceHeightAt(east: number, north: number): number {
+    let y = this.heightAt(east, north);
+    for (let i = 0; i < this.roadBridges.length; i++) {
+      const br = this.roadBridges[i];
+      const t = ((east - br.ax) * br.dx + (north - br.ay) * br.dy) * br.invL2;
+      if (t < 0 || t > 1) continue;
+      const ex = east - (br.ax + t * br.dx);
+      const ey = north - (br.ay + t * br.dy);
+      if (ex * ex + ey * ey <= br.halfW * br.halfW) {
+        const deckY = br.y0 + (br.y1 - br.y0) * t;
+        if (deckY > y) y = deckY;
+      }
+    }
+    return y;
   }
 
   /**

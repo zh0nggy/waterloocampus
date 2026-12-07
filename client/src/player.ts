@@ -146,20 +146,20 @@ export class Player {
       for (let a = 0; a < Math.PI * 2; a += Math.PI / 8) {
         const x = ce + Math.cos(a) * r, y = cn + Math.sin(a) * r;
         if (!this.insideBounds(x, y)) continue;
-        const gy = this.terrain.heightAt(x, y);
+        const gy = this.terrain.surfaceHeightAt(x, y);
         if (!this.collider.hit(x, y, 6, gy)) {
           this.position.set(x, gy, -y);
           return;
         }
       }
-    const gy = this.terrain.heightAt(ce, cn);
+    const gy = this.terrain.surfaceHeightAt(ce, cn);
     this.position.set(ce, gy, -cn);
   }
 
   /** Move to (east, north), or the nearest open spot if that's inside a building. */
   teleport(east: number, north: number): void {
     const [ce, cn] = this.clampToBounds(east, north);
-    const gy = this.terrain.heightAt(ce, cn);
+    const gy = this.terrain.surfaceHeightAt(ce, cn);
     if (this.collider.hit(ce, cn, RADIUS + 0.2, gy)) this.spawnNear(ce, cn);
     else this.position.set(ce, gy, -cn);
     this.vy = 0;
@@ -188,7 +188,7 @@ export class Player {
       this.turnToward(Math.atan2(-mx, -mz), dt);
     }
 
-    const groundY = this.terrain.heightAt(this.position.x, -this.position.z);
+    const groundY = this.terrain.surfaceHeightAt(this.position.x, -this.position.z);
     if (this.grounded && k.has("Space")) { this.vy = JUMP_SPEED; this.grounded = false; }
     if (this.grounded) {
       if (this.position.y - groundY <= 0.45) {
@@ -265,7 +265,7 @@ export class Player {
       if (nx < minX) { nx = minX; this.hitBoundary = true; }
       else if (nx > maxX) { nx = maxX; this.hitBoundary = true; }
     }
-    const elevX = Math.max(p.y, this.terrain.heightAt(nx, -p.z));
+    const elevX = Math.max(p.y, this.terrain.surfaceHeightAt(nx, -p.z));
     if (!this.collider.hit(nx, -p.z, RADIUS, elevX)) p.x = nx;
 
     let nz = p.z + dz;
@@ -276,7 +276,7 @@ export class Player {
       if (nz < minZ) { nz = minZ; this.hitBoundary = true; }
       else if (nz > maxZ) { nz = maxZ; this.hitBoundary = true; }
     }
-    const elevZ = Math.max(p.y, this.terrain.heightAt(p.x, -nz));
+    const elevZ = Math.max(p.y, this.terrain.surfaceHeightAt(p.x, -nz));
     if (!this.collider.hit(p.x, -nz, RADIUS, elevZ)) p.z = nz;
   }
 

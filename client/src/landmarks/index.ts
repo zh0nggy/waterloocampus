@@ -15,6 +15,7 @@ import { buildTerminusLandmarks } from "./terminus";
 import { buildUWPLandmarks } from "./uwp";
 import { buildWaterlooParkSouthLandmarks } from "./waterlooParkSouth";
 import { buildWestmountSouthLandmarks } from "./westmountSouth";
+import { buildWestResidencesLandmarks } from "./westResidences";
 
 export interface LandmarkBuildResult {
   group: THREE.Group;
@@ -107,8 +108,13 @@ export function buildLandmarks(
   for (const id of colleges.handledIds) handledIds.add(id);
   for (const id of colleges.handledParkingIds) handledParkingIds.add(id);
 
+  const westRes = buildWestResidencesLandmarks(world, unclaimedParking(), pavement, terrain, maxAnisotropy);
+  group.add(westRes.group);
+  for (const id of westRes.handledIds) handledIds.add(id);
+  for (const id of westRes.handledParkingIds) handledParkingIds.add(id);
+
   // Road streetlights, Waterloo street signs, Ontario traffic signals, all roadside GRT bus stops,
-  // and both ION LRT stations across all 12 built districts.
+  // and both ION LRT stations across all 13 built districts.
   group.add(buildStreetscape(world, parking, pavement, terrain, maxAnisotropy));
 
   return { group, handledIds, handledPartKeys, handledParkingIds };
