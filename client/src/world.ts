@@ -1136,10 +1136,20 @@ function buildPaths(paths: Path[], pavement: PavementIndex, terrain: Terrain): T
 
   for (let pathIdx = 0; pathIdx < paths.length; pathIdx++) {
     const p = paths[pathIdx];
-    // Skip terrain-draped ground paths underneath 3D pedestrian bridges & overpasses in Waterloo Park / NRB district
-    if (p.bridge && p.kind === "footway" && p.points.length >= 2) {
+    // Skip terrain-draped ground paths underneath 3D pedestrian bridges & overpasses in Waterloo Park / NRB
+    // and the 4 Laurel Creek pedestrian bridges in the University Colleges district
+    if (p.bridge && (p.kind === "footway" || p.kind === "cycleway") && p.points.length >= 2) {
       const mid = p.points[Math.floor(p.points.length / 2)];
-      if (mid[0] >= 110 && mid[0] <= 940 && mid[1] >= -835 && mid[1] <= 25) {
+      if (p.kind === "footway" && mid[0] >= 110 && mid[0] <= 940 && mid[1] >= -835 && mid[1] <= 25) {
+        continue;
+      }
+      // 4 Colleges Laurel Creek bridges: (-187,45), (-136,-30), (-118,-243), (-30,-519)
+      if (
+        Math.hypot(mid[0] - -187.2, mid[1] - 45.5) < 10 ||
+        Math.hypot(mid[0] - -136.3, mid[1] - -29.6) < 10 ||
+        Math.hypot(mid[0] - -118.1, mid[1] - -243.2) < 10 ||
+        Math.hypot(mid[0] - -29.8, mid[1] - -519.1) < 10
+      ) {
         continue;
       }
     }

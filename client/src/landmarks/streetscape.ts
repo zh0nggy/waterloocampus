@@ -9,6 +9,7 @@ import {
   makeEastBuckets,
   pointInRing,
 } from "./eastShared";
+import { isInColleges } from "./colleges";
 import { isInColumbiaNorth } from "./columbiaNorth";
 import { isInWestmountSouth } from "./westmountSouth";
 
@@ -51,6 +52,8 @@ function inBuiltAreas(e: number, n: number, pad = 12): boolean {
   if (isInWestmountSouth(e, n, -Math.max(24, pad))) return true;
   // Columbia North / R&T Park / Columbia Lake (north of Columbia St W & west of railroad, plus Columbia St W corridor)
   if (isInColumbiaNorth(e, n, -Math.max(24, pad))) return true;
+  // University Colleges District, Health Services, Minota Hagey Residence & Laurel Creek Green Belt
+  if (isInColleges(e, n, -Math.max(24, pad))) return true;
   return false;
 }
 
@@ -100,6 +103,8 @@ const GRT_BUS_STOPS: GrtBusStopSpec[] = [
   { id: "1125", e: -98, n: 542, routes: "13 31 201", shelter: false, note: "Columbia & Optometry EB (03_east_optometry_rt_road + f6Em-eHyuFH1Jugr3sMvqQ 2025-05)" },
   { id: "1126", e: -368, n: 688, routes: "13 31", shelter: false, note: "Hagey & Lot X NB (03_east_optometry_rt_road + mySlsE0zavQxDh7YFOobyA 2025-05)" },
   { id: "1127", e: -445, n: 792, routes: "13 31", shelter: false, note: "Hagey & Frank Tompa SB (02_center_cif_fields_road + XPNto5O0mNSrmH7HDtIIBQ 2025-05)" },
+  // University Colleges / Ring Rd West corridor
+  { id: "1128", e: -52, n: -303, routes: "9 13 30", shelter: false, note: "Ring Rd @ EV3 / Colleges EB (04_east_mhr_creek_roadmap + Cvsx3CokuHoshC7JxFoerQ 2025-05)" },
 ];
 
 /** Signalized major intersections verified on May-July 2025 Street View. */
@@ -174,6 +179,9 @@ const LOCAL_INTERSECTIONS: LocalIntersectionSpec[] = [
   { e: -340.0, n: 606.0, mainStreet: "HAGEY BLVD", minorStreet: "OPTOMETRY DR", mainDir: [-0.45, 0.89], minorDir: [0.89, 0.45], stopSigns: true },
   { e: -745.0, n: 600.0, mainStreet: "FRANK TOMPA DR", minorStreet: "BRUBACHER RD", mainDir: [0.89, 0.45], minorDir: [-0.45, 0.89], stopSigns: true },
   { e: -105.0, n: 550.0, mainStreet: "COLUMBIA ST W", minorStreet: "LOT OV ENTRY", mainDir: [0.89, 0.45], minorDir: [-0.45, 0.89], stopSigns: true },
+  // University Colleges / Westmount Rd N & Ring Rd South intersections (May 2025 Street View & Google Maps Roadmap)
+  { e: -516.0, n: -178.0, mainStreet: "WESTMOUNT RD N", minorStreet: "UW CAMPUS LN", mainDir: [0.86, -0.51], minorDir: [0.82, 0.57], stopSigns: true },
+  { e: 116.0, n: -536.0, mainStreet: "RING RD", minorStreet: "MINOTA HAGEY DR", mainDir: [0.88, -0.47], minorDir: [-0.94, -0.34], stopSigns: true },
 ];
 
 /**
