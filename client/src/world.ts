@@ -17,6 +17,7 @@ import {
   PavementIndex,
 } from "./pavement";
 import { Terrain } from "./terrain";
+import { forEachConformalTri } from "./conformal";
 import { buildWater } from "./water";
 import { buildRailways } from "./railways";
 
@@ -184,6 +185,41 @@ class MeshAccumulator {
     norm[i3] = nx; norm[i3 + 1] = ny; norm[i3 + 2] = nz;
     col[i3] = r; col[i3 + 1] = g; col[i3 + 2] = b;
     uv[i2] = uc0; uv[i2 + 1] = uc1;
+
+    this.count += 3;
+  }
+
+  pushSmoothTriXYZ(
+    ax: number, ay: number, az: number, nax: number, nay: number, naz: number,
+    bx: number, by: number, bz: number, nbx: number, nby: number, nbz: number,
+    cx: number, cy: number, cz: number, ncx: number, ncy: number, ncz: number,
+    r: number, g: number, b: number,
+  ): void {
+    const abx = bx - ax, abz = bz - az;
+    const acx = cx - ax, acz = cz - az;
+    if (Math.abs(abx * acz - abz * acx) < 1e-6) return;
+
+    this.ensure(3);
+    let i3 = this.count * 3;
+    let i2 = this.count * 2;
+    const pos = this.pos, norm = this.norm, uv = this.uv, col = this.col;
+
+    pos[i3] = ax; pos[i3 + 1] = ay; pos[i3 + 2] = az;
+    norm[i3] = nax; norm[i3 + 1] = nay; norm[i3 + 2] = naz;
+    col[i3] = r; col[i3 + 1] = g; col[i3 + 2] = b;
+    uv[i2] = 0; uv[i2 + 1] = 0;
+
+    i3 += 3; i2 += 2;
+    pos[i3] = bx; pos[i3 + 1] = by; pos[i3 + 2] = bz;
+    norm[i3] = nbx; norm[i3 + 1] = nby; norm[i3 + 2] = nbz;
+    col[i3] = r; col[i3 + 1] = g; col[i3 + 2] = b;
+    uv[i2] = 1; uv[i2 + 1] = 0;
+
+    i3 += 3; i2 += 2;
+    pos[i3] = cx; pos[i3 + 1] = cy; pos[i3 + 2] = cz;
+    norm[i3] = ncx; norm[i3 + 1] = ncy; norm[i3 + 2] = ncz;
+    col[i3] = r; col[i3 + 1] = g; col[i3 + 2] = b;
+    uv[i2] = 0; uv[i2 + 1] = 1;
 
     this.count += 3;
   }
@@ -785,12 +821,9 @@ function pushRibbonSegment(
   const cx = x2 + ex + ox - px * halfW, cn = n2 + en + on - pn * halfW;
   const dxp = x2 + ex + ox + px * halfW, dnp = n2 + en + on + pn * halfW;
 
-  const a: [number, number, number] = [ax, terrain.heightAt(ax, an) + yOff, -an];
-  const b: [number, number, number] = [bx, terrain.heightAt(bx, bn) + yOff, -bn];
-  const c: [number, number, number] = [cx, terrain.heightAt(cx, cn) + yOff, -cn];
-  const d: [number, number, number] = [dxp, terrain.heightAt(dxp, dnp) + yOff, -dnp];
-  // Wind upward (+Y)
-  acc.pushFlatQuad(a, b, c, d, col);
+  const pa: Vec2 = [ax, an], pb: Vec2 = [bx, bn], pc: Vec2 = [cx, cn], pd: Vec2 = [dxp, dnp];
+  pushConformalSmoothTri(acc, pa, pb, pc, yOff, col, terrain);
+  pushConformalSmoothTri(acc, pa, pc, pd, yOff, col, terrain);
 }
 
 /** Compute smooth clamped miter vectors (pointing left of travel direction) at each polyline vertex. */
@@ -827,10 +860,73 @@ function lerp2(a: Vec2, b: Vec2, t: number): Vec2 {
   return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
 }
 
+const _cnA = new THREE.Vector3();
+const _cnB = new THREE.Vector3();
+const _cnC = new THREE.Vector3();
+
+/** Emit a terrain-conformal smooth-normal triangle clipped to exact `3 m` terrain triangles (zero facets, zero cracks!). */
+function pushConformalSmoothTri(
+  acc: MeshAccumulator,
+  a: Vec2,
+  b: Vec2,
+  c: Vec2,
+  yOff: number,
+  col: THREE.Color,
+  terrain: Terrain,
+): void {
+  const cr = col.r, cg = col.g, cb = col.b;
+  if (terrain.isFlat) {
+    acc.pushSmoothTriXYZ(
+      a[0], yOff, -a[1], 0, 1, 0,
+      b[0], yOff, -b[1], 0, 1, 0,
+      c[0], yOff, -c[1], 0, 1, 0,
+      cr, cg, cb,
+    );
+    return;
+  }
+  forEachConformalTri(a, b, c, terrain, (p0, p1, p2) => {
+    const y0 = terrain.heightAt(p0[0], p0[1]) + yOff;
+    const y1 = terrain.heightAt(p1[0], p1[1]) + yOff;
+    const y2 = terrain.heightAt(p2[0], p2[1]) + yOff;
+    terrain.normalAt(p0[0], p0[1], _cnA);
+    terrain.normalAt(p1[0], p1[1], _cnB);
+    terrain.normalAt(p2[0], p2[1], _cnC);
+    acc.pushSmoothTriXYZ(
+      p0[0], y0, -p0[1], _cnA.x, _cnA.y, _cnA.z,
+      p1[0], y1, -p1[1], _cnB.x, _cnB.y, _cnB.z,
+      p2[0], y2, -p2[1], _cnC.x, _cnC.y, _cnC.z,
+      cr, cg, cb,
+    );
+  });
+}
+
+/** Emit a smooth terrain-conformal circular junction cap (eliminates square butt-end notches at T/Y intersections!). */
+function pushConformalDisc(
+  acc: MeshAccumulator,
+  cx: number,
+  cn: number,
+  radius: number,
+  yOff: number,
+  col: THREE.Color,
+  terrain: Terrain,
+  segs = 10,
+): void {
+  const center: Vec2 = [cx, cn];
+  for (let i = 0; i < segs; i++) {
+    const a0 = (i / segs) * Math.PI * 2;
+    const a1 = ((i + 1) / segs) * Math.PI * 2;
+    // CCW in (east, north) -> +Y upward normal in Three.js
+    const p0: Vec2 = [cx + Math.cos(a0) * radius, cn + Math.sin(a0) * radius];
+    const p1: Vec2 = [cx + Math.cos(a1) * radius, cn + Math.sin(a1) * radius];
+    pushConformalSmoothTri(acc, center, p0, p1, yOff, col, terrain);
+  }
+}
+
 /**
- * Push a terrain-draped mitered quad from `(l0, r0)` to `(l1, r1)` facing +Y.
- * Uses lateral subdivisions + center-point terrain sampling so convex terrain ridges can NEVER
- * poke green grass through roads, sidewalks, or crossings.
+ * Push a terrain-conformal smooth-shaded mitered quad from `(l0, r0)` to `(l1, r1)` facing +Y.
+ * Clips directly to the exact `3 m` terrain mesh triangles with continuous smooth `terrain.normalAt()`
+ * vertex normals so ALL roads, light-grey walkways, dark-grey cycleways/trails, and crosswalks have
+ * ZERO polygon facets, ZERO zig-zag shading, ZERO T-junction cracks, and ZERO below-terrain dips!
  */
 function pushMiterQuad(
   acc: MeshAccumulator,
@@ -839,68 +935,11 @@ function pushMiterQuad(
   yOff0: number, yOff1: number,
   col: THREE.Color,
   terrain: Terrain,
-  lateralSubdivs = 1,
+  _lateralSubdivs = 1,
 ): void {
-  const cr = col.r, cg = col.g, cb = col.b;
-  if (terrain.isFlat) {
-    acc.pushFlatQuadXYZ(
-      l0[0], yOff0, -l0[1],
-      r0[0], yOff0, -r0[1],
-      r1[0], yOff1, -r1[1],
-      l1[0], yOff1, -l1[1],
-      cr, cg, cb,
-    );
-    return;
-  }
-
-  const pushCell = (ax: number, ay: number, bx: number, by: number, cx: number, cy: number, dx: number, dy: number) => {
-    let ya = terrain.heightAt(ax, ay) + yOff0;
-    let yb = terrain.heightAt(bx, by) + yOff0;
-    let yc = terrain.heightAt(cx, cy) + yOff1;
-    let yd = terrain.heightAt(dx, dy) + yOff1;
-    const mx = (ax + bx + cx + dx) * 0.25;
-    const my = (ay + by + cy + dy) * 0.25;
-    const yOffM = (yOff0 + yOff1) * 0.5;
-    // Protect against sharp convex embankment crests along edges or sub-triangle centroids
-    const sagAB = (terrain.heightAt((ax + bx) * 0.5, (ay + by) * 0.5) + yOff0) - (ya + yb) * 0.5;
-    const sagBC = (terrain.heightAt((bx + cx) * 0.5, (by + cy) * 0.5) + yOffM) - (yb + yc) * 0.5;
-    const sagCD = (terrain.heightAt((cx + dx) * 0.5, (cy + dy) * 0.5) + yOff1) - (yc + yd) * 0.5;
-    const sagDA = (terrain.heightAt((dx + ax) * 0.5, (dy + ay) * 0.5) + yOffM) - (yd + ya) * 0.5;
-    const edgeLift = Math.max(0, sagAB, sagBC, sagCD, sagDA);
-    if (edgeLift > 0.002) { ya += edgeLift; yb += edgeLift; yc += edgeLift; yd += edgeLift; }
-    let ym = Math.max(terrain.heightAt(mx, my) + yOffM + 0.022, (ya + yb + yc + yd) * 0.25);
-    // Also lift ym if any of the 4 sub-triangle centroids sit below terrain
-    const c1 = terrain.heightAt((ax + bx + mx) / 3, (ay + by + my) / 3) + yOffM;
-    const c2 = terrain.heightAt((bx + cx + mx) / 3, (by + cy + my) / 3) + yOffM;
-    const c3 = terrain.heightAt((cx + dx + mx) / 3, (cy + dy + my) / 3) + yOffM;
-    const c4 = terrain.heightAt((dx + ax + mx) / 3, (dy + ay + my) / 3) + yOffM;
-    const subLift = Math.max(0, c1 - (ya + yb + ym) / 3, c2 - (yb + yc + ym) / 3, c3 - (yc + yd + ym) / 3, c4 - (yd + ya + ym) / 3);
-    if (subLift > 0.002) { ya += subLift; yb += subLift; yc += subLift; yd += subLift; ym += subLift; }
-    const za = -ay, zb = -by, zc = -cy, zd = -dy, zm = -my;
-    acc.pushFlatTriXYZ(ax, ya, za, bx, yb, zb, mx, ym, zm, cr, cg, cb);
-    acc.pushFlatTriXYZ(bx, yb, zb, cx, yc, zc, mx, ym, zm, cr, cg, cb);
-    acc.pushFlatTriXYZ(cx, yc, zc, dx, yd, zd, mx, ym, zm, cr, cg, cb);
-    acc.pushFlatTriXYZ(dx, yd, zd, ax, ya, za, mx, ym, zm, cr, cg, cb);
-  };
-
-  if (lateralSubdivs <= 1) {
-    pushCell(l0[0], l0[1], r0[0], r0[1], r1[0], r1[1], l1[0], l1[1]);
-    return;
-  }
-
-  const d0x = r0[0] - l0[0], d0y = r0[1] - l0[1];
-  const d1x = r1[0] - l1[0], d1y = r1[1] - l1[1];
-  const invS = 1 / lateralSubdivs;
-  for (let s = 0; s < lateralSubdivs; s++) {
-    const f0 = s * invS;
-    const f1 = (s + 1) * invS;
-    pushCell(
-      l0[0] + d0x * f0, l0[1] + d0y * f0,
-      l0[0] + d0x * f1, l0[1] + d0y * f1,
-      l1[0] + d1x * f1, l1[1] + d1y * f1,
-      l1[0] + d1x * f0, l1[1] + d1y * f0,
-    );
-  }
+  const yOff = (yOff0 + yOff1) * 0.5;
+  pushConformalSmoothTri(acc, l0, r0, r1, yOff, col, terrain);
+  pushConformalSmoothTri(acc, l0, r1, l1, yOff, col, terrain);
 }
 
 /** Push a terrain-draped 3D mitered curb / skirt bar between inner and outer edges. */
@@ -930,19 +969,30 @@ function pushMiterBar(
     terrain.heightAt(q1E, q1N) - ((gl0 + gr0) * 0.375 + (gl1 + gr1) * 0.125),
     terrain.heightAt(q3E, q3N) - ((gl0 + gr0) * 0.125 + (gl1 + gr1) * 0.375),
   );
-  if (sag > 0.001) { gl0 += sag; gr0 += sag; gl1 += sag; gr1 += sag; }
+  // Only lift to clear a small terrain crest. Bigger sags come from long bars spanning a slope break;
+  // those are split by the caller instead, so the curb follows the pavement it borders.
+  if (sag > 0.001) { const lift = Math.min(sag, 0.03); gl0 += lift; gr0 += lift; gl1 += lift; gr1 += lift; }
 
   const l0x = left0[0], l0z = -left0[1];
   const r0x = right0[0], r0z = -right0[1];
   const l1x = left1[0], l1z = -left1[1];
   const r1x = right1[0], r1z = -right1[1];
 
-  // Top face (+Y)
-  acc.pushFlatQuadXYZ(
-    l0x, gl0 + yTopOff, l0z,
-    r0x, gr0 + yTopOff, r0z,
-    r1x, gr1 + yTopOff, r1z,
-    l1x, gl1 + yTopOff, l1z,
+  // Smooth-shaded top face (+Y) matching terrain normal
+  const nL0 = terrain.normalAt(l0x, left0[1], _cnA);
+  const nR0 = terrain.normalAt(r0x, right0[1], _cnB);
+  const nR1 = terrain.normalAt(r1x, right1[1], _cnC);
+  acc.pushSmoothTriXYZ(
+    l0x, gl0 + yTopOff, l0z, nL0.x, nL0.y, nL0.z,
+    r0x, gr0 + yTopOff, r0z, nR0.x, nR0.y, nR0.z,
+    r1x, gr1 + yTopOff, r1z, nR1.x, nR1.y, nR1.z,
+    tr, tg, tb,
+  );
+  const nL1 = terrain.normalAt(l1x, left1[1], _cnB);
+  acc.pushSmoothTriXYZ(
+    l0x, gl0 + yTopOff, l0z, nL0.x, nL0.y, nL0.z,
+    r1x, gr1 + yTopOff, r1z, nR1.x, nR1.y, nR1.z,
+    l1x, gl1 + yTopOff, l1z, nL1.x, nL1.y, nL1.z,
     tr, tg, tb,
   );
   // Left vertical face
@@ -986,21 +1036,14 @@ function pushMiterStripe(
   const r1x = p1[0] + m1[0] * (lat - hw), r1y = p1[1] + m1[1] * (lat - hw);
   const dlx = l1x - l0x, dly = l1y - l0y;
   const drx = r1x - r0x, dry = r1y - r0y;
-  const cr = col.r, cg = col.g, cb = col.b;
 
   const emitQuad = (t0: number, t1: number) => {
-    const ax = l0x + dlx * t0, ay = l0y + dly * t0;
-    const bx = r0x + drx * t0, by = r0y + dry * t0;
-    const cx = r0x + drx * t1, cy = r0y + dry * t1;
-    const dx = l0x + dlx * t1, dy = l0y + dly * t1;
-    let ya = terrain.heightAt(ax, ay) + yOff;
-    let yb = terrain.heightAt(bx, by) + yOff;
-    let yc = terrain.heightAt(cx, cy) + yOff;
-    let yd = terrain.heightAt(dx, dy) + yOff;
-    const mx = (ax + bx + cx + dx) * 0.25, my = (ay + by + cy + dy) * 0.25;
-    const sag = terrain.heightAt(mx, my) + yOff - (ya + yb + yc + yd) * 0.25;
-    if (sag > 0.001) { ya += sag; yb += sag; yc += sag; yd += sag; }
-    acc.pushFlatQuadXYZ(ax, ya, -ay, bx, yb, -by, cx, yc, -cy, dx, yd, -dy, cr, cg, cb);
+    const a: Vec2 = [l0x + dlx * t0, l0y + dly * t0];
+    const b: Vec2 = [r0x + drx * t0, r0y + dry * t0];
+    const c: Vec2 = [r0x + drx * t1, r0y + dry * t1];
+    const d: Vec2 = [l0x + dlx * t1, l0y + dly * t1];
+    pushConformalSmoothTri(acc, a, b, c, yOff, col, terrain);
+    pushConformalSmoothTri(acc, a, c, d, yOff, col, terrain);
   };
 
   if (gapLen <= 0) {
@@ -1041,7 +1084,8 @@ function pushClippedMiterBar(
   if (segLen < 0.15) return;
   const steps = Math.max(1, Math.ceil(segLen / 0.35));
   // Clip at exact 0.35 m resolution at intersections, while coalescing unblocked straight runs up to ~2.1 m (terrain grid is 3.0 m).
-  const maxRunSteps = terrain.isFlat ? steps : 6;
+  // 0.7 m runs (< 1/4 of a 3 m terrain cell) keep each curb bar on a near-planar patch of ground.
+  const maxRunSteps = terrain.isFlat ? steps : 2;
   let runStart = -1;
 
   const flush = (runEnd: number) => {
@@ -1372,12 +1416,16 @@ function buildPaths(paths: Path[], pavement: PavementIndex, terrain: Terrain): T
       const r0: Vec2 = [p0[0] - m0[0] * hw, p0[1] - m0[1] * hw];
       const l1: Vec2 = [p1[0] + m1[0] * hw, p1[1] + m1[1] * hw];
       const r1: Vec2 = [p1[0] - m1[0] * hw, p1[1] - m1[1] * hw];
+      const segNx = -(p1[1] - p0[1]) / len, segNn = (p1[0] - p0[0]) / len;
 
       // Priority rule: parking lot > main road (arterial / road) > small road (service).
       // Walkways stay completely outside unbroken road/parking borders and clamp all 4 corners FLUSH to the outer curb edge!
       const skipRoadSurfaceAt = (cx: number, cn: number): boolean => {
         // Let roads tuck ~0.55 m beneath higher-priority parking lot edges so ZERO green grass seam can ever show!
-        if (pavement.inParkingDeep(cx, cn, 0.55)) return true;
+        // Only skip when the chunk's whole width is under the lot; a road centreline running just inside a lot
+        // edge (CMH back drive) would otherwise drop its outer half and leave a grass strip.
+        if (pavement.inParkingDeep(cx, cn, 0.55) && pavement.inParkingDeep(cx + segNx * hw, cn + segNn * hw, 0.0) &&
+            pavement.inParkingDeep(cx - segNx * hw, cn - segNn * hw, 0.0)) return true;
         if (p.kind === "service") {
           return pavement.inPathMask(cx, cn, MASK_MAIN_ROAD, -0.35, pathIdx, i);
         }
@@ -1541,6 +1589,35 @@ function buildPaths(paths: Path[], pavement: PavementIndex, terrain: Terrain): T
         pushMiterStripe(markingAcc, p0, p1, m0, m1, 0, 0.08, styleY + 0.008, 2.0, 2.8, whitePaint, terrain, (cx, cn) => walkNearRoadOrLot && insideRoadOrLotBorderXY(cx, cn));
       }
     }
+
+    // Smooth conformal rounded junction caps at polyline endpoints & sharp bends
+    // so road T/Y-junctions, light-grey walkways, and dark-grey cycleways/trails blend cleanly with zero square notches!
+    for (let vi = 0; vi < pts.length; vi++) {
+      let emitCap = vi === 0 || vi === pts.length - 1;
+      if (!emitCap) {
+        const a = pts[vi - 1], b = pts[vi], c = pts[vi + 1];
+        const d1x = b[0] - a[0], d1y = b[1] - a[1], l1 = Math.hypot(d1x, d1y);
+        const d2x = c[0] - b[0], d2y = c[1] - b[1], l2 = Math.hypot(d2x, d2y);
+        if (l1 > 0.1 && l2 > 0.1 && (d1x * d2x + d1y * d2y) / (l1 * l2) < 0.78) emitCap = true;
+      }
+      if (!emitCap) continue;
+      const [px, pn] = pts[vi];
+      if (isWalk) {
+        // Keep walkway junction caps strictly outside road/parking curb borders so they never poke onto roads!
+        if (insideRoadOrLotBorderXY(px, pn)) continue;
+        const nr = pavement.nearestPathMask(px, pn, MASK_ANY_ROAD, hw + 6.8);
+        if (nr && nr.dist < nr.halfW + (PATH_STYLE[nr.kind]?.curbW ?? 0) + hw - 0.04) continue;
+        const np = pavement.nearestParkingEdge(px, pn, hw + 0.5);
+        if (np && (np.inside || np.dist < LOT_CURB_W + hw - 0.04)) continue;
+        pushConformalDisc(surfaceAcc, px, pn, hw, styleY, surfCol, terrain, 10);
+      } else {
+        // Road/service junction cap: skip if deep inside a parking lot or higher-priority main road.
+        if (pavement.inParkingDeep(px, pn, 0.55)) continue;
+        if (p.kind === "service" && pavement.inPathMask(px, pn, MASK_MAIN_ROAD, -0.35, pathIdx)) continue;
+        pushConformalDisc(surfaceAcc, px, pn, hw, styleY, surfCol, terrain, 12);
+      }
+    }
+
   }
 
   const add = (acc: MeshAccumulator, name: string, roughness: number, polyOffset: number) => {
@@ -1565,40 +1642,17 @@ function buildPaths(paths: Path[], pavement: PavementIndex, terrain: Terrain): T
   return group;
 }
 
-/** Recursively subdivide a triangle until all edges <= maxEdge so polygons drape cleanly over graded hills. */
+/** Clip & drape a parking-lot triangle smoothly onto the exact `3 m` terrain mesh with smooth normals. */
 function pushDrapedTri(
   acc: MeshAccumulator,
   a: Vec2, b: Vec2, c: Vec2,
   yOff: number,
   terrain: Terrain,
   col: THREE.Color,
-  maxEdge = 2.8,
-  depth = 0,
+  _maxEdge = 2.8,
+  _depth = 0,
 ): void {
-  const dab = Math.hypot(b[0] - a[0], b[1] - a[1]);
-  const dbc = Math.hypot(c[0] - b[0], c[1] - b[1]);
-  const dca = Math.hypot(a[0] - c[0], a[1] - c[1]);
-  const longest = Math.max(dab, dbc, dca);
-  if (!terrain.isFlat && longest > maxEdge && depth < 6) {
-    if (dab >= dbc && dab >= dca) {
-      const m = lerp2(a, b, 0.5);
-      pushDrapedTri(acc, a, m, c, yOff, terrain, col, maxEdge, depth + 1);
-      pushDrapedTri(acc, m, b, c, yOff, terrain, col, maxEdge, depth + 1);
-    } else if (dbc >= dca) {
-      const m = lerp2(b, c, 0.5);
-      pushDrapedTri(acc, a, b, m, yOff, terrain, col, maxEdge, depth + 1);
-      pushDrapedTri(acc, a, m, c, yOff, terrain, col, maxEdge, depth + 1);
-    } else {
-      const m = lerp2(c, a, 0.5);
-      pushDrapedTri(acc, a, b, m, yOff, terrain, col, maxEdge, depth + 1);
-      pushDrapedTri(acc, m, b, c, yOff, terrain, col, maxEdge, depth + 1);
-    }
-    return;
-  }
-  const ya = terrain.heightAt(a[0], a[1]) + yOff;
-  const yb = terrain.heightAt(b[0], b[1]) + yOff;
-  const yc = terrain.heightAt(c[0], c[1]) + yOff;
-  acc.pushFlatTri([a[0], ya, -a[1]], [b[0], yb, -b[1]], [c[0], yc, -c[1]], col);
+  pushConformalSmoothTri(acc, a, b, c, yOff, col, terrain);
 }
 
 /** Generic campus parking lots draped smoothly on graded terrain (no retaining-wall cliffs!). */

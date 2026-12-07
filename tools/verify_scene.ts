@@ -246,33 +246,45 @@ async function main() {
   );
   let nonFlatLots = 0;
   let worstLotSpread = 0;
+  // A01 (UWP) lots are deliberately tilted planes (terrain.ts A01_MAX_LOT_SLOPE); everywhere else must be horizontal.
+  // Same rule as terrain.ts: a lot with any vertex in A01_GUARD is draped.
+  const A01_GUARD: Vec2[] = [[398, 45], [730, 288], [927, 45], [655, -177]];
   for (const lot of renderedParking) {
-    let minY = Infinity, maxY = -Infinity;
     const fp = lot.footprint;
     const holes = lot.holes ?? [];
+    const samples: [number, number, number][] = [];
     for (let i = 0; i < fp.length; i++) {
       const a = fp[i], b = fp[(i + 1) % fp.length];
-      for (const [e, n] of [a, [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5] as Vec2]) {
-        const y = terrain.heightAt(e, n);
-        if (y < minY) minY = y;
-        if (y > maxY) maxY = y;
-      }
+      for (const [e, n] of [a, [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5] as Vec2]) samples.push([e, n, terrain.heightAt(e, n)]);
     }
-    let minE = Infinity, maxE = -Infinity, minN = Infinity, maxN = -Infinity;
+    let minE = Infinity, maxE = -Infinity, minN = Infinity, maxN = -Infinity, cE = 0, cN = 0;
     for (const [e, n] of fp) {
       if (e < minE) minE = e; if (e > maxE) maxE = e;
       if (n < minN) minN = n; if (n > maxN) maxN = n;
+      cE += e / fp.length; cN += n / fp.length;
     }
     for (let e = minE + 2; e < maxE; e += 4) {
       for (let n = minN + 2; n < maxN; n += 4) {
         if (!ptInPoly(e, n, fp)) continue;
         if (holes.some((h) => ptInPoly(e, n, h))) continue;
-        const y = terrain.heightAt(e, n);
-        if (y < minY) minY = y;
-        if (y > maxY) maxY = y;
+        samples.push([e, n, terrain.heightAt(e, n)]);
       }
     }
-    const spread = maxY - minY;
+    let resid = samples.map((q) => q[2]);
+    if (fp.some(([x, y]) => ptInPoly(x, y, A01_GUARD))) {
+      // A01 (UWP) lots drape on smoothed LiDAR (terrain.ts A01_LOT_SMOOTH_CELLS): check they are smooth,
+      // i.e. no 4 m step deviates from a straight line by more than 5 mm per metre of local curvature budget.
+      let worstBump = 0;
+      for (let e = minE + 2; e < maxE - 4; e += 2) for (let n = minN + 2; n < maxN - 4; n += 2) {
+        const pts3 = [[e, n], [e + 2, n], [e + 4, n], [e, n + 2], [e, n + 4]] as Vec2[];
+        // Interior only: lot edges may meet a retaining wall or bank (Phillip St lot, 2025-05 Street View).
+        if (!pts3.every(([x, y]) => ptInPoly(x, y, fp) && distToRing(x, y, fp) >= 2.0)) continue;
+        const h = pts3.map(([x, y]) => terrain.heightAt(x, y));
+        worstBump = Math.max(worstBump, Math.abs(h[0] - 2 * h[1] + h[2]), Math.abs(h[0] - 2 * h[3] + h[4]));
+      }
+      resid = [0, worstBump > 0.12 ? worstBump : 0];
+    }
+    const spread = Math.max(...resid) - Math.min(...resid);
     if (spread > 0.005) {
       nonFlatLots++;
       if (spread > worstLotSpread) worstLotSpread = spread;

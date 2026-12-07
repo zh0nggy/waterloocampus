@@ -2,6 +2,7 @@ import * as THREE from "three";
 import type { Building, ParkingLot, Path, Vec2, WorldData } from "@wc/shared";
 import { isAnyRoad, MASK_ALL_PATHS, MASK_ANY_ROAD, type PavementIndex } from "../pavement";
 import { Terrain } from "../terrain";
+import { forEachConformalTri } from "../conformal";
 
 export type TreeKind = "pine" | "spruce" | "columnar" | "broad" | "young";
 
@@ -63,6 +64,26 @@ export class Accum {
     this.v(a[0], a[1], a[2], nx, ny, nz, ua[0], ua[1], col.r, col.g, col.b);
     this.v(b[0], b[1], b[2], nx, ny, nz, ub[0], ub[1], col.r, col.g, col.b);
     this.v(c[0], c[1], c[2], nx, ny, nz, uc[0], uc[1], col.r, col.g, col.b);
+  }
+
+  smoothTri(
+    a: [number, number, number],
+    b: [number, number, number],
+    c: [number, number, number],
+    na: [number, number, number],
+    nb: [number, number, number],
+    nc: [number, number, number],
+    col: THREE.Color,
+    ua: [number, number] = [0, 0],
+    ub: [number, number] = [1, 0],
+    uc: [number, number] = [0, 1],
+  ): void {
+    const abx = b[0] - a[0], abz = b[2] - a[2];
+    const acx = c[0] - a[0], acz = c[2] - a[2];
+    if (Math.abs(abx * acz - abz * acx) < 1e-6) return;
+    this.v(a[0], a[1], a[2], na[0], na[1], na[2], ua[0], ua[1], col.r, col.g, col.b);
+    this.v(b[0], b[1], b[2], nb[0], nb[1], nb[2], ub[0], ub[1], col.r, col.g, col.b);
+    this.v(c[0], c[1], c[2], nc[0], nc[1], nc[2], uc[0], uc[1], col.r, col.g, col.b);
   }
 
   quad(
@@ -783,13 +804,17 @@ export function buildStyledBuilding(
 
 // ---------- Draped Parking Lots, Curbs, Stalls & Cars ----------
 
+const _eastNA = new THREE.Vector3();
+const _eastNB = new THREE.Vector3();
+const _eastNC = new THREE.Vector3();
+
 export function addDrapedCap(
   acc: Accum,
   ring: Vec2[],
   terrain: Terrain,
   yOff: number,
   col: THREE.Color,
-  maxEdge = 1.8,
+  _maxEdge = 1.8,
 ): void {
   const ccw = ensureCCW(ring);
   if (terrain.isFlat) {
@@ -799,56 +824,27 @@ export function addDrapedCap(
   const contour = ccw.map(([x, ny]) => new THREE.Vector2(x, ny));
   const faces = THREE.ShapeUtils.triangulateShape(contour, []);
 
-  const emitTri = (a: Vec2, b: Vec2, c: Vec2, depth: number): void => {
-    const ab = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    const bc = Math.hypot(c[0] - b[0], c[1] - b[1]);
-    const ca = Math.hypot(a[0] - c[0], a[1] - c[1]);
-    const ya = terrain.heightAt(a[0], a[1]) + yOff;
-    const yb = terrain.heightAt(b[0], b[1]) + yOff;
-    const yc = terrain.heightAt(c[0], c[1]) + yOff;
-
-    const mab: Vec2 = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
-    const mbc: Vec2 = [(b[0] + c[0]) * 0.5, (b[1] + c[1]) * 0.5];
-    const mca: Vec2 = [(c[0] + a[0]) * 0.5, (c[1] + a[1]) * 0.5];
-    const sagAB = (terrain.heightAt(mab[0], mab[1]) + yOff) - (ya + yb) * 0.5;
-    const sagBC = (terrain.heightAt(mbc[0], mbc[1]) + yOff) - (yb + yc) * 0.5;
-    const sagCA = (terrain.heightAt(mca[0], mca[1]) + yOff) - (yc + ya) * 0.5;
-    const maxSag = Math.max(sagAB, sagBC, sagCA);
-
-    if (depth < 14 && (Math.max(ab, bc, ca) > maxEdge || (maxSag > 0.003 && Math.max(ab, bc, ca) > 0.35))) {
-      const splitAB = maxSag > 0.003 ? sagAB >= sagBC && sagAB >= sagCA : ab >= bc && ab >= ca;
-      const splitBC = maxSag > 0.003 ? sagBC >= sagAB && sagBC >= sagCA : bc >= ab && bc >= ca;
-      if (splitAB) {
-        emitTri(a, mab, c, depth + 1);
-        emitTri(mab, b, c, depth + 1);
-      } else if (splitBC) {
-        emitTri(a, b, mbc, depth + 1);
-        emitTri(a, mbc, c, depth + 1);
-      } else {
-        emitTri(a, b, mca, depth + 1);
-        emitTri(mca, b, c, depth + 1);
-      }
-      return;
-    }
-    const mx = (a[0] + b[0] + c[0]) / 3;
-    const my = (a[1] + b[1] + c[1]) / 3;
-    const ym = terrain.heightAt(mx, my) + yOff + 0.014;
-    const lift = Math.max(0, maxSag + 0.010);
-    const va: [number, number, number] = [a[0], ya + lift, -a[1]];
-    const vb: [number, number, number] = [b[0], yb + lift, -b[1]];
-    const vc: [number, number, number] = [c[0], yc + lift, -c[1]];
-    if (ym > (ya + yb + yc) / 3 + lift + 0.003) {
-      const vm: [number, number, number] = [mx, ym, -my];
-      acc.tri(va, vb, vm, col, [a[0] / 8, a[1] / 8], [b[0] / 8, b[1] / 8], [mx / 8, my / 8]);
-      acc.tri(vb, vc, vm, col, [b[0] / 8, b[1] / 8], [c[0] / 8, c[1] / 8], [mx / 8, my / 8]);
-      acc.tri(vc, va, vm, col, [c[0] / 8, c[1] / 8], [a[0] / 8, a[1] / 8], [mx / 8, my / 8]);
-    } else {
-      acc.tri(va, vb, vc, col, [a[0] / 8, a[1] / 8], [b[0] / 8, b[1] / 8], [c[0] / 8, c[1] / 8]);
-    }
-  };
-
   for (const [ia, ib, ic] of faces) {
-    emitTri(ccw[ia], ccw[ib], ccw[ic], 0);
+    forEachConformalTri(ccw[ia], ccw[ib], ccw[ic], terrain, (p0, p1, p2) => {
+      const y0 = terrain.heightAt(p0[0], p0[1]) + yOff;
+      const y1 = terrain.heightAt(p1[0], p1[1]) + yOff;
+      const y2 = terrain.heightAt(p2[0], p2[1]) + yOff;
+      terrain.normalAt(p0[0], p0[1], _eastNA);
+      terrain.normalAt(p1[0], p1[1], _eastNB);
+      terrain.normalAt(p2[0], p2[1], _eastNC);
+      acc.smoothTri(
+        [p0[0], y0, -p0[1]],
+        [p1[0], y1, -p1[1]],
+        [p2[0], y2, -p2[1]],
+        [_eastNA.x, _eastNA.y, _eastNA.z],
+        [_eastNB.x, _eastNB.y, _eastNB.z],
+        [_eastNC.x, _eastNC.y, _eastNC.z],
+        col,
+        [p0[0] / 8, p0[1] / 8],
+        [p1[0] / 8, p1[1] / 8],
+        [p2[0] / 8, p2[1] / 8],
+      );
+    });
   }
 }
 
@@ -860,27 +856,34 @@ export function addDrapedStripe(
   terrain: Terrain,
   yOff: number,
   col: THREE.Color,
-  segs = 5,
+  _segs = 5,
 ): void {
   const dx = e1 - e0, dn = n1 - n0, len = Math.hypot(dx, dn);
   if (len < 0.05) return;
   const px = (-dn / len) * halfW, pn = (dx / len) * halfW;
-  const nSegs = terrain.isFlat ? 1 : Math.max(segs, Math.ceil(len / 0.85));
-  for (let k = 0; k < nSegs; k++) {
-    const t0 = k / nSegs, t1 = (k + 1) / nSegs;
-    const x0 = e0 + dx * t0, y0 = n0 + dn * t0;
-    const x1 = e0 + dx * t1, y1 = n0 + dn * t1;
-    const aE = x0 + px, aN = y0 + pn;
-    const bE = x0 - px, bN = y0 - pn;
-    const cE = x1 - px, cN = y1 - pn;
-    const dE = x1 + px, dN = y1 + pn;
-    const midY = terrain.heightAt((x0 + x1) * 0.5, (y0 + y1) * 0.5) + yOff;
-    const ya = Math.max(terrain.heightAt(aE, aN) + yOff, midY);
-    const yb = Math.max(terrain.heightAt(bE, bN) + yOff, midY);
-    const yc = Math.max(terrain.heightAt(cE, cN) + yOff, midY);
-    const yd = Math.max(terrain.heightAt(dE, dN) + yOff, midY);
-    acc.quad([aE, ya, -aN], [bE, yb, -bN], [cE, yc, -cN], [dE, yd, -dN], col);
-  }
+  const a: Vec2 = [e0 + px, n0 + pn];
+  const b: Vec2 = [e0 - px, n0 - pn];
+  const c: Vec2 = [e1 - px, n1 - pn];
+  const d: Vec2 = [e1 + px, n1 + pn];
+  const emit = (p0: Vec2, p1: Vec2, p2: Vec2) => {
+    const y0 = terrain.heightAt(p0[0], p0[1]) + yOff;
+    const y1 = terrain.heightAt(p1[0], p1[1]) + yOff;
+    const y2 = terrain.heightAt(p2[0], p2[1]) + yOff;
+    terrain.normalAt(p0[0], p0[1], _eastNA);
+    terrain.normalAt(p1[0], p1[1], _eastNB);
+    terrain.normalAt(p2[0], p2[1], _eastNC);
+    acc.smoothTri(
+      [p0[0], y0, -p0[1]],
+      [p1[0], y1, -p1[1]],
+      [p2[0], y2, -p2[1]],
+      [_eastNA.x, _eastNA.y, _eastNA.z],
+      [_eastNB.x, _eastNB.y, _eastNB.z],
+      [_eastNC.x, _eastNC.y, _eastNC.z],
+      col,
+    );
+  };
+  forEachConformalTri(a, b, c, terrain, emit);
+  forEachConformalTri(a, c, d, terrain, emit);
 }
 
 export function addCar(acc: Accum, e: number, n: number, y: number, yaw: number, col: THREE.Color): void {

@@ -2,6 +2,7 @@ import * as THREE from "three";
 import type { Building, Entrance, ParkingLot, Path, Vec2, WorldData } from "@wc/shared";
 import { isAnyRoad, isWalkway, MASK_ALL_PATHS, MASK_ANY_ROAD, type PavementIndex } from "../pavement";
 import { Terrain } from "../terrain";
+import { forEachConformalTri } from "../conformal";
 
 // University of Waterloo Place (UWP) OSM building IDs
 const UWP_IDS = {
@@ -146,6 +147,26 @@ class Accum {
     this.v(a[0], a[1], a[2], nx, ny, nz, ua[0], ua[1], col.r, col.g, col.b);
     this.v(b[0], b[1], b[2], nx, ny, nz, ub[0], ub[1], col.r, col.g, col.b);
     this.v(c[0], c[1], c[2], nx, ny, nz, uc[0], uc[1], col.r, col.g, col.b);
+  }
+
+  smoothTri(
+    a: [number, number, number],
+    b: [number, number, number],
+    c: [number, number, number],
+    na: [number, number, number],
+    nb: [number, number, number],
+    nc: [number, number, number],
+    col: THREE.Color,
+    ua: [number, number] = [0, 0],
+    ub: [number, number] = [1, 0],
+    uc: [number, number] = [0, 1],
+  ): void {
+    const abx = b[0] - a[0], abz = b[2] - a[2];
+    const acx = c[0] - a[0], acz = c[2] - a[2];
+    if (Math.abs(abx * acz - abz * acx) < 1e-6) return;
+    this.v(a[0], a[1], a[2], na[0], na[1], na[2], ua[0], ua[1], col.r, col.g, col.b);
+    this.v(b[0], b[1], b[2], nb[0], nb[1], nb[2], ub[0], ub[1], col.r, col.g, col.b);
+    this.v(c[0], c[1], c[2], nc[0], nc[1], nc[2], uc[0], uc[1], col.r, col.g, col.b);
   }
 
   quad(
@@ -495,9 +516,12 @@ function addFlatCap(acc: Accum, ring: Vec2[], y: number, col: THREE.Color, holes
   }
 }
 
+const _uwpNA = new THREE.Vector3();
+const _uwpNB = new THREE.Vector3();
+const _uwpNC = new THREE.Vector3();
+
 /**
- * Drape a triangulated polygon (with optional holes) smoothly onto the graded terrain surface,
- * recursively subdividing long edges and convex centers so green grass NEVER pokes through asphalt.
+ * Terrain-conformal smooth-normal draped polygon (zero polygon facets, zero T-junction cracks, zero dips).
  */
 function addDrapedCap(
   acc: Accum,
@@ -506,7 +530,7 @@ function addDrapedCap(
   yOff: number,
   col: THREE.Color,
   holes: Vec2[][] = [],
-  maxEdge = 2.6,
+  _maxEdge = 2.6,
 ): void {
   if (terrain.isFlat) {
     addFlatCap(acc, ring, yOff, col, holes);
@@ -518,51 +542,31 @@ function addDrapedCap(
   const pts: Vec2[] = [...ring];
   for (const h of holes) pts.push(...h);
 
-  const emitTri = (a: Vec2, b: Vec2, c: Vec2, depth: number): void => {
-    const ab = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    const bc = Math.hypot(c[0] - b[0], c[1] - b[1]);
-    const ca = Math.hypot(a[0] - c[0], a[1] - c[1]);
-    if (depth < 12 && Math.max(ab, bc, ca) > maxEdge) {
-      if (ab >= bc && ab >= ca) {
-        const m: Vec2 = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
-        emitTri(a, m, c, depth + 1);
-        emitTri(m, b, c, depth + 1);
-      } else if (bc >= ab && bc >= ca) {
-        const m: Vec2 = [(b[0] + c[0]) * 0.5, (b[1] + c[1]) * 0.5];
-        emitTri(a, b, m, depth + 1);
-        emitTri(a, m, c, depth + 1);
-      } else {
-        const m: Vec2 = [(c[0] + a[0]) * 0.5, (c[1] + a[1]) * 0.5];
-        emitTri(a, b, m, depth + 1);
-        emitTri(m, b, c, depth + 1);
-      }
-      return;
-    }
-    const ya = terrain.heightAt(a[0], a[1]) + yOff;
-    const yb = terrain.heightAt(b[0], b[1]) + yOff;
-    const yc = terrain.heightAt(c[0], c[1]) + yOff;
-    const mx = (a[0] + b[0] + c[0]) / 3;
-    const my = (a[1] + b[1] + c[1]) / 3;
-    const ym = terrain.heightAt(mx, my) + yOff + 0.012;
-    const va: [number, number, number] = [a[0], ya, -a[1]];
-    const vb: [number, number, number] = [b[0], yb, -b[1]];
-    const vc: [number, number, number] = [c[0], yc, -c[1]];
-    if (ym > (ya + yb + yc) / 3 + 0.005) {
-      const vm: [number, number, number] = [mx, ym, -my];
-      acc.tri(va, vb, vm, col, [a[0] / 8, a[1] / 8], [b[0] / 8, b[1] / 8], [mx / 8, my / 8]);
-      acc.tri(vb, vc, vm, col, [b[0] / 8, b[1] / 8], [c[0] / 8, c[1] / 8], [mx / 8, my / 8]);
-      acc.tri(vc, va, vm, col, [c[0] / 8, c[1] / 8], [a[0] / 8, a[1] / 8], [mx / 8, my / 8]);
-    } else {
-      acc.tri(va, vb, vc, col, [a[0] / 8, a[1] / 8], [b[0] / 8, b[1] / 8], [c[0] / 8, c[1] / 8]);
-    }
-  };
-
   for (const [ia, ib, ic] of faces) {
-    emitTri(pts[ia], pts[ib], pts[ic], 0);
+    forEachConformalTri(pts[ia], pts[ib], pts[ic], terrain, (p0, p1, p2) => {
+      const y0 = terrain.heightAt(p0[0], p0[1]) + yOff;
+      const y1 = terrain.heightAt(p1[0], p1[1]) + yOff;
+      const y2 = terrain.heightAt(p2[0], p2[1]) + yOff;
+      terrain.normalAt(p0[0], p0[1], _uwpNA);
+      terrain.normalAt(p1[0], p1[1], _uwpNB);
+      terrain.normalAt(p2[0], p2[1], _uwpNC);
+      acc.smoothTri(
+        [p0[0], y0, -p0[1]],
+        [p1[0], y1, -p1[1]],
+        [p2[0], y2, -p2[1]],
+        [_uwpNA.x, _uwpNA.y, _uwpNA.z],
+        [_uwpNB.x, _uwpNB.y, _uwpNB.z],
+        [_uwpNC.x, _uwpNC.y, _uwpNC.z],
+        col,
+        [p0[0] / 8, p0[1] / 8],
+        [p1[0] / 8, p1[1] / 8],
+        [p2[0] / 8, p2[1] / 8],
+      );
+    });
   }
 }
 
-/** Paint a straight stripe from `(e0, n0)` to `(e1, n1)` draped smoothly onto sloped terrain. */
+/** Paint a straight stripe from `(e0, n0)` to `(e1, n1)` terrain-conformally with smooth normals. */
 function addDrapedStripe(
   acc: Accum,
   e0: number, n0: number,
@@ -571,28 +575,34 @@ function addDrapedStripe(
   terrain: Terrain,
   yOff: number,
   col: THREE.Color,
-  segs = 3,
+  _segs = 3,
 ): void {
   const dx = e1 - e0, dn = n1 - n0, len = Math.hypot(dx, dn);
   if (len < 0.05) return;
   const px = (-dn / len) * halfW, pn = (dx / len) * halfW;
-  const nSegs = terrain.isFlat ? 1 : Math.max(1, segs);
-  for (let k = 0; k < nSegs; k++) {
-    const t0 = k / nSegs, t1 = (k + 1) / nSegs;
-    const x0 = e0 + dx * t0, y0 = n0 + dn * t0;
-    const x1 = e0 + dx * t1, y1 = n0 + dn * t1;
-    const a: Vec2 = [x0 + px, y0 + pn];
-    const b: Vec2 = [x0 - px, y0 - pn];
-    const c: Vec2 = [x1 - px, y1 - pn];
-    const d: Vec2 = [x1 + px, y1 + pn];
-    acc.quad(
-      [a[0], terrain.heightAt(a[0], a[1]) + yOff, -a[1]],
-      [b[0], terrain.heightAt(b[0], b[1]) + yOff, -b[1]],
-      [c[0], terrain.heightAt(c[0], c[1]) + yOff, -c[1]],
-      [d[0], terrain.heightAt(d[0], d[1]) + yOff, -d[1]],
+  const a: Vec2 = [e0 + px, n0 + pn];
+  const b: Vec2 = [e0 - px, n0 - pn];
+  const c: Vec2 = [e1 - px, n1 - pn];
+  const d: Vec2 = [e1 + px, n1 + pn];
+  const emit = (p0: Vec2, p1: Vec2, p2: Vec2) => {
+    const y0 = terrain.heightAt(p0[0], p0[1]) + yOff;
+    const y1 = terrain.heightAt(p1[0], p1[1]) + yOff;
+    const y2 = terrain.heightAt(p2[0], p2[1]) + yOff;
+    terrain.normalAt(p0[0], p0[1], _uwpNA);
+    terrain.normalAt(p1[0], p1[1], _uwpNB);
+    terrain.normalAt(p2[0], p2[1], _uwpNC);
+    acc.smoothTri(
+      [p0[0], y0, -p0[1]],
+      [p1[0], y1, -p1[1]],
+      [p2[0], y2, -p2[1]],
+      [_uwpNA.x, _uwpNA.y, _uwpNA.z],
+      [_uwpNB.x, _uwpNB.y, _uwpNB.z],
+      [_uwpNC.x, _uwpNC.y, _uwpNC.z],
       col,
     );
-  }
+  };
+  forEachConformalTri(a, b, c, terrain, emit);
+  forEachConformalTri(a, c, d, terrain, emit);
 }
 
 function addPerimeterBand(
@@ -1351,10 +1361,12 @@ function buildCMH(
   // 3-Bin Waste & Recycling Station at bottom-left corner of NW steps (media_1796358232604!)
   const binFrame = new THREE.Color(0x2c2f34);
   const binU = uTerraceOut - stairSpan - 0.95;
-  boxUV(buckets.trim, binU, binU + 0.72, 1.25, 3.05, plazaG + 0.04, plazaG + 1.05, binFrame);
-  boxUV(buckets.paint, binU - 0.04, binU, 1.33, 1.85, plazaG + 0.22, plazaG + 0.88, new THREE.Color(0x4a4f56)); // garbage
-  boxUV(buckets.paint, binU - 0.04, binU, 1.91, 2.43, plazaG + 0.22, plazaG + 0.88, new THREE.Color(0x2c6eb8)); // blue recycling
-  boxUV(buckets.paint, binU - 0.04, binU, 2.49, 2.97, plazaG + 0.22, plazaG + 0.88, new THREE.Color(0x3b7a4c)); // organics
+  const [binE, binN] = uvToEN(binU + 0.36, 2.15);
+  const binG = terrain.isFlat ? plazaG : Math.max(plazaG, terrain.heightAt(binE, binN) - datumY + 0.04);
+  boxUV(buckets.trim, binU, binU + 0.72, 1.25, 3.05, binG, binG + 1.01, binFrame);
+  boxUV(buckets.trim, binU - 0.04, binU, 1.33, 1.85, binG + 0.18, binG + 0.84, new THREE.Color(0x4a4f56)); // garbage
+  boxUV(buckets.trim, binU - 0.04, binU, 1.91, 2.43, binG + 0.18, binG + 0.84, new THREE.Color(0x2c6eb8)); // blue recycling
+  boxUV(buckets.trim, binU - 0.04, binU, 2.49, 2.97, binG + 0.18, binG + 0.84, new THREE.Color(0x3b7a4c)); // organics
 
   // I. Right-Side SW Plaza Details OUTSIDE `e7` (v ≈ -3.6) & `e9` (media_1796355539190):
   // Sleek dark-gray metal bench on concrete plaza in front of the 2 tall vertical windows on e7
@@ -2014,12 +2026,23 @@ function addParkedCar(
     dhde = (terrain.heightAt(e + eps, n) - terrain.heightAt(e - eps, n)) / (2 * eps);
     dhdn = (terrain.heightAt(e, n + eps) - terrain.heightAt(e, n - eps)) / (2 * eps);
   }
+  // A01 lots follow the (smoothed) ground rather than a plane: lift the tangent plane by however far the
+  // ground rises above it under the car's corners so the contact pad and tyres never sink into the asphalt.
+  let lift = 0;
+  if (!terrain.isFlat) {
+    for (const sw of [-1, 1]) for (const sl of [-1, 1]) {
+      const ce = e + sw * (halfW + 0.1) * tE + sl * (halfL + 0.1) * fE;
+      const cn = n + sw * (halfW + 0.1) * tN + sl * (halfL + 0.1) * fN;
+      lift = Math.max(lift, terrain.heightAt(ce, cn) + lotOffset - (gy + (ce - e) * dhde + (cn - n) * dhdn));
+    }
+  }
+  const gyL = gy + lift;
   for (let bi = 0; bi < carBuckets.length; bi++) {
     const pos = carBuckets[bi].pos;
     for (let idx = starts[bi]; idx < pos.length; idx += 3) {
       const vx = pos[idx];
       const vz = pos[idx + 2];
-      pos[idx + 1] += gy + (vx - e) * dhde + (-vz - n) * dhdn;
+      pos[idx + 1] += gyL + (vx - e) * dhde + (-vz - n) * dhdn;
     }
   }
 }
