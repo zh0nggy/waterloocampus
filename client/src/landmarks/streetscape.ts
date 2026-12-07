@@ -9,6 +9,7 @@ import {
   makeEastBuckets,
   pointInRing,
 } from "./eastShared";
+import { isInColumbiaNorth } from "./columbiaNorth";
 import { isInWestmountSouth } from "./westmountSouth";
 
 /**
@@ -48,6 +49,8 @@ function inBuiltAreas(e: number, n: number, pad = 12): boolean {
   }
   // Westmount South / Beechwood (strictly south of Westmount Rd N & west of University Ave W, plus Westmount Rd N corridor)
   if (isInWestmountSouth(e, n, -Math.max(24, pad))) return true;
+  // Columbia North / R&T Park / Columbia Lake (north of Columbia St W & west of railroad, plus Columbia St W corridor)
+  if (isInColumbiaNorth(e, n, -Math.max(24, pad))) return true;
   return false;
 }
 
@@ -87,6 +90,16 @@ const GRT_BUS_STOPS: GrtBusStopSpec[] = [
   { id: "1116", e: 291, n: 654, routes: "19 31", shelter: false, note: "Phillip & Columbia NB (05_eastCampus_roadmap 2026)" },
   { id: "1117", e: 274, n: 650, routes: "19 31", shelter: true, note: "Phillip & ICON SB shelter (pqP3ZL0nvgu04EqZxYY-2g 2025-05)" },
   { id: "1118", e: 463, n: 813, routes: "13 31 201", shelter: false, note: "Columbia & Lester EB (07_lesterColumbia_roadmap 2026)" },
+  // Columbia North / R&T Park / Columbia Lake corridor (01-04_road_overlay + May 2025 Street View)
+  { id: "1119", e: -1001, n: 116, routes: "13 31 201", shelter: false, note: "Columbia & Columbia Lake WB (04_sw_columbia_lake_road + k9Xx22FKZCi_55fMVPCKVA 2025-05)" },
+  { id: "1120", e: -1006, n: 98, routes: "13 31 201", shelter: false, note: "Columbia & Columbia Lake EB (04_sw_columbia_lake_road + k9Xx22FKZCi_55fMVPCKVA 2025-05)" },
+  { id: "1121", e: -649, n: 296, routes: "13 31 201", shelter: false, note: "Columbia & Brubacher/Villages WB (01_west_lake_opentext_road + CctoXid33_E42h-7PCtVmg 2025-05)" },
+  { id: "1122", e: -606, n: 296, routes: "13 31 201", shelter: false, note: "Columbia & Ring Rd EB (01_west_lake_opentext_road + CctoXid33_E42h-7PCtVmg 2025-05)" },
+  { id: "1123", e: -276, n: 502, routes: "13 31", shelter: false, note: "Hagey & Columbia NB (02_center_cif_fields_road + yHOzyjVoG1pBoPfSRJ1PDA 2025-05)" },
+  { id: "1124", e: -118, n: 554, routes: "13 31 201", shelter: false, note: "Columbia & Optometry WB (03_east_optometry_rt_road + f6Em-eHyuFH1Jugr3sMvqQ 2025-05)" },
+  { id: "1125", e: -98, n: 542, routes: "13 31 201", shelter: false, note: "Columbia & Optometry EB (03_east_optometry_rt_road + f6Em-eHyuFH1Jugr3sMvqQ 2025-05)" },
+  { id: "1126", e: -368, n: 688, routes: "13 31", shelter: false, note: "Hagey & Lot X NB (03_east_optometry_rt_road + mySlsE0zavQxDh7YFOobyA 2025-05)" },
+  { id: "1127", e: -445, n: 792, routes: "13 31", shelter: false, note: "Hagey & Frank Tompa SB (02_center_cif_fields_road + XPNto5O0mNSrmH7HDtIIBQ 2025-05)" },
 ];
 
 /** Signalized major intersections verified on May-July 2025 Street View. */
@@ -112,6 +125,7 @@ const SIGNALIZED_INTERSECTIONS: SignalizedIntersectionSpec[] = [
   { e: 432.9, n: 807.3, streetA: "COLUMBIA ST W", streetB: "LESTER ST", dirA: [0.89, 0.45], dirB: [-0.45, 0.89], note: "kZVkqP4IHZo6FXJtJp-8Pw 2025-05" },
   { e: 370.9, n: 488.4, streetA: "PHILLIP ST", streetB: "TRANSIT PLAZA RD", dirA: [-0.46, 0.89], dirB: [0.88, 0.47], note: "tsXAp4fR5bYCZcwZWHLaWg 2025-05" },
   { e: 903.9, n: 46.9, streetA: "SEAGRAM DR", streetB: "ALBERT ST", dirA: [0.80, 0.60], dirB: [-0.48, 0.88], note: "08_seagramSouth_roadmap 2026" },
+  { e: -270.0, n: 471.0, streetA: "COLUMBIA ST W", streetB: "HAGEY BLVD", dirA: [0.89, 0.45], dirB: [-0.45, 0.89], note: "yHOzyjVoG1pBoPfSRJ1PDA 2025-05" },
 ];
 
 /** Stop-controlled & local intersections (STOP signs + crossed green Waterloo street-name blades). */
@@ -155,6 +169,11 @@ const LOCAL_INTERSECTIONS: LocalIntersectionSpec[] = [
   { e: -1045.0, n: -526.6, mainStreet: "CRAIGLEITH DR", minorStreet: "OLD POST CROSSING", mainDir: [-1.00, 0.02], minorDir: [-0.14, -0.99], stopSigns: true },
   { e: -980.0, n: -594.3, mainStreet: "CRAIGLEITH DR", minorStreet: "COMBERMERE CRES", mainDir: [-0.61, 0.79], minorDir: [0.79, 0.62], stopSigns: true },
   { e: -951.4, n: -691.6, mainStreet: "CRAIGLEITH DR", minorStreet: "COMBERMERE CRES", mainDir: [-0.16, 0.99], minorDir: [-0.98, -0.21], stopSigns: true },
+  // Columbia North / R&T Park local intersections (verified on May 2025 Street View & Google Maps Roadmap)
+  { e: -625.0, n: 295.0, mainStreet: "COLUMBIA ST W", minorStreet: "RING RD", mainDir: [0.89, 0.45], minorDir: [-0.45, 0.89], stopSigns: true },
+  { e: -340.0, n: 606.0, mainStreet: "HAGEY BLVD", minorStreet: "OPTOMETRY DR", mainDir: [-0.45, 0.89], minorDir: [0.89, 0.45], stopSigns: true },
+  { e: -745.0, n: 600.0, mainStreet: "FRANK TOMPA DR", minorStreet: "BRUBACHER RD", mainDir: [0.89, 0.45], minorDir: [-0.45, 0.89], stopSigns: true },
+  { e: -105.0, n: 550.0, mainStreet: "COLUMBIA ST W", minorStreet: "LOT OV ENTRY", mainDir: [0.89, 0.45], minorDir: [-0.45, 0.89], stopSigns: true },
 ];
 
 /**

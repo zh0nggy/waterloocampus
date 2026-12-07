@@ -2,6 +2,7 @@ import * as THREE from "three";
 import type { ParkingLot, WorldData } from "@wc/shared";
 import type { PavementIndex } from "../pavement";
 import { Terrain } from "../terrain";
+import { buildColumbiaNorthLandmarks } from "./columbiaNorth";
 import { buildEastCampusLandmarks } from "./eastCampus";
 import { buildEngineeringLandmarks } from "./engineering";
 import { buildLesterColumbiaLandmarks } from "./lesterColumbia";
@@ -95,8 +96,13 @@ export function buildLandmarks(
   for (const id of wms.handledIds) handledIds.add(id);
   for (const id of wms.handledParkingIds) handledParkingIds.add(id);
 
-  // Road streetlights, Waterloo street signs, Ontario traffic signals, all 18 roadside GRT bus stops,
-  // and both ION LRT stations across all 10 built districts.
+  const cn = buildColumbiaNorthLandmarks(world, unclaimedParking(), pavement, terrain, maxAnisotropy);
+  group.add(cn.group);
+  for (const id of cn.handledIds) handledIds.add(id);
+  for (const id of cn.handledParkingIds) handledParkingIds.add(id);
+
+  // Road streetlights, Waterloo street signs, Ontario traffic signals, all roadside GRT bus stops,
+  // and both ION LRT stations across all 11 built districts.
   group.add(buildStreetscape(world, parking, pavement, terrain, maxAnisotropy));
 
   return { group, handledIds, handledPartKeys, handledParkingIds };
