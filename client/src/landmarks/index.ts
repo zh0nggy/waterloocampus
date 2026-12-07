@@ -9,6 +9,7 @@ import { buildEngineeringLandmarks } from "./engineering";
 import { buildLesterColumbiaLandmarks } from "./lesterColumbia";
 import { buildPhillipCorridorLandmarks } from "./phillipCorridor";
 import { buildPlazaLandmarks } from "./plaza";
+import { buildRingRoadCoreLandmarks } from "./ringRoadCore";
 import { buildSeagramSouthLandmarks } from "./seagramSouth";
 import { buildStreetscape } from "./streetscape";
 import { buildTerminusLandmarks } from "./terminus";
@@ -113,8 +114,13 @@ export function buildLandmarks(
   for (const id of westRes.handledIds) handledIds.add(id);
   for (const id of westRes.handledParkingIds) handledParkingIds.add(id);
 
+  const ringRoadCore = buildRingRoadCoreLandmarks(world, unclaimedParking(), pavement, terrain, maxAnisotropy);
+  group.add(ringRoadCore.group);
+  for (const id of ringRoadCore.handledIds) handledIds.add(id);
+  for (const id of ringRoadCore.handledParkingIds) handledParkingIds.add(id);
+
   // Road streetlights, Waterloo street signs, Ontario traffic signals, all roadside GRT bus stops,
-  // and both ION LRT stations across all 13 built districts.
+  // and both ION LRT stations across all 14 built districts (100% of campus).
   group.add(buildStreetscape(world, parking, pavement, terrain, maxAnisotropy));
 
   return { group, handledIds, handledPartKeys, handledParkingIds };

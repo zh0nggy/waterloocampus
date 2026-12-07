@@ -11,6 +11,7 @@ import {
 } from "./eastShared";
 import { isInColleges } from "./colleges";
 import { isInColumbiaNorth } from "./columbiaNorth";
+import { isInRingRoadCore } from "./ringRoadCore";
 import { isInWestmountSouth } from "./westmountSouth";
 import { isInWestResidences } from "./westResidences";
 
@@ -57,6 +58,8 @@ function inBuiltAreas(e: number, n: number, pad = 12): boolean {
   if (isInColleges(e, n, -Math.max(24, pad))) return true;
   // West Residences & Federation Hall (REV, MKV, V1, Tutor's Houses, Federation Hall & Laurel Creek green belts)
   if (isInWestResidences(e, n, -Math.max(24, pad))) return true;
+  // Ring Road Core Campus (all buildings & roads inside and around Ring Road)
+  if (isInRingRoadCore(e, n, Math.max(18, pad))) return true;
   return false;
 }
 
@@ -110,6 +113,11 @@ const GRT_BUS_STOPS: GrtBusStopSpec[] = [
   { id: "1128", e: -52, n: -303, routes: "9 13 30", shelter: false, note: "Ring Rd @ EV3 / Colleges EB (04_east_mhr_creek_roadmap + Cvsx3CokuHoshC7JxFoerQ 2025-05)" },
   // West Residences / Federation Hall corridor
   { id: "1129", e: -401, n: 244, routes: "9 13 30", shelter: true, note: "Ring Rd @ Federation Hall / Villages Rd (04_fedhall_north_roadmap + 6pvF7cO2Shs3C6mpudGoIA 2025-05)" },
+  // Ring Road Core corridor (01/02/04/05 road overlays + May 2025 Street View)
+  { id: "1130", e: -230, n: 390, routes: "9 13 30", shelter: false, note: "Ring Rd @ BMH / AHS Expansion (01_nw_pac_bmh_roadmap + ou17fyiGY7O5hWeQ-FDhYw 2025-05)" },
+  { id: "1131", e: 105, n: 295, routes: "9 13 19 30 31", shelter: false, note: "Ring Rd @ Davis Centre NW (02_n_math_dc_roadmap + zC201TK7GrUqiPCgTn7zAA 2025-05)" },
+  { id: "1132", e: 144, n: 238, routes: "9 13 19 30 31", shelter: true, note: "Ring Rd @ Davis Centre SE shelter replacing w1488890722 (02_n_math_dc_roadmap + w-W07F12vi-Lf_6Rp_K3Iw 2025-05)" },
+  { id: "1133", e: 222, n: -205, routes: "9 13 30", shelter: true, note: "Ring Rd @ South Campus Hall shelter replacing w1488890714 (05_south_arts_roadmap + okDXDsifL6xgReA4TSDApA 2025-05)" },
 ];
 
 /** Signalized major intersections verified on May-July 2025 Street View. */
@@ -191,6 +199,8 @@ const LOCAL_INTERSECTIONS: LocalIntersectionSpec[] = [
   { e: -410.6, n: 234.4, mainStreet: "RING RD", minorStreet: "VILLAGES RD", mainDir: [0.06, 1.00], minorDir: [-0.90, 0.44], stopSigns: true },
   { e: -827.5, n: 122.0, mainStreet: "VILLAGES RD", minorStreet: "REV RD", mainDir: [0.89, 0.45], minorDir: [-0.14, -0.99], stopSigns: true },
   { e: -736.9, n: 165.7, mainStreet: "VILLAGES RD", minorStreet: "W CULDESAC", mainDir: [0.89, 0.45], minorDir: [0.46, -0.89], stopSigns: true },
+  // Ring Road Core north entrance intersection (exact world.json road junction, May 2025 Street View & Roadmap)
+  { e: -234.6, n: 394.2, mainStreet: "RING RD", minorStreet: "NORTH CAMPUS RD", mainDir: [0.89, 0.45], minorDir: [-0.46, 0.89], stopSigns: true },
 ];
 
 /**

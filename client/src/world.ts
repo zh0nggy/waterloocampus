@@ -1145,6 +1145,7 @@ function buildPaths(paths: Path[], pavement: PavementIndex, terrain: Terrain): T
       }
       // 4 Colleges Laurel Creek bridges: (-187,45), (-136,-30), (-118,-243), (-30,-519)
       // plus REV enclosed glazed footbridge over Laurel Creek: (-877.9, -74.5)
+      // plus Ring Road Core elevated skybridges & CPH–University Ave W Pedestrian Overpass (path[231]: [372.4, -8.2])
       const cxBridge = (p.points[0][0] + p.points[p.points.length - 1][0]) * 0.5;
       const cyBridge = (p.points[0][1] + p.points[p.points.length - 1][1]) * 0.5;
       if (
@@ -1152,7 +1153,16 @@ function buildPaths(paths: Path[], pavement: PavementIndex, terrain: Terrain): T
         Math.hypot(mid[0] - -136.3, mid[1] - -29.6) < 10 ||
         Math.hypot(mid[0] - -118.1, mid[1] - -243.2) < 10 ||
         Math.hypot(mid[0] - -29.8, mid[1] - -519.1) < 10 ||
-        Math.hypot(cxBridge - -877.9, cyBridge - -74.5) < 12
+        Math.hypot(cxBridge - -877.9, cyBridge - -74.5) < 12 ||
+        Math.hypot(cxBridge - 372.4, cyBridge - -8.2) < 16 ||   // CPH–University Ave W Overpass
+        Math.hypot(cxBridge - -139.2, cyBridge - 187.7) < 12 || // SLC–MC skybridge
+        Math.hypot(cxBridge - 33.3, cyBridge - 205.0) < 10 ||   // C2–DC skybridge
+        Math.hypot(cxBridge - -79.0, cyBridge - 127.7) < 10 ||  // MC–QNC skybridge
+        Math.hypot(cxBridge - -57.5, cyBridge - -16.2) < 10 ||  // STC–NH skybridge
+        Math.hypot(cxBridge - 261.7, cyBridge - -33.8) < 10 ||  // E2–DWE skybridge
+        Math.hypot(cxBridge - -2.2, cyBridge - 142.6) < 8 ||    // C2–ESC skybridge
+        Math.hypot(cxBridge - 221.8, cyBridge - 93.0) < 8 ||    // E2–E3 skybridge
+        Math.hypot(cxBridge - -221.0, cyBridge - 287.9) < 8     // LHI–BMH skybridge
       ) {
         continue;
       }
