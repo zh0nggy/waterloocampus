@@ -1,7 +1,9 @@
+import { residences, type ResidenceFrontage } from "../a01Access";
+import type { Obstacle } from "../collision";
 import { onA01Approach } from "./a01Frontages";
 import * as THREE from "three";
 import type { Building, Entrance, ParkingLot, Path, Vec2, WorldData } from "@wc/shared";
-import { isAnyRoad, isWalkway, MASK_ALL_PATHS, MASK_ANY_ROAD, type PavementIndex } from "../pavement";
+import { forEachCurbRun, isAnyRoad, isWalkway, MASK_ALL_PATHS, MASK_ANY_ROAD, type PavementIndex } from "../pavement";
 import { Terrain } from "../terrain";
 import { forEachConformalTri } from "../conformal";
 
@@ -24,26 +26,17 @@ const COURT_IDS = new Set<string>([
   UWP_IDS.woolwich,
 ]);
 
-// October 2020 unless noted. Camera rays intersect the original perimeter before wing splitting.
-const FORCED_BRICK_LINKS: Record<string, Vec2[]> = {
-  [UWP_IDS.waterloo]: [[618.28, -44.29], [696.25, -68.18]], // Ui4XWFSWz3VkU7vsdcC4zg, A4L45Daf_CesM74lz2niIQ (May 2025)
-  [UWP_IDS.wilmot]: [[548.1, 75.3], [515.36, 102.43]], // hAkp_dT82A4uc9uwYhusgw, ys1fZIEkMOKD-J6O-89g0g
-  [UWP_IDS.wellesley]: [[553.74, 120.99]], // dJ7HJ21uooE_CgEfsxiKZw
-  [UWP_IDS.woolwich]: [[750.97, -23.4]], // 9c8rcBaQn0m4wICw773a9A
+const COURT_LOBBIES: Record<string, ResidenceFrontage[]> = {
+  [UWP_IDS.wilmot]: [residences.wilmotNorth, residences.wilmotSouth],
+  [UWP_IDS.wellesley]: [residences.wellesleyNorth, residences.wellesleySouth],
+  [UWP_IDS.waterloo]: [residences.waterlooNorth, residences.waterlooSouth],
+  [UWP_IDS.woolwich]: [residences.woolwichNorth, residences.woolwichSouth],
 };
 
 const COURT_BALCONIES: Record<string, Vec2[]> = {
   [UWP_IDS.woolwich]: [[768.4, -19.8], [759.9, 50.65]], // hcSTN_p-HtmkgGCI7fYLzQ (May 2025), HIDPwsFpGSQ6e9cG74qfPg (Oct 2018)
   [UWP_IDS.wilmot]: [[485.5, 48.0], [485.36, 91.62]], // 7ioexHZXpFA4f4SS31qU-w, u6Tzu25GsaWDCsqcgHSxzQ
   [UWP_IDS.waterloo]: [[695.15, -50.1]], // N3rVva3gjwgc-hI6I0I14Q
-};
-
-// The projecting end bays have a single off-centre casement at every level.
-const COURT_END_WINDOWS: Record<string, Vec2[]> = {
-  [UWP_IDS.wilmot]: [[486.43, 38.97], [485.5, 98.38]], // 7ioexHZXpFA4f4SS31qU-w, u6Tzu25GsaWDCsqcgHSxzQ
-  [UWP_IDS.wellesley]: [[564.3, 146.67]], // dJ7HJ21uooE_CgEfsxiKZw
-  [UWP_IDS.woolwich]: [[724.34, -15.52]], // 9c8rcBaQn0m4wICw773a9A
-  [UWP_IDS.waterloo]: [[696.55, -45.95]], // N3rVva3gjwgc-hI6I0I14Q
 };
 
 // Google satellite and October 2020 Street View. These are paved service courts, not parking stalls.
@@ -55,8 +48,6 @@ const SERVICE_APRONS: Vec2[][] = [
   [[566,25],[575,13],[594,-9],[598,-6],[577,21],[571,27]],
   // Wellesley west entrance, rjFJlgyNYaMUhbpgCBGdsA
   [[530,118],[536,110],[547,110],[554,121],[550,125],[539,120]],
-  // Wilmot north drop-off, ys1fZIEkMOKD-J6O-89g0g
-  [[491,115],[501,101],[508,96],[519,105],[508,126]],
   // Beck south entrance, HH0N88qq3tKUQGG3USmFHA
   [[662,6],[668,12],[684,24],[689,17],[674,1]],
 ];
@@ -79,7 +70,50 @@ export function inUwpServiceCourt(e: number, n: number): boolean {
 
 /** White-painted panel sections on Court walls: [startE, startN, endE, endN] along the wall (Woolwich S, 2025-05). */
 const COURT_WHITE_PANELS: Record<string, [number, number, number, number][]> = {
+  [UWP_IDS.waterloo]: [[693.80, -48.50, 697.29, -45.30]], // return beside stacked balconies
   [UWP_IDS.woolwich]: [[770.6, -18.1, 776.0, -13.7]],
+};
+
+// Bay sequences measured along the original CCW footprint edges, before
+// splitting the wings at the grade break (UniversityPlace / UWPCourts,
+// c237f94). Each line covers ten edges. Uppercase starts above a lobby,
+// n = stair light, s = paired sash, w = wide sash, dash = blank return.
+// Fit the repeats to the local walls, which differ slightly at the corners.
+const COURT_BAYS: Record<string, string[]> = {
+  [UWP_IDS.wilmot]: [
+    "sswss ss s - ss n - sssswss - n",
+    "ss sssws - n sswss ss n - sw ss",
+    "swsss ss s - swssss ssswss s - - sssws",
+    "s n - sswsss S SWS - SWss s -",
+    "- ssssws ssswss swss - ssswss - n ss sswssswsssn",
+    "- - S SWS S wsss s s - swssss",
+    "sswssss n -",
+  ].join(" ").split(" "),
+  [UWP_IDS.wellesley]: [
+    "swssss - n ss sswss s sws n s ss",
+    "ssw ss n - sswss ss n - sssswss -",
+    "ss - - - n ss ssws s - n",
+    "sssswss swssss - n s swSS S SSW - S",
+    "- ssw ssss ss n - sssswss ssws sssswss swssss",
+    "- s - ssws - SSW S ssswss - n",
+    "ss sswss - s sssswss",
+  ].join(" ").split(" "),
+  [UWP_IDS.waterloo]: [
+    "ssswss - n ss sswss swss - s - ssws",
+    "- swss n sswss ss n - sssswss n -",
+    "ss - s s sswss - n sssswss ssssws -",
+    "s n swss - SSWS - - nssnssws ss n",
+    "- sssswss swss sssswss ssssws - s - ssWS -",
+    "SSW S sswss - n ss sswss - n sssswss",
+  ].join(" ").split(" "),
+  [UWP_IDS.woolwich]: [
+    "- n ss swss nS SSWS WS - swsssswss -",
+    "s - swsss swss sssswss sswss - s - ssWS",
+    "- SSS WS sswss - n - sswss - n",
+    "sssswss ssswss - n - sswss swss - s ss",
+    "ssw ss nn - sswss ss n - sswsss -",
+    "ss - - n ss sswss - n sswss sssws",
+  ].join(" ").split(" "),
 };
 
 type TreeKind = "pine" | "spruce" | "columnar" | "broad" | "young";
@@ -127,6 +161,10 @@ const UWP_TREES: { e: number; n: number; kind: TreeKind; h: number; src: "sv" | 
   { e: 751.6, n: 50.6, kind: "pine", h: 13, src: "sv" },        // Woolwich N lawn (pano kjXdC4dGMy54ykiOAOS3qw)
   { e: 747.2, n: 39.5, kind: "broad", h: 10.6, src: "sv" },
   { e: 758.4, n: 55.7, kind: "pine", h: 13, src: "sv" },
+  // Wilmot North parking verge, October 2020, qKtJYqSaHUK-5of7pj9m2w and zyFfrEZErojdso82iIo2dA
+  { e: 510.4, n: 114.2, kind: "spruce", h: 11.4, src: "sv" },
+  { e: 513.4, n: 116.2, kind: "pine", h: 12.8, src: "sv" },
+  { e: 493.6, n: 104.4, kind: "pine", h: 10.4, src: "sv" },
   { e: 526.5, n: 105.7, kind: "pine", h: 15, src: "sv" },       // Wilmot N (pano ys1fZIEkMOKD-J6O-89g0g)
   { e: 690.7, n: 33.1, kind: "broad", h: 9, src: "osm" },
   { e: 677.7, n: 48.5, kind: "broad", h: 9, src: "osm" },
@@ -498,27 +536,6 @@ function projectOntoRing(px: number, py: number, ring: Vec2[]): WallHit {
   return best;
 }
 
-/** Find the best wall edge facing a target point `(targetE, targetN)`. */
-function findFacingEdge(ring: Vec2[], targetE: number, targetN: number, minLen = 4.5) {
-  let best = { idx: 0, midE: 0, midN: 0, tE: 1, tN: 0, len: 0, score: -Infinity };
-  for (let i = 0; i < ring.length; i++) {
-    const [x1, y1] = ring[i], [x2, y2] = ring[(i + 1) % ring.length];
-    const dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy);
-    if (len < minLen) continue;
-    const tE = dx / len, tN = dy / len;
-    const nE = tN, nN = -tE;
-    const midE = (x1 + x2) * 0.5, midN = (y1 + y2) * 0.5;
-    const toE = targetE - midE, toN = targetN - midN;
-    const d = Math.hypot(toE, toN) || 1;
-    const align = (nE * toE + nN * toN) / d;
-    const score = align * 2.0 - d * 0.008 + Math.min(len, 20) * 0.02;
-    if (score > best.score) best = { idx: i, midE, midN, tE, tN, len, score };
-  }
-  return best;
-}
-
-// ---------- Shared 3D building primitives ----------
-
 function addSolidWalls(
   acc: Accum,
   ring: Vec2[],
@@ -784,13 +801,14 @@ function sampleDoorGroundY(
 ): number {
   if (terrain.isFlat) return 0;
   const nE = tN, nN = -tE;
+  const { surface, lift } = terrain.entranceGrade(midE + nE * (baseOffset + 0.5), midN + nN * (baseOffset + 0.5));
   const ys = [
-    terrain.heightAt(midE + nE * baseOffset, midN + nN * baseOffset),
-    terrain.heightAt(midE - halfW * tE + nE * (baseOffset + 0.15), midN - halfW * tN + nN * (baseOffset + 0.15)),
-    terrain.heightAt(midE + halfW * tE + nE * (baseOffset + 0.15), midN + halfW * tN + nN * (baseOffset + 0.15)),
-    terrain.heightAt(midE + nE * (baseOffset + 0.50), midN + nN * (baseOffset + 0.50)),
+    surface.heightAt(midE + nE * baseOffset, midN + nN * baseOffset),
+    surface.heightAt(midE - halfW * tE + nE * (baseOffset + 0.15), midN - halfW * tN + nN * (baseOffset + 0.15)),
+    surface.heightAt(midE + halfW * tE + nE * (baseOffset + 0.15), midN + halfW * tN + nN * (baseOffset + 0.15)),
+    surface.heightAt(midE + nE * (baseOffset + 0.50), midN + nN * (baseOffset + 0.50)),
   ];
-  return Math.min(...ys) - datumY - 0.03;
+  return Math.min(...ys) + lift - datumY - 0.12;
 }
 
 /**
@@ -844,20 +862,21 @@ function addGlazedDoubleDoor(
       barCol,
     );
   }
-  // Terrain-draped flush concrete threshold matching exact sidewalk height (zero sticking-out wedge!)
+  // Taper wide thresholds into the approach and tuck the join just below the walk.
   if (landingDepth > 0.05) {
-    const hw = width * 0.54;
+    const hw = width * 0.5;
     const d0 = baseOffset;
     const d1 = baseOffset + landingDepth;
     const topCol = new THREE.Color(0xdad7cf);
     const sideCol = new THREE.Color(0xc2beb5);
-    const walkYOff = terrain && !terrain.isFlat ? 0.068 + 0.11 : 0.068;
+    const grade = terrain?.entranceGrade(midE + nE * d1, midN + nN * d1);
+    const front = Math.min(hw, grade?.halfWidth ?? hw);
 
     const topYAt = (s: number, d: number): number => {
-      if (!terrain || terrain.isFlat) return doorY + 0.07;
+      if (!grade) return doorY + 0.07;
       const e = midE + s * tE + d * nE;
       const n = midN + s * tN + d * nN;
-      return terrain.heightAt(e, n) + walkYOff - datumY;
+      return grade.surface.heightAt(e, n) + grade.lift - 0.004 - datumY;
     };
     const botYAt = (s: number, d: number): number => {
       if (!terrain || terrain.isFlat) return Math.min(foundationDrop, doorY - 0.25);
@@ -868,12 +887,12 @@ function addGlazedDoubleDoor(
 
     const a = pt(-hw, d0, topYAt(-hw, d0));
     const b = pt(hw, d0, topYAt(hw, d0));
-    const c = pt(hw, d1, topYAt(hw, d1));
-    const d = pt(-hw, d1, topYAt(-hw, d1));
+    const c = pt(front, d1, topYAt(front, d1));
+    const d = pt(-front, d1, topYAt(-front, d1));
     const aB = pt(-hw, d0, botYAt(-hw, d0));
     const bB = pt(hw, d0, botYAt(hw, d0));
-    const cB = pt(hw, d1, botYAt(hw, d1));
-    const dB = pt(-hw, d1, botYAt(-hw, d1));
+    const cB = pt(front, d1, botYAt(front, d1));
+    const dB = pt(-front, d1, botYAt(-front, d1));
 
     // Flush top (+Y) + seated perimeter skirts
     buckets.trim.quad(d, c, b, a, topCol);
@@ -952,7 +971,6 @@ function signedArea2D(ring: Vec2[]): number {
 interface SteppedCourtWing {
   ring: Vec2[];
   baseY: number;
-  floors: number;
   cutLine: { cx: number; cy: number; ux: number; uy: number; uCut: number } | null;
 }
 
@@ -1007,27 +1025,17 @@ function splitCourtIntoSteppedWings(b: Building, terrain: Terrain): SteppedCourt
 
   if (!bestCut) {
     const baseY = terrain.isFlat ? 0 : maxY(ring) + 0.04;
-    return [{ ring, baseY, floors: 3, cutLine: null }];
+    return [{ ring, baseY, cutLine: null }];
   }
 
   const cutLine = { cx, cy, ux, uy, uCut: bestCut.uCut };
-  const makeWing = (subRing: Vec2[], isLowWaterlooNW: boolean): SteppedCourtWing => {
-    const baseY = terrain.isFlat ? 0 : maxY(subRing) + 0.04;
-    return {
-      ring: subRing,
-      baseY,
-      floors: isLowWaterlooNW ? 2 : 3, // Waterloo Court NW wing is 2 storeys on Street View; all others strictly 3!
-      cutLine,
-    };
-  };
-
-  // For Waterloo Court, the NW half (smaller average east) steps down to 2 storeys (verified on Street View)
-  const avgEA = bestCut.a.reduce((s, p) => s + p[0], 0) / bestCut.a.length;
-  const avgEB = bestCut.b.reduce((s, p) => s + p[0], 0) / bestCut.b.length;
-  const aIsWaterlooNW = b.id === UWP_IDS.waterloo && avgEA < avgEB;
-  const bIsWaterlooNW = b.id === UWP_IDS.waterloo && avgEB < avgEA;
-
-  return [makeWing(bestCut.a, aIsWaterlooNW), makeWing(bestCut.b, bIsWaterlooNW)];
+  // UWPCourts.glb has three rows of sashes on both Waterloo wings.
+  // Preserve the change of grade through separate foundations.
+  return [bestCut.a, bestCut.b].map(subRing => ({
+    ring: subRing,
+    baseY: terrain.isFlat ? 0 : maxY(subRing) + 0.04,
+    cutLine,
+  }));
 }
 
 // ---------- 1. Claudette Millar Hall (CMH) — All 4 Sides Street View Matched ----------
@@ -1047,8 +1055,10 @@ function buildCMH(
   const podium = parts[0].height < parts[1].height ? parts[0] : parts[1];
   const tower = parts[0].height >= parts[1].height ? parts[0] : parts[1];
 
-  const podiumH = 5.1;
-  const towerH = 42.0; // realistic 12-storey residence height (~3.1 m/floor + podium)
+  // hanzpo/waterloo c237f94, CMH.glb. Roof levels 6.2 and 40.9, relative
+  // to the model's lobby floor at 0.687 m. Keep the local terrain datum.
+  const podiumH = 5.51;
+  const towerH = 40.21;
 
   // Street-View-verified CMH palette from Images 5 & 6 (media_1796355518598 & media_1796355539190)
   const warmBrick = new THREE.Color(0x9f705f);     // warm reddish-brown CMH brick (podium & tower piers)
@@ -1156,6 +1166,7 @@ function buildCMH(
       for (let k = 0; k < bays; k++) {
         const s = 2.0 + (k + 0.5) * step;
         const wx = x1 + s * tE, wy = y1 + s * tN;
+        if (Math.hypot(wx - 607.79, wy + 19.44) < 2.6) continue;
         const wG = terrain.isFlat ? 0 : terrain.heightAt(wx + outE * 0.5, wy + outN * 0.5) - datumY;
         const wBot = Math.max(0.45, wG + 0.45);
         if (wBot >= podiumH - 1.4) continue;
@@ -1174,8 +1185,8 @@ function buildCMH(
   addParapet(buckets.trim, tower.footprint, towerH, 0.72, 0.40, charcoal);
   addPerimeterBand(buckets.trim, tower.footprint, towerH - 0.35, towerH + 0.72, 0.16, charcoal);
 
-  const floorH = 3.15;
-  const numFloors = Math.floor((towerH - podiumH - 0.6) / floorH);
+  const floorH = 3.14;
+  const numFloors = 11; // eleven high sash rows over the podium
   for (let fl = 3; fl <= numFloors; fl += 3) {
     const fy = podiumH + fl * floorH;
     addPerimeterBand(buckets.trim, tower.footprint, fy - 0.14, fy + 0.14, 0.12, precastCream);
@@ -1490,16 +1501,15 @@ function buildCMH(
 
 function buildTowerHall(
   b: Building,
-  verifiedEntranceTargets: Vec2[],
-  entrances: Entrance[],
-  nearFootways: Path[],
   buckets: UWPBuckets,
   terrain: Terrain,
   datumY: number,
   foundationDrop = 0,
 ): void {
   const ring = b.footprint;
-  const h = 42.0; // realistic 12-13 storey height (~3.1 m/floor + brick ground base)
+  // UWPTowers.glb (c237f94). The membrane is at 36.65 / 36.72 m,
+  // measured from the 0.306 m lobby floor. Mechanical rooms sit above it.
+  const h = b.id === UWP_IDS.eby ? 36.41 : 36.34;
 
   // Exact Street View palette verified from final_step_128.png (Eby & Beck) & final_step_92.png
   const baseBrick = new THREE.Color(0x966757);      // 1-storey reddish-brown brick ground base
@@ -1513,7 +1523,7 @@ function buildTowerHall(
   const lobbyGlass = new THREE.Color(0x64859b);
   const roofCol = new THREE.Color(0x73767b);
 
-  const baseH = 3.9;
+  const baseH = 3.44;
 
   // 1-storey reddish-brown brick base extends cleanly down to ground (no gray slab!) + dark brown fascia
   addSolidWalls(buckets.brick, ring, foundationDrop, baseH - 0.55, baseBrick, 3.6, true);
@@ -1527,7 +1537,7 @@ function buildTowerHall(
   addPerimeterBand(buckets.trim, ring, h - 0.25, h + 0.70, 0.20, creamPier);
 
   const upperFloors = 12;
-  const floorH = (h - baseH - 1.3) / upperFloors;
+  const floorH = 2.64;
 
   for (let i = 0; i < ring.length; i++) {
     const [x1, y1] = ring[i], [x2, y2] = ring[(i + 1) % ring.length];
@@ -1567,31 +1577,43 @@ function buildTowerHall(
   buckets.siding.wallBox(cx, cy, ob.ux, ob.uy, h, h + 4.2, 5.2, -4.4, 4.4, creamPier, roofCol);
   buckets.trim.wallBox(cx, cy, ob.ux, ob.uy, h + 4.0, h + 4.5, 5.45, -4.65, 4.65, darkFascia);
 
-  // ONLY Street-View-verified real entrances (NO fake extra entrances on blank brick walls like Beck NE!)
-  const towerHits = collectVerifiedEntrances(ring, entrances, nearFootways, 4.5);
-  for (const target of verifiedEntranceTargets) {
-    const hit = projectOntoRing(...target, ring);
-    if (!towerHits.some(e => Math.hypot(e.projE - hit.projE, e.projN - hit.projN) < 5)) towerHits.push(hit);
+  const front = b.id === UWP_IDS.eby ? residences.eby : residences.beck;
+  const hit = projectOntoRing(...front.door, ring);
+  const doorY = sampleDoorGroundY(terrain, datumY, hit.projE, hit.projN, hit.tE, hit.tN, 2.85, 0.12);
+  addGlazedDoubleDoor(buckets, hit.projE, hit.projN, hit.tE, hit.tN,
+    5.7, 2.55, 0.12, whiteMullion, lobbyGlass, 0, foundationDrop, doorY, terrain, datumY);
+  if (front === residences.eby) {
+    addApproachRails(buckets.trim, front, terrain, datumY, 8.55, 1.38);
   }
-  for (const eh of towerHits) {
-    const doorW = Math.min(Math.max(eh.edgeLen - 0.25, 1.15), 4.0);
-    if (doorW < 0.95) continue;
-    const rawY = sampleDoorGroundY(terrain, datumY, eh.projE, eh.projN, eh.tE, eh.tN, doorW * 0.5, 0.12);
-    const doorY = Math.max(foundationDrop + 0.25, Math.min(baseH - 2.6, rawY));
-    buckets.trim.wallBox(eh.projE, eh.projN, eh.tE, eh.tN, doorY + 2.95, doorY + 3.16,
-      doorW * 0.55, 0, 1.15, darkFascia);
-    addGlazedDoubleDoor(
-      buckets,
-      eh.projE, eh.projN,
-      eh.tE, eh.tN,
-      doorW, 2.95, 0.12,
-      whiteMullion, lobbyGlass,
-      Math.max(0.55, eh.dist + 0.35),
-      foundationDrop,
-      doorY,
-      terrain,
-      datumY,
-    );
+}
+
+// The guard rails follow the same finished walk as the player. Split each
+// span at a post so the top rail follows changes of grade without gaps.
+function addApproachRails(
+  trim: Accum, entry: ResidenceFrontage, terrain: Terrain, datum: number, run: number, half: number,
+): void {
+  const metal = new THREE.Color(0xc5c8c8);
+  function span(a: Vec2, b: Vec2) {
+    const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
+    const count = Math.max(1, Math.ceil(len / 1.75));
+    let prev = 0;
+    for (let i = 0; i <= count; i++) {
+      const x = a[0] + dx * i / count, y = a[1] + dy * i / count;
+      const z = terrain.surfaceHeightAt(x, y) - datum;
+      trim.wallBox(x, y, dx / len, dy / len, z - 0.06, z + 0.97, 0.032, -0.032, 0.032, metal);
+      if (i) for (const height of [0.48, 0.97]) {
+        const mid = (z + prev) / 2 + height;
+        trim.wallBox(x - dx / (2 * count), y - dy / (2 * count), dx / len, dy / len,
+          mid - 0.027, mid + 0.027, len / (2 * count), -0.03, 0.03, metal, metal, (z - prev) * count / len);
+      }
+      prev = z;
+    }
+  }
+  for (const side of [-1, 1]) {
+    const edge = entry.landing - 0.08;
+    const start = entry.point(side * half, edge);
+    if (run > edge) span(start, entry.point(side * half, run));
+    span(start, entry.point(side * ((side < 0 ? entry.left : entry.right) - 1.2), edge));
   }
 }
 
@@ -1599,15 +1621,13 @@ function buildTowerHall(
 
 function buildGrandCommons(
   b: Building,
-  entrances: Entrance[],
-  nearFootways: Path[],
   buckets: UWPBuckets,
   terrain: Terrain,
   datumY: number,
   foundationDrop = 0,
 ): void {
   const ring = b.footprint;
-  const h = 4.6; // realistic 1-storey height matching final_step_128.png
+  const h = 3.36; // UWPTowers.glb, Commons roof above the shared lobby floor
 
   const brickCol = new THREE.Color(0x6e473c);     // reddish-brown brick connector wings
   const creamFascia = new THREE.Color(0xdfdbd0);  // thick light-cream precast roof fascia (final_step_128.png!)
@@ -1617,32 +1637,16 @@ function buildGrandCommons(
   const roofCol = new THREE.Color(0x6d7076);
 
   // Brick walls go directly into the ground (no gray plinth skirt!)
-  addSolidWalls(buckets.brick, ring, foundationDrop, h - 1.05, brickCol, 3.6, true);
+  addSolidWalls(buckets.brick, ring, foundationDrop, h - 0.55, brickCol, 3.6, true);
   addFlatCap(buckets.roof, ring, h, roofCol);
 
   // Thick light-cream overhanging precast roof fascia band (Street View hallmark in final_step_128.png!)
-  addPerimeterBand(buckets.panel, ring, h - 1.10, h + 0.12, 0.42, creamFascia, roofCol);
+  addPerimeterBand(buckets.panel, ring, h - 0.60, h + 0.12, 0.42, creamFascia, roofCol);
   addPerimeterBand(buckets.trim, ring, h + 0.08, h + 0.22, 0.45, darkTrim);
 
-  // Entrances at the ends of the access paths and the north lobby.
-  const gcHits = collectVerifiedEntrances(ring, entrances, nearFootways, 4.5);
-  // HUL7Ak7-qeP84SqOtfUZJA (October 2020), glazed north lobby beside the service bay.
-  const north = projectOntoRing(619.82, 28.1, ring);
-  if (!gcHits.some(e => Math.hypot(e.projE - north.projE, e.projN - north.projN) < 4)) gcHits.push(north);
-  for (const target of [[636, 36], [615, 6]] as Vec2[]) {
-    const face = findFacingEdge(ring, target[0], target[1], 6.0);
-    if (!gcHits.some((e) => Math.hypot(e.projE - face.midE, e.projN - face.midN) < 7.0)) {
-      gcHits.push({
-        edgeIdx: face.idx,
-        projE: face.midE,
-        projN: face.midN,
-        tE: face.tE,
-        tN: face.tN,
-        edgeLen: face.len,
-        dist: 0,
-      });
-    }
-  }
+  // The garden door is recessed in UWPTowers. Seat it on the nearest
+  // exterior wall of our solid Commons footprint.
+  const gcHits = [projectOntoRing(622.92, 32.13, ring), projectOntoRing(635.59, 10.67, ring)];
 
   for (const eh of gcHits) {
     const doorW = Math.min(eh.edgeLen - 0.6, 3.6);
@@ -1655,7 +1659,7 @@ function buildGrandCommons(
       eh.tE, eh.tN,
       doorW, 2.85, 0.12,
       silverFrame, glassCol,
-      Math.max(0.55, eh.dist + 0.35),
+      0.9,
       foundationDrop,
       doorY,
       terrain,
@@ -1688,13 +1692,14 @@ function buildGrandCommons(
   // Raised clerestory / rooftop mechanical monitor visible above Grand Commons in final_step_128.png
   const ob = orientedBounds(ring);
   const [cx, cy] = centroid(ring);
-  buckets.panel.wallBox(cx, cy, ob.ux, ob.uy, h, h + 1.85, 3.6, -2.4, 2.4, new THREE.Color(0x5a5d66), roofCol);
+  buckets.panel.wallBox(cx, cy, ob.ux, ob.uy, h, h + 1.54, 3.6, -2.4, 2.4, new THREE.Color(0x5a5d66), roofCol);
   buckets.trim.wallBox(cx, cy, ob.ux, ob.uy, h + 1.65, h + 1.95, 3.8, -2.6, 2.6, creamFascia);
 }
 
 // ---------- 4. The 4 UWP Courts — Stepped North/South Wings + Street View Matched Facades ----------
 
 function buildUWPCourt(
+  vestibules: Obstacle[],
   b: Building,
   entrances: Entrance[],
   nearFootways: Path[],
@@ -1717,24 +1722,36 @@ function buildUWPCourt(
   // Split C-shaped Court cleanly into North & South stepped wings seated at their own local terrain height!
   const wings = splitCourtIntoSteppedWings(b, terrain);
 
-  // Verified brick entrance link positions confirmed directly on Google Street View:
-  // - Wellesley North NW (University Ave W): (553.9, 121.2)
-  // - Waterloo South SE (Seagram Dr): (710, -82)
-  // - Woolwich North NE driveway: (776.1, 54.3)
-  const verifiedBrickLinkPts: Vec2[] = [
-    [553.9, 121.2],
-    [710.0, -82.0],
-    [776.1, 54.3],
-  ];
+  // Lay out the one-storey pavilions independently of survey splits.
+  // Their fronts can span two edges and need not parallel either one.
+  const lobbies = COURT_LOBBIES[b.id];
+  for (const entry of lobbies) {
+    const { door, left, right, point, depth, normal: [u, v] } = entry;
+    const half = (left + right) / 2;
+    const [e, n] = point((right - left) / 2, 0);
+    const doorY = sampleDoorGroundY(terrain, 0, ...door, -v, u, 1.42, 0.04);
+    const top = doorY + 3.07;
+    const footprint = [point(-left, -depth), point(-left, 0), point(right, 0), point(right, -depth)];
+    vestibules.push({ footprint, maxY: top });
+    const bottom = Math.min(doorY, ...footprint.map(p => terrain.heightAt(...p))) - 0.45;
+    buckets.brick.wallBox(e, n, -v, u, bottom, top - 0.22, half, -depth, 0, linkBrick);
+    buckets.trim.wallBox(e, n, -v, u, top - 0.25, top, half + 0.12, -depth, 0.55, linkFascia, roofCol);
+    buckets.trim.wallBox(e, n, -v, u, top - 0.11, top - 0.065, half + 0.13, 0.55, 0.57, mullionCol);
+    addGlazedDoubleDoor(buckets, ...door, -v, u, 2.84, 2.57, 0.04,
+      whiteFrame, doorGlass, 0, bottom, doorY, terrain);
+    if (entry === residences.wellesleySouth || entry === residences.wilmotSouth) {
+      addApproachRails(buckets.trim, entry, terrain, 0, entry === residences.wellesleySouth ? 5.45 : 0, 1.29);
+    }
+  }
 
   for (const wing of wings) {
     const ring = wing.ring;
     const datumY = wing.baseY;
-    const floors = wing.floors; // STRICTLY 3 (or 2 for Waterloo NW) — NEVER a fake 4th floor!
+    const floors = 3;
     const copingH = 0.28;
     const baseStart = 0.15;
     const floorH = 3.05;
-    const h = baseStart + floors * floorH + copingH; // 9.58 m (3-storey) or 6.53 m (2-storey)
+    const h = baseStart + floors * floorH + copingH;
 
     const minWingY = terrain.isFlat ? 0 : Math.min(...ring.map(([e, n]) => terrain.heightAt(e, n)));
     const foundationDrop = terrain.isFlat ? 0 : Math.min(0, minWingY - datumY) - 2.4;
@@ -1757,40 +1774,19 @@ function buildUWPCourt(
 
     // Collect ONLY verified real entrances (OSM entrance nodes + direct snapped footpath endpoints, dist < 0.85 m!)
     const rawHits = collectVerifiedEntrances(ring, entrances, nearFootways, 3.2).filter((eh) => {
+      if (lobbies.some(entry => Math.hypot(eh.projE - entry.door[0], eh.projN - entry.door[1]) < 9)) return false;
       const a = ring[eh.edgeIdx], c = ring[(eh.edgeIdx + 1) % ring.length];
       return !isSeamEdge(a[0], a[1], c[0], c[1]);
     });
 
-    // Brick entrance links confirmed on Street View that OSM has no entrance node or footpath endpoint for.
-    const forcedLinkHits: WallHit[] = [];
-    for (const [fe, fn] of FORCED_BRICK_LINKS[b.id] ?? []) {
-      const hit = projectOntoRing(fe, fn, ring);
-      if (hit.dist > 0.4 || isSeamEdge(...ring[hit.edgeIdx], ...ring[(hit.edgeIdx + 1) % ring.length])) continue;
-      const existing = rawHits.findIndex(e => Math.hypot(e.projE - hit.projE, e.projN - hit.projN) < 4.0);
-      // Centre the link on the photo position, but on short edges keep it at the edge midpoint so it spans the whole face.
-      const edgeA = ring[hit.edgeIdx], edgeB = ring[(hit.edgeIdx + 1) % ring.length];
-      const linkHit: WallHit = hit.edgeLen < 8.0
-        ? { ...hit, projE: (edgeA[0] + edgeB[0]) * 0.5, projN: (edgeA[1] + edgeB[1]) * 0.5, dist: 0 }
-        : { ...hit, dist: 0 };
-      if (existing >= 0) rawHits.splice(existing, 1);
-      rawHits.push(linkHit);
-      forcedLinkHits.push(linkHit);
-    }
-
     const placedDoors: { edgeIdx: number; e: number; n: number; halfW: number; y0: number; y1: number }[] = [];
 
     for (const eh of rawHits) {
-      const isBrickLink =
-        forcedLinkHits.includes(eh) ||
-        (eh.edgeLen >= 6.5 && verifiedBrickLinkPts.some(([bx, by]) => Math.hypot(eh.projE - bx, eh.projN - by) < 12.0));
-
-      const baseOff = isBrickLink ? 1.35 : 0.10;
+      const baseOff = 0.10;
       const isNarrowNotch = eh.edgeLen < 2.2;
-      const doorW = isBrickLink
-        ? Math.max(Math.min(Math.min(eh.edgeLen - 0.6, 7.4) - 1.2, 2.9), Math.min(eh.edgeLen - 0.2, 1.8))
-        : isNarrowNotch
-          ? Math.min(Math.max(eh.edgeLen - 0.12, 1.05), 1.85)
-          : Math.min(eh.edgeLen - 0.45, 2.55);
+      const doorW = isNarrowNotch
+        ? Math.min(Math.max(eh.edgeLen - 0.12, 1.05), 1.85)
+        : Math.min(eh.edgeLen - 0.45, 2.55);
       if (doorW < 0.90) continue;
 
       // Seat strictly at MINIMUM terrain height across the door threshold so ZERO doorways ever float!
@@ -1799,53 +1795,27 @@ function buildUWPCourt(
       // Flush threshold attaches cleanly to arriving footpath without protruding out as a shelf!
       const apronD = eh.dist < 0.85 ? Math.max(0.35, eh.dist + 0.30) : 0.65;
 
-      if (isBrickLink) {
-        // 1-storey reddish-brown brick entrance link (matches Wellesley NW, Waterloo SE, Woolwich NE Street View!)
-        const linkW = Math.max(Math.min(eh.edgeLen - 0.6, 7.4), doorW + 1.2);
-        const linkH = 3.40;
-        const linkD = 1.35;
-        const linkTop = doorY + linkH;
-        buckets.brick.wallRelief(eh.projE, eh.projN, eh.tE, eh.tN, foundationDrop, linkTop - 0.48, linkW * 0.5, 0, linkD, linkBrick);
-        buckets.trim.wallBox(eh.projE, eh.projN, eh.tE, eh.tN, linkTop - 0.52, linkTop, linkW * 0.5 + 0.14, 0, linkD + 0.22, linkFascia, roofCol);
-        addGlazedDoubleDoor(
-          buckets,
-          eh.projE, eh.projN,
-          eh.tE, eh.tN,
-          doorW, 2.60, linkD,
-          whiteFrame, doorGlass,
-          apronD,
-          foundationDrop,
-          doorY,
-          terrain,
-          datumY,
-        );
-        placedDoors.push({ edgeIdx: eh.edgeIdx, e: eh.projE, n: eh.projN, halfW: linkW * 0.5 + 0.5, y0: doorY - 0.4, y1: linkTop + 0.4 });
-      } else {
-        // Clean recessed glazed doorway + slim flat dark-bronze rain canopy directly in cream siding
-        const doorH = 2.50;
-        const canopyW = isNarrowNotch ? Math.max(doorW + 0.35, eh.edgeLen + 0.10) : Math.min(eh.edgeLen - 0.15, doorW + 0.75);
-        const canopyD = 1.15;
-        buckets.trim.wallRelief(eh.projE, eh.projN, eh.tE, eh.tN, doorY, doorY + doorH + 0.16, doorW * 0.5 + 0.10, 0, 0.10, frameCol);
-        buckets.trim.wallBox(eh.projE, eh.projN, eh.tE, eh.tN, doorY + doorH + 0.12, doorY + doorH + 0.32, canopyW * 0.5, 0, canopyD, bronzeCoping, roofCol);
-        addGlazedDoubleDoor(
-          buckets,
-          eh.projE, eh.projN,
-          eh.tE, eh.tN,
-          doorW, doorH, 0.10,
-          whiteFrame, doorGlass,
-          apronD,
-          foundationDrop,
-          doorY,
-          terrain,
-          datumY,
-        );
-        placedDoors.push({ edgeIdx: eh.edgeIdx, e: eh.projE, n: eh.projN, halfW: canopyW * 0.5 + 0.4, y0: doorY - 0.4, y1: doorY + doorH + 0.6 });
-      }
+      // Clean recessed glazed doorway + slim flat dark-bronze rain canopy directly in cream siding
+      const doorH = 2.50;
+      const canopyW = isNarrowNotch ? Math.max(doorW + 0.35, eh.edgeLen + 0.10) : Math.min(eh.edgeLen - 0.15, doorW + 0.75);
+      const canopyD = 1.15;
+      buckets.trim.wallRelief(eh.projE, eh.projN, eh.tE, eh.tN, doorY, doorY + doorH + 0.16, doorW * 0.5 + 0.10, 0, 0.10, frameCol);
+      buckets.trim.wallBox(eh.projE, eh.projN, eh.tE, eh.tN, doorY + doorH + 0.12, doorY + doorH + 0.32, canopyW * 0.5, 0, canopyD, bronzeCoping, roofCol);
+      addGlazedDoubleDoor(
+        buckets,
+        eh.projE, eh.projN,
+        eh.tE, eh.tN,
+        doorW, doorH, 0.10,
+        whiteFrame, doorGlass,
+        apronD,
+        foundationDrop,
+        doorY,
+        terrain,
+        datumY,
+      );
+      placedDoors.push({ edgeIdx: eh.edgeIdx, e: eh.projE, n: eh.projN, halfW: canopyW * 0.5 + 0.4, y0: doorY - 0.4, y1: doorY + doorH + 0.6 });
     }
 
-    const endWindows = (COURT_END_WINDOWS[b.id] ?? [])
-      .map(([e, n]) => projectOntoRing(e, n, ring))
-      .filter(hit => hit.dist < 0.25);
     const entryEdgeSet = new Set(rawHits.map((e) => e.edgeIdx));
 
     // Street-View-confirmed balconies and white panels on this wing (projected onto its own walls only).
@@ -1858,7 +1828,7 @@ function buildUWPCourt(
         return { a, c };
       })
       .filter(({ a, c }) => a.edgeIdx === c.edgeIdx && a.dist < 2.0 && c.dist < 2.0);
-    const BALCONY_HALF_W = 1.25;
+    const BALCONY_HALF_W = b.id === UWP_IDS.waterloo ? 1.88 : 1.25;
     const featureNear = (edgeIdx: number, e: number, n: number, halfW: number): boolean =>
       balconyHits.some((bh) => bh.edgeIdx === edgeIdx && Math.hypot(bh.projE - e, bh.projN - n) < BALCONY_HALF_W + halfW + 0.25) ||
       whiteHits.some(({ a, c }) => {
@@ -1867,95 +1837,39 @@ function buildUWPCourt(
         return Math.hypot(mE - e, mN - n) < Math.hypot(c.projE - a.projE, c.projN - a.projN) * 0.5 + halfW + 0.2;
       });
 
-    // Street-View-verified facade rhythm:
-    // - Internal cut seam edges: blank
-    // - Projecting short end-walls (5.8..9.6 m, no entrance): BLANK cream vertical ribbed concrete (matches Image 2!)
-    // - Narrow stairwell faces (3.0..5.8 m): occasional mustard accent OR 1 narrow stairwell window per floor
-    // - Long suite walls (> 9.6 m): paired horizontal rectangular casement windows on STRICTLY `floors` storeys (never 4!)
+    // Use the parent edge as the station origin. A wing cut can split a
+    // long wall and must not restart the pattern or add a window on the cut.
     for (let i = 0; i < ring.length; i++) {
-      const [x1, y1] = ring[i], [x2, y2] = ring[(i + 1) % ring.length];
-      if (isSeamEdge(x1, y1, x2, y2)) continue;
-      const dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy);
-      if (len < 3.0) continue;
-      const tE = dx / len, tN = dy / len;
-      const nE = tN, nN = -tE;
-      const midE = (x1 + x2) * 0.5, midN = (y1 + y2) * 0.5;
-
-      const endWindow = endWindows.find(hit => hit.edgeIdx === i);
-      if (endWindow) {
-        for (let fl = 0; fl < floors; fl++) {
-          const y = baseStart + fl * floorH;
-          addWindow3D(buckets, endWindow.projE, endWindow.projN, tE, tN, y + 0.96, y + 2.46, 1.38,
-            { frameCol: mullionCol, glassCol, cols: 2, sillCol: creamSiding });
+      const [x, y] = ring[i], [ex, ey] = ring[(i + 1) % ring.length];
+      if (isSeamEdge(x, y, ex, ey) || Math.hypot(ex - x, ey - y) < 1) continue;
+      const hit = projectOntoRing((x + ex) / 2, (y + ey) / 2, b.footprint);
+      const { edgeIdx, edgeLen, tE, tN } = hit;
+      const pattern = COURT_BAYS[b.id][edgeIdx];
+      if (!pattern || pattern === "-") {
+        if (b.id === UWP_IDS.waterloo && edgeIdx === 36 && !entryEdgeSet.has(i)) {
+          buckets.siding.wallRelief(hit.projE, hit.projN, tE, tN, foundationDrop, h - copingH, 0.72, 0, 0.05, mustardAccent);
         }
         continue;
       }
-
-      // Blank cream vertical-ribbed concrete end-walls (signature Street View feature in Image 2 & Wellesley/Waterloo/Woolwich!)
-      if (len >= 5.8 && len <= 9.6 && !entryEdgeSet.has(i)) {
-        continue;
-      }
-
-      // Narrow stairwell/knuckle walls (3.0..5.8 m)
-      if (len < 5.8) {
-        if (!entryEdgeSet.has(i) && b.id === UWP_IDS.waterloo && Math.hypot(midE - 618, midN + 48) < 4) {
-          const stripG = terrain.isFlat ? 0 : terrain.heightAt(midE + nE * 0.4, midN + nN * 0.4) - datumY;
-          buckets.siding.wallRelief(midE, midN, tE, tN, Math.min(0, stripG - 0.5), h - copingH, 0.72, 0, 0.05, mustardAccent);
-        } else if (!entryEdgeSet.has(i) && len >= 3.6) {
-          const localG = terrain.isFlat ? 0 : terrain.heightAt(midE + nE * 0.4, midN + nN * 0.4) - datumY;
-          for (let fl = 0; fl < floors; fl++) {
-            const fy = baseStart + fl * floorH;
-            const wy0 = Math.max(fy + 1.05, localG + 0.35);
-            const wy1 = fy + floorH - 0.65;
-            if (wy1 - wy0 < 0.75) continue;
-            addWindow3D(buckets, midE, midN, tE, tN, wy0, wy1, 0.95, {
-              frameCol,
-              mullionCol,
-              glassCol,
-              cols: 1,
-              hasTransom: false,
-            });
-          }
-        }
-        continue;
-      }
-
-      // Long suite facades (> 9.6 m): clean grouped rectangular casement windows (strictly `floors` storeys!)
-      const usable = len - 2.0;
-      const bays = Math.max(2, Math.floor(usable / 3.9));
-      const step = usable / bays;
-      const winW = Math.min(step - 1.1, 2.2);
-
-      for (let k = 0; k < bays; k++) {
-        const s = 1.0 + (k + 0.5) * step;
-        const wx = x1 + s * tE, wy = y1 + s * tN;
-        const localG = terrain.isFlat ? 0 : terrain.heightAt(wx + nE * 0.45, wy + nN * 0.45) - datumY;
-
-        for (let fl = 0; fl < floors; fl++) {
+      const [ax, ay] = b.footprint[edgeIdx];
+      const widths = [...pattern].map(c => c === "n" ? 0.76 : c.toLowerCase() === "w" ? 2.15 : 1.44);
+      const gap = (edgeLen - widths.reduce((a, b) => a + b, 0)) / widths.length;
+      let station = gap / 2;
+      for (const [j, width] of widths.entries()) {
+        const e = ax + (station + width / 2) * tE, n = ay + (station + width / 2) * tN;
+        station += width + gap;
+        if ((e - x) * tE + (n - y) * tN < width / 2 || (ex - e) * tE + (ey - n) * tN < width / 2) continue;
+        if (featureNear(i, e, n, width / 2)) continue;
+        const ground = terrain.heightAt(e + tN * 0.4, n - tE * 0.4) - datumY;
+        const first = pattern[j] === pattern[j].toUpperCase() ? 1 : 0;
+        for (let fl = first; fl < floors; fl++) {
           const fy = baseStart + fl * floorH;
-          const wy0 = Math.max(fy + 1.02, localG + 0.35);
-          const wy1 = fl === 0 && localG > 0.35
-            ? Math.min(fy + floorH - 0.35, Math.max(fy + floorH - 0.62, wy0 + 1.22))
-            : fy + floorH - 0.62;
-          if (wy1 - wy0 < 0.72) continue;
-
-          const hitsDoor = placedDoors.some(
-            (d) =>
-              d.edgeIdx === i &&
-              Math.hypot(d.e - wx, d.n - wy) < d.halfW + winW * 0.5 + 0.30 &&
-              wy0 < d.y1 &&
-              wy1 > d.y0,
-          );
-          if (hitsDoor) continue;
-          if (featureNear(i, wx, wy, winW * 0.5)) continue;
-
-          addWindow3D(buckets, wx, wy, tE, tN, wy0, wy1, winW, {
-            frameCol,
-            mullionCol,
-            glassCol,
-            cols: 2,
-            hasTransom: false,
-          });
+          const sill = Math.max(fy + 0.84, ground + 0.35);
+          const head = fy + 2.2;
+          if (head - sill < 0.7 || placedDoors.some(d => d.edgeIdx === i &&
+            Math.hypot(d.e - e, d.n - n) < d.halfW + width / 2 && sill < d.y1 && head > d.y0)) continue;
+          addWindow3D(buckets, e, n, tE, tN, sill, head, width,
+            { frameCol, mullionCol, glassCol, cols: width < 1 ? 1 : width > 2 ? 3 : 2 });
         }
       }
     }
@@ -1970,7 +1884,7 @@ function buildUWPCourt(
         const slabY = Math.max(fy, localG + 0.05);
         // Shaded recess behind the balcony with a glazed patio door
         buckets.trim.wallRelief(bh.projE, bh.projN, bh.tE, bh.tN, slabY, fy + floorH - 0.25, BALCONY_HALF_W, 0, 0.03, balconyShade);
-        addWindow3D(buckets, bh.projE, bh.projN, bh.tE, bh.tN, slabY + 0.05, slabY + 2.15, 1.5, {
+        addWindow3D(buckets, bh.projE, bh.projN, bh.tE, bh.tN, slabY + 0.05, slabY + 2.15, BALCONY_HALF_W * 1.2, {
           frameCol, mullionCol, glassCol, cols: 2, hasTransom: false, baseOffset: 0.03,
         });
         // Thin slab + railing top rail + balusters, 0.9 m out from the wall
@@ -2117,7 +2031,8 @@ function addClippedLotCurb(
   lotId: string,
   lotOffset: number,
   pavement: PavementIndex,
-  terrain: Terrain,
+  lotTerrain: Terrain,
+  ground: Terrain,
   col: THREE.Color,
 ): void {
   const topCol = col.clone().multiplyScalar(1.07);
@@ -2131,20 +2046,33 @@ function addClippedLotCurb(
     i0: Vec2, o0: Vec2,
     i1: Vec2, o1: Vec2,
   ) => {
-    const gi0 = terrain.heightAt(i0[0], i0[1]);
-    const gi1 = terrain.heightAt(i1[0], i1[1]);
-    const go0 = terrain.heightAt(o0[0], o0[1]);
-    const go1 = terrain.heightAt(o1[0], o1[1]);
+    const gi0 = lotTerrain.heightAt(i0[0], i0[1]);
+    const gi1 = lotTerrain.heightAt(i1[0], i1[1]);
+    const go0 = lotTerrain.heightAt(o0[0], o0[1]);
+    const go1 = lotTerrain.heightAt(o1[0], o1[1]);
 
     const topI0 = gi0 + curbTopOff, topI1 = gi1 + curbTopOff;
     const topO0 = go0 + curbTopOff, topO1 = go1 + curbTopOff;
-    const botI0 = terrain.isFlat ? 0 : gi0 - 0.30;
-    const botI1 = terrain.isFlat ? 0 : gi1 - 0.30;
-    const botO0 = terrain.isFlat ? 0 : go0 - 0.30;
-    const botO1 = terrain.isFlat ? 0 : go1 - 0.30;
+    const botI0 = lotTerrain.isFlat ? 0 : Math.min(gi0, ground.heightAt(i0[0], i0[1])) - 0.35;
+    const botI1 = lotTerrain.isFlat ? 0 : Math.min(gi1, ground.heightAt(i1[0], i1[1])) - 0.35;
+    const botO0 = lotTerrain.isFlat ? 0 : Math.min(go0, ground.heightAt(o0[0], o0[1])) - 0.35;
+    const botO1 = lotTerrain.isFlat ? 0 : Math.min(go1, ground.heightAt(o1[0], o1[1])) - 0.35;
 
-    // Terrain-hugging mitered top (+Y)
-    acc.quad([i0[0], topI0, -i0[1]], [o0[0], topO0, -o0[1]], [o1[0], topO1, -o1[1]], [i1[0], topI1, -i1[1]], topCol);
+    // Smooth-shaded mitered top (+Y) matching lot surface normals
+    const nI0 = lotTerrain.normalAt(i0[0], i0[1], _uwpNA);
+    const nO0 = lotTerrain.normalAt(o0[0], o0[1], _uwpNB);
+    const nO1 = lotTerrain.normalAt(o1[0], o1[1], _uwpNC);
+    acc.smoothTri(
+      [i0[0], topI0, -i0[1]], [o0[0], topO0, -o0[1]], [o1[0], topO1, -o1[1]],
+      [nI0.x, nI0.y, nI0.z], [nO0.x, nO0.y, nO0.z], [nO1.x, nO1.y, nO1.z],
+      topCol,
+    );
+    const nI1 = lotTerrain.normalAt(i1[0], i1[1], _uwpNB);
+    acc.smoothTri(
+      [i0[0], topI0, -i0[1]], [o1[0], topO1, -o1[1]], [i1[0], topI1, -i1[1]],
+      [nI0.x, nI0.y, nI0.z], [nO1.x, nO1.y, nO1.z], [nI1.x, nI1.y, nI1.z],
+      topCol,
+    );
     // Outer vertical face
     acc.quad([o0[0], botO0, -o0[1]], [o1[0], botO1, -o1[1]], [o1[0], topO1, -o1[1]], [o0[0], topO0, -o0[1]], sideCol);
     // Inner vertical face
@@ -2158,38 +2086,11 @@ function addClippedLotCurb(
     const len = Math.hypot(ri1[0] - ri0[0], ri1[1] - ri0[1]);
     if (len < 0.18) continue;
 
-    // Fine 0.35 m chunking so curbs stop flush at exact road/sidewalk edges with ZERO gaps
-    const steps = Math.max(1, Math.ceil(len / 0.35));
-    const maxRun = terrain.isFlat ? steps : 6;
-    let runStart = -1;
-
     const lerpPt = (a: Vec2, b: Vec2, t: number): Vec2 => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-    const flush = (runEnd: number) => {
-      if (runStart < 0) return;
-      const t0 = runStart / steps, t1 = runEnd / steps;
-      if ((t1 - t0) * len >= 0.14) {
-        pushMiterCurb(lerpPt(ri0, ri1, t0), lerpPt(ro0, ro1, t0), lerpPt(ri0, ri1, t1), lerpPt(ro0, ro1, t1));
-      }
-      runStart = -1;
-    };
-
-    for (let k = 0; k < steps; k++) {
-      const tm = (k + 0.5) / steps;
-      const mi = lerpPt(ri0, ri1, tm);
-      const mo = lerpPt(ro0, ro1, tm);
-      const cx = (mi[0] + mo[0]) * 0.5, cn = (mi[1] + mo[1]) * 0.5;
-      const blocked =
-        SERVICE_APRONS.some(ring => pointInRing(cx, cn, ring)) ||
-        pavement.inParking(cx, cn, lotId) ||
-        pavement.inPathMask(cx, cn, MASK_ANY_ROAD, 0.05);
-      if (blocked) {
-        flush(k);
-      } else {
-        if (runStart < 0) runStart = k;
-        if (k + 1 - runStart >= maxRun) flush(k + 1);
-      }
-    }
-    flush(steps);
+    forEachCurbRun(ri0, ro0, ri1, ro1, len, lotTerrain === ground ? 2.1 : 0.7,
+      (_, cx, cn) => SERVICE_APRONS.some(ring => pointInRing(cx, cn, ring)) ||
+        pavement.inParking(cx, cn, lotId) || pavement.inPathMask(cx, cn, MASK_ANY_ROAD, 0.05),
+      (t0, t1) => pushMiterCurb(lerpPt(ri0, ri1, t0), lerpPt(ro0, ro1, t0), lerpPt(ri0, ri1, t1), lerpPt(ro0, ro1, t1)));
   }
 }
 
@@ -2207,8 +2108,9 @@ function buildUWPParking(
   buckets: UWPBuckets,
 ): void {
   const rand = rng(202505);
+  const northRand = rng(145079008);
   // Matches world.ts terrain lift (0.11) + parking priority offset (0.055) so lots stay cleanly above roads!
-  const LOT_OFFSET = 0.055 + (terrain.isFlat ? 0 : 0.11);
+  const LOT_OFFSET = terrain.parkingLift;
   const asphaltCol = new THREE.Color(0x65686d);
   const curbCol = new THREE.Color(0xcfcbc2);
   const yellowLine = new THREE.Color(0xe5c349);
@@ -2233,12 +2135,14 @@ function buildUWPParking(
     const lot = uwpLots[li];
     const ring = lot.footprint;
     const holes = lot.holes ?? [];
+    const lotTerrain = terrain.parkingSurface(lot.id);
 
     // 1. Priority-1 terrain-draped asphalt surface + clipped terrain-hugging perimeter curb (zero cliffs!)
-    addDrapedCap(buckets.asphalt, ring, terrain, LOT_OFFSET, asphaltCol, holes, 2.6);
-    addClippedLotCurb(buckets.trim, ring, lot.id, LOT_OFFSET, pavement, terrain, curbCol);
+    addDrapedCap(buckets.asphalt, ring, lotTerrain, LOT_OFFSET, asphaltCol, holes, 2.6);
+    addClippedLotCurb(buckets.trim, ring, lot.id, LOT_OFFSET, pavement, lotTerrain, terrain, curbCol);
 
-    const stripeCol = lot.id === "w145079005" || li % 3 === 0 ? whiteLine : yellowLine;
+    const commons = lot.id === "uwp-commons";
+    const stripeCol = commons || lot.id === "w145079005" || li % 3 === 0 ? whiteLine : yellowLine;
 
     // Track accepted stalls across this lot so opposing or corner edges NEVER cross or double-stripe!
     const placedStalls: { x: number; y: number; inE: number; inN: number }[] = [];
@@ -2274,12 +2178,19 @@ function buildUWPParking(
       const edgeMidE = edge.x1 + edge.dx * 0.5, edgeMidN = edge.y1 + edge.dy * 0.5;
       if (pavement.inPath(edgeMidE, edgeMidN, isAnyRoad, 0.9)) continue;
 
-      const stallW = 2.65;
+      // Satellite and October 2020 Street View show two single-loaded rows
+      // separated by a striped access aisle, not two intersecting corner rows.
+      const northRow = lot.id === "w145079008" && edge.x1 > 484 && edge.x1 < 500 && edge.dx > 0;
+      const accessibleRow = northRow && edge.x1 > 497;
+      if (commons && (edge.len < 25 || edge.dx >= 0)) continue;
+      const stallW = commons ? 2.688 : accessibleRow ? 2.666 : 2.65;
       const stallD = 4.75;
-      const count = Math.floor((edge.len - 2 * 5.6) / stallW);
+      const count = commons ? 11 : northRow ? (accessibleRow ? 7 : 4) : Math.floor((edge.len - 2 * 5.6) / stallW);
       if (count < 2) continue;
 
-      const startOff = (edge.len - count * stallW) * 0.5;
+      // The Wilmot row starts with a 1.77 m hatch and a wider 3.51 m bay.
+      const startOff = accessibleRow ? 1.77 : (edge.len - count * stallW) * 0.5;
+      const divider = (k: number) => startOff + k * stallW + (accessibleRow && k > 0 ? 3.51 - stallW : 0);
       const validIndices: number[] = [];
 
       const insideLot = (px: number, py: number) =>
@@ -2298,16 +2209,15 @@ function buildUWPParking(
       };
 
       for (let k = 0; k < count; k++) {
-        const sLeft = startOff + k * stallW;
-        const sCenter = sLeft + stallW * 0.5;
-        const sRight = sLeft + stallW;
+        const sLeft = divider(k), sRight = divider(k + 1);
+        const sCenter = (sLeft + sRight) * 0.5;
         const baseE = edge.x1 + sCenter * tE;
         const baseN = edge.y1 + sCenter * tN;
         const cE = baseE + (stallD * 0.52) * inE;
         const cN = baseN + (stallD * 0.52) * inN;
 
         // Verify ALL 4 corners of the stall + both boundary lines sit strictly inside the lot and clear of everything else
-        const hw = stallW * 0.48;
+        const hw = (sRight - sLeft) * 0.48;
         const corners: Vec2[] = [
           [baseE - hw * tE + 0.30 * inE, baseN - hw * tN + 0.30 * inN],
           [baseE + hw * tE + 0.30 * inE, baseN + hw * tN + 0.30 * inN],
@@ -2341,9 +2251,8 @@ function buildUWPParking(
 
       // Draw ONE crisp single draped divider line on each valid stall boundary + wheel stop + optional car
       for (const k of validIndices) {
-        const sLeft = startOff + k * stallW;
-        const sCenter = sLeft + stallW * 0.5;
-        const sRight = sLeft + stallW;
+        const sLeft = divider(k), sRight = divider(k + 1);
+        const sCenter = (sLeft + sRight) * 0.5;
 
         const lBaseE = edge.x1 + sLeft * tE, lBaseN = edge.y1 + sLeft * tN;
         addDrapedStripe(
@@ -2351,7 +2260,7 @@ function buildUWPParking(
           lBaseE + 0.25 * inE, lBaseN + 0.25 * inN,
           lBaseE + stallD * inE, lBaseN + stallD * inN,
           0.055,
-          terrain,
+          lotTerrain,
           LOT_OFFSET + 0.014,
           stripeCol,
           3,
@@ -2363,7 +2272,7 @@ function buildUWPParking(
             rBaseE + 0.25 * inE, rBaseN + 0.25 * inN,
             rBaseE + stallD * inE, rBaseN + stallD * inN,
             0.055,
-            terrain,
+            lotTerrain,
             LOT_OFFSET + 0.014,
             stripeCol,
             3,
@@ -2375,7 +2284,7 @@ function buildUWPParking(
         const wsE = edge.x1 + sCenter * tE + 0.85 * inE;
         const wsN = edge.y1 + sCenter * tN + 0.85 * inN;
         const w = 0.85, d = 0.10;
-        const h = (s: number, v: number) => terrain.heightAt(wsE + s * tE - v * inE, wsN + s * tN - v * inN);
+        const h = (s: number, v: number) => lotTerrain.heightAt(wsE + s * tE - v * inE, wsN + s * tN - v * inN);
         const a = h(-w, -d), b = h(w, -d), c = h(w, d), f = h(-w, d);
         const wsY = (a + b + c + f) * 0.25 + LOT_OFFSET;
         const along = (b + c - a - f) / (4 * w);
@@ -2384,14 +2293,23 @@ function buildUWPParking(
           w, -d, d, stopCol, stopCol, along, across);
 
         // Occasional blue accessible stall marker draped onto asphalt
-        if (k === validIndices[0] && li % 3 === 1) {
+        if (accessibleRow && k === 0) {
+          // Yellow hatch next to the blue bay. Keep the door route clear.
+          for (let j = 0; j < 5; j++) {
+            const d = 0.32 + 0.86 * j;
+            addDrapedStripe(buckets.paint, edge.x1 + 0.08 * tE + d * inE, edge.y1 + 0.08 * tN + d * inN,
+              lBaseE + (d + 0.8) * inE, lBaseN + (d + 0.8) * inN, 0.05, lotTerrain,
+              LOT_OFFSET + 0.014, yellowLine, 2);
+          }
+        }
+        if (accessibleRow ? k === 0 : !commons && !northRow && k === validIndices[0] && li % 3 === 1) {
           const bBaseE = edge.x1 + sCenter * tE, bBaseN = edge.y1 + sCenter * tN;
           addDrapedStripe(
             buckets.paint,
             bBaseE + 1.55 * inE, bBaseN + 1.55 * inN,
             bBaseE + 3.00 * inE, bBaseN + 3.00 * inN,
             0.72,
-            terrain,
+            lotTerrain,
             LOT_OFFSET + 0.012,
             blueBay,
             2,
@@ -2401,14 +2319,18 @@ function buildUWPParking(
         // Park a slope-tilted stylized low-poly car in ~26% of valid stalls
         const cE = edge.x1 + sCenter * tE + (stallD * 0.54) * inE;
         const cN = edge.y1 + sCenter * tN + (stallD * 0.54) * inN;
-        if (rand() < 0.26 && parkedCars.every(([pe, pn]) => Math.hypot(pe - cE, pn - cN) > 3.1)) {
+        const occupied = lot.id === "w145079005" && cN > 55 ? false
+          : commons ? [2, 5, 7, 10].includes(k)
+          : northRow ? (accessibleRow ? [1, 3, 5] : [0, 2]).includes(k) : rand() < 0.26;
+        if (occupied && parkedCars.every(([pe, pn]) => Math.hypot(pe - cE, pn - cN) > 3.1)) {
           parkedCars.push([cE, cN]);
-          const backedIn = rand() < 0.42;
+          const carRand = northRow ? northRand : rand;
+          const backedIn = carRand() < 0.42;
           const fE = backedIn ? inE : -inE;
           const fN = backedIn ? inN : -inN;
-          const col = carPalette[Math.floor(rand() * carPalette.length)];
-          const style = carStyles[Math.floor(rand() * carStyles.length)];
-          addParkedCar(buckets, cE, cN, fE, fN, style, col, terrain, LOT_OFFSET);
+          const col = carPalette[Math.floor(carRand() * carPalette.length)];
+          const style = carStyles[Math.floor(carRand() * carStyles.length)];
+          addParkedCar(buckets, cE, cN, fE, fN, style, col, lotTerrain, LOT_OFFSET);
         }
       }
     }
@@ -2597,6 +2519,7 @@ function buildUWPProps(
  * Tufts stay off buildings, pavement and lots, and every tuft sits on the terrain at its own point.
  */
 function buildUWPGrass(
+  vestibules: Obstacle[],
   nearBuildings: Building[],
   uwpLots: ParkingLot[],
   pavement: PavementIndex,
@@ -2642,6 +2565,7 @@ function buildUWPGrass(
     }
   };
 
+  for (const v of vestibules) insertPoly(v.footprint, 0.45, true);
   for (const ring of [...SERVICE_APRONS, CMH_PLAZA]) insertPoly(ring, 0.55, true);
   for (const lot of uwpLots) insertPoly(lot.footprint, 0.4, false);
   for (const b of nearBuildings) insertPoly(b.footprint, 0.7, true);
@@ -2854,7 +2778,8 @@ export function buildUWPLandmarks(
   terrain: Terrain = Terrain.flat(),
   _lotHeights: Map<string, number> = new Map(),
   maxAnisotropy = 8,
-): { group: THREE.Group; handledIds: Set<string>; handledParkingIds: Set<string> } {
+): { group: THREE.Group; handledIds: Set<string>; handledParkingIds: Set<string>; obstacles: Obstacle[] } {
+  const vestibules: Obstacle[] = [];
   const wantedIds = new Set<string>(Object.values(UWP_IDS));
   const byId = new Map<string, Building>();
   for (const b of world.buildings) {
@@ -2910,15 +2835,15 @@ export function buildUWPLandmarks(
   };
 
   placeBuilding(byId.get(UWP_IDS.cmh), (b, datumY, drop) => buildCMH(b, uwpEntrances, nearFootways, buckets, terrain, datumY, drop));
-  // Street-View-verified tower entrances: Eby NW driveway (final_step_128.png) & Beck SE parking-lot side (NO fake Beck NE door!)
-  placeBuilding(byId.get(UWP_IDS.eby), (b, datumY, drop) => buildTowerHall(b, [[592.88, 20.69]], uwpEntrances, nearFootways, buckets, terrain, datumY, drop));
-  placeBuilding(byId.get(UWP_IDS.beck), (b, datumY, drop) => buildTowerHall(b, [[675.63, 16.83]], uwpEntrances, nearFootways, buckets, terrain, datumY, drop));
-  placeBuilding(byId.get(UWP_IDS.grandCommons), (b, datumY, drop) => buildGrandCommons(b, uwpEntrances, nearFootways, buckets, terrain, datumY, drop));
+  for (const id of [UWP_IDS.eby, UWP_IDS.beck]) {
+    placeBuilding(byId.get(id), (b, datumY, drop) => buildTowerHall(b, buckets, terrain, datumY, drop));
+  }
+  placeBuilding(byId.get(UWP_IDS.grandCommons), (b, datumY, drop) => buildGrandCommons(b, buckets, terrain, datumY, drop));
 
   // Each UWP Court splits cleanly into stepped North & South wings seated at their own local terrain heights!
   for (const id of [UWP_IDS.wilmot, UWP_IDS.wellesley, UWP_IDS.waterloo, UWP_IDS.woolwich]) {
     const court = byId.get(id);
-    if (court) buildUWPCourt(court, uwpEntrances, nearFootways, buckets, terrain);
+    if (court) buildUWPCourt(vestibules, court, uwpEntrances, nearFootways, buckets, terrain);
   }
 
   // Just above the service lane and below the sidewalk and lot surfaces.
@@ -3008,11 +2933,12 @@ export function buildUWPLandmarks(
     group.add(mesh);
   }
 
-  const grass = buildUWPGrass(nearBuildings, uwpLots, pavement, terrain);
+  const grass = buildUWPGrass(vestibules, nearBuildings, uwpLots, pavement, terrain);
   if (grass) group.add(grass);
 
   return {
     group,
+    obstacles: vestibules,
     handledIds: new Set(byId.keys()),
     handledParkingIds: new Set(uwpLots.map((l) => l.id)),
   };

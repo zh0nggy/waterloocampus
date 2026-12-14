@@ -3,8 +3,8 @@ import * as THREE from "three";
 import type { Building, Entrance, ParkingLot, Path, Railway, TerrainMeta, Vec2, WaterBody, Waterway } from "@wc/shared";
 import type { MapBounds } from "./bounds";
 import {
-  isAnyRoad, isConcreteWalk, MASK_ANY_ROAD, MASK_CONCRETE_WALK, MASK_WALKWAY,
-  PATH_KIND_BIT, PAVEMENT_HALF_W, type PavementIndex,
+  isAnyRoad, isPavedWalk, pathHalfWidth, MASK_ASPHALT_WALK, MASK_ANY_ROAD, MASK_CONCRETE_WALK, MASK_WALKWAY,
+  PATH_KIND_BIT, type PavementIndex,
 } from "./pavement";
 
 const IS_LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
@@ -29,11 +29,11 @@ export interface WaterTerrainInfo {
 
 const TARGET_MESH_SPACING_M = 3.0;
 
-/** A01 lots drape on the LiDAR blurred over this many 2 m grid cells either side (~±6 m, two passes). */
-const A01_LOT_SMOOTH_CELLS = 3;
+/** Biweight kernel radius (m) for local linear plane fits on A01 parking lots (mirrors A01 road smoothing). */
+const A01_LOT_FIT_RADIUS = 24.0;
 
-/** A01 lots sit this far into the smoothed ground (cut, never fill). */
-const A01_LOT_SINK = 0.05;
+/** Maximum fitted grade on A01 parking lots (mirrors A01 road grade cap). */
+const A01_LOT_MAX_SLOPE = 0.08;
 
 /** A01 grading digs into the LiDAR surface instead of building it up, but never deeper than this (m). */
 const A01_MAX_CUT = 0.6;
@@ -150,10 +150,12 @@ export class Terrain {
   private parkingLockedMask: Uint8Array | null = null;
   private lidarHeights: Float32Array | null = null;
   private a01LotMask: Uint8Array | null = null;
+  private lotSurfaces = new Map<string, Terrain>();
   private roadBridges: RoadBridgeSpan[] = [];
   private walks?: {
-    surface: Terrain; pavement: PavementIndex; sidewalkLift: number; footwayLift: number;
-    cycleLift: number; roadLift: number;
+    surface: Terrain;
+    pavement: PavementIndex;
+    lifts: Record<Path["kind"] | "asphalt", number>;
   };
   private readonly invSpanE: number;
   private readonly invSpanN: number;
@@ -734,6 +736,12 @@ export class Terrain {
       return ring.some(([x, y]) => pointInRing(x, y, A01_GUARD));
     });
 
+    // The University Shops Plaza service lane runs between these pads.
+    // Their individual medians differ by 2.8 m across one short driveway.
+    const plaza = lots.findIndex(lot => lot.id === "w194640137");
+    const adjoining = lots.findIndex(lot => lot.id === "w39606000");
+    if (plaza >= 0 && adjoining >= 0) unite(plaza, adjoining);
+
     const clusterGap = 8.0;
     const clusterGap2 = clusterGap * clusterGap;
     for (let i = 0; i < nLots; i++) {
@@ -815,14 +823,19 @@ export class Terrain {
 
     const lockedVal = new Float64Array(vertCount);
     const lockedCount = new Uint16Array(vertCount);
+    const a01LockedMin = new Float64Array(vertCount).fill(Infinity);
     const featherSum = new Float64Array(vertCount);
     const featherWeight = new Float64Array(vertCount);
     const maxFeather = new Float32Array(vertCount);
-    let a01Smooth: Float32Array | null = null;
+    this.lotSurfaces = new Map();
+    const featherM = 10.0;
+    const featherM2 = featherM * featherM;
+    const cellDiag = Math.hypot(stepE, stepN);
+    const invFeatherBand = 1 / Math.max(1.0, featherM - cellDiag * 0.5);
     {
       // Every vertex locked by a lot needs a smoothed value. A diagonally crossing
       // lot can lock the opposite corner of a cell well beyond one grid spacing.
-      const margin = 1.05 * Math.hypot(stepE, stepN) + 0.55;
+      const margin = 1.05 * cellDiag + 0.55;
       const mask = new Uint8Array(vertCount);
       for (const li of a01DrapeLots) {
         const ring = lots[li].footprint;
@@ -835,11 +848,8 @@ export class Terrain {
         }
       }
       this.a01LotMask = mask;
+      if (a01DrapeLots.size > 0) this.fitA01LotSurfaces(lots, lotBoxes, a01DrapeLots, featherM);
     }
-    const featherM = 10.0;
-    const featherM2 = featherM * featherM;
-    const cellDiag = Math.hypot(stepE, stepN);
-    const invFeatherBand = 1 / Math.max(1.0, featherM - cellDiag * 0.5);
 
     for (let li = 0; li < nLots; li++) {
       const lot = lots[li];
@@ -847,11 +857,11 @@ export class Terrain {
       if (ring.length < 3) continue;
       const c0 = clusterC0.get(find(li))!;
       const drape = a01DrapeLots.has(li);
-      if (drape && !a01Smooth) a01Smooth = this.a01LotSurface();
-      const padAtIdx = (idx: number) => (drape ? a01Smooth![idx] : c0);
+      const lotSurf = drape ? this.lotSurfaces.get(lot.id) ?? null : null;
+      const padAtEN = (e: number, n: number) => (lotSurf ? lotSurf.heightAt(e, n) : c0);
       const { minX, maxX, minY, maxY } = lotBoxes[li];
 
-      // Lock all 4 vertices of every terrain grid quad intersecting the lot (+ 0.5 m curb buffer) to exact c0
+      // Lock all 4 vertices of every terrain grid quad intersecting the lot (+ 0.5 m curb buffer)
       const pad = 0.55;
       const qc0 = Math.max(0, Math.floor((minX - pad - minE) * invSpanE));
       const qc1 = Math.min(cols - 2, Math.floor((maxX + pad - minE) * invSpanE));
@@ -859,15 +869,22 @@ export class Terrain {
       const qr1 = Math.min(rows - 2, Math.floor((maxY + pad - minN) * invSpanN));
       const quadReach2 = (cellDiag * 0.55 + pad) ** 2;
 
-      const lockVert = (idx: number) => {
-        lockedVal[idx] += padAtIdx(idx);
-        lockedCount[idx]++;
+      const lockVert = (c: number, r: number) => {
+        const idx = r * cols + c;
+        const val = padAtEN(minE + c * stepE, minN + r * stepN);
+        if (drape) {
+          // When two separate A01 lots at different heights share an outer supporting
+          // grid vertex, keep the lower ground height so grass never pokes through either lot.
+          if (val < a01LockedMin[idx]) a01LockedMin[idx] = val;
+        } else {
+          lockedVal[idx] += val;
+          lockedCount[idx]++;
+        }
       };
 
       for (let r = qr0; r <= qr1; r++) {
         const n0 = minN + r * stepN;
         const nMid = n0 + stepN * 0.5;
-        const rowOff = r * cols;
         for (let c = qc0; c <= qc1; c++) {
           const e0 = minE + c * stepE;
           const eMid = e0 + stepE * 0.5;
@@ -879,11 +896,10 @@ export class Terrain {
             pointInRing(e0 + stepE, n0 + stepN, ring) ||
             distSqToRing(eMid, nMid, ring) <= quadReach2;
           if (!touches) continue;
-          const idx00 = rowOff + c;
-          lockVert(idx00);
-          lockVert(idx00 + 1);
-          lockVert(idx00 + cols);
-          lockVert(idx00 + cols + 1);
+          lockVert(c, r);
+          lockVert(c + 1, r);
+          lockVert(c, r + 1);
+          lockVert(c + 1, r + 1);
         }
       }
 
@@ -904,7 +920,7 @@ export class Terrain {
           const w = 1 - smoothstep((d - cellDiag * 0.5) * invFeatherBand);
           if (w <= 0) continue;
           const idx = rowOff + c;
-          featherSum[idx] += padAtIdx(idx) * w;
+          featherSum[idx] += padAtEN(east, north) * w;
           featherWeight[idx] += w;
           if (w > maxFeather[idx]) maxFeather[idx] = w;
         }
@@ -914,8 +930,11 @@ export class Terrain {
     const lockedMask = new Uint8Array(vertCount);
     for (let idx = 0; idx < vertCount; idx++) {
       if (lockedCount[idx] > 0) {
-        // Exact flat pad lock: 0.000 m slope across every parking lot and connected lot cluster!
+        // Exact flat pad lock: 0.000 m slope across every horizontal parking lot and connected lot cluster!
         heights[idx] = lockedVal[idx] / lockedCount[idx];
+        lockedMask[idx] = 1;
+      } else if (a01LockedMin[idx] < Infinity) {
+        heights[idx] = a01LockedMin[idx];
         lockedMask[idx] = 1;
       } else if (featherWeight[idx] > 0) {
         const target = featherSum[idx] / featherWeight[idx];
@@ -941,7 +960,7 @@ export class Terrain {
         const row = r * cols;
         for (let c = ac0; c <= ac1; c++) {
           const idx = row + c;
-          if (lockedCount[idx] > 0) continue;
+          if (lockedMask[idx]) continue;
           const east = minE + c * stepE;
           if (pointInRing(east, north, A01_POLY)) a01Unlocked.push(idx);
         }
@@ -954,7 +973,7 @@ export class Terrain {
           const row = r * cols;
           for (let c = 1; c < cols - 1; c++) {
             const idx = row + c;
-            if (lockedCount[idx] === 0 && maxFeather[idx] > 0) {
+            if (!lockedMask[idx] && maxFeather[idx] > 0) {
               featherCells.push(idx);
               const avg =
                 (heights[idx - 1] + heights[idx + 1] + heights[idx - cols] + heights[idx + cols]) * 0.25;
@@ -982,61 +1001,192 @@ export class Terrain {
     //    gentle grades with low curbs. Re-profile every A01 path along its length, limiting the slope to a
     //    realistic maximum, then pull the unlocked terrain across each path width onto that profile.
     this.capA01PathGrades(paths, lockedMask);
-    if (pavement) this.smoothA01Roads(paths, pavement);
+    if (pavement) this.smoothRoads(paths, pavement);
 
     this.buildingStatsCache = new WeakMap();
     return lotHeights;
   }
 
-  /** Least-squares plane through the raw ground under `rings`, with its gradient capped at `maxSlope`. */
+  /** Shared by the lot mesh, paint, curbs, parked vehicles and walking height. */
+  get parkingLift(): number {
+    return 0.055 + (this.isFlat ? 0 : 0.11);
+  }
+
+  /** Smoothed lot surface for A01 parking lots (aligned to the terrain grid; falls back to `this`). */
+  parkingSurface(lotId: string): Terrain {
+    return this.lotSurfaces.get(lotId) ?? this;
+  }
+
   /** Bilinear-ish sample of the untouched LiDAR surface (falls back to the current heights). */
   private lidarAt(east: number, north: number): number {
     return this.sampleHeights(this.lidarHeights ?? this.heights, east, north);
   }
 
   /**
-   * Surface A01 lots drape on: smoothed LiDAR, pulled down wherever it would sit above the real ground
-   * (cut, never fill), then smoothed again so that clamp leaves no kinks for curbs and stall lines.
+   * Build a smooth 2D local-linear plane surface for each touching component of A01 parking lots,
+   * mirroring `fitPavementGrade` for roads and sidewalks: preserves natural campus hills while removing
+   * LiDAR micro-bumps and isolating each lot from steep adjacent banks or neighbouring lower lots.
    */
-  private a01LotSurface(): Float32Array {
-    const lidar = this.lidarHeights ?? this.heights;
-    // Blur only over the lot (+ a small apron): a steep bank right outside a lot (Lester St embankment,
-    // Phillip St drop) must not pull the lot surface down toward it.
-    const mask = this.a01LotMask!;
-    const src = new Float32Array(lidar);
-    const s1 = this.maskedBlur(src, mask, A01_LOT_SMOOTH_CELLS);
-    for (let i = 0; i < s1.length; i++) s1[i] = Math.min(s1[i] - A01_LOT_SINK, lidar[i]);
-    const s2 = this.maskedBlur(s1, mask, 2);
-    for (let i = 0; i < s2.length; i++) s2[i] = Math.min(s2[i], lidar[i] + 0.05);
-    return s2;
-  }
-
-  /** Separable box blur that only averages over vertices where `mask` is set (others pass through). */
-  private maskedBlur(src: Float32Array, mask: Uint8Array, radius: number): Float32Array {
-    const { cols, rows } = this;
-    let a = new Float32Array(src);
-    const b = new Float32Array(src);
-    for (let pass = 0; pass < 2; pass++) {
-      for (let r = 0; r < rows; r++) {
-        const row = r * cols;
-        for (let c = 0; c < cols; c++) {
-          if (!mask[row + c]) { b[row + c] = a[row + c]; continue; }
-          let sum = 0, n = 0;
-          for (let k = Math.max(0, c - radius); k <= Math.min(cols - 1, c + radius); k++) if (mask[row + k]) { sum += a[row + k]; n++; }
-          b[row + c] = sum / n;
+  private fitA01LotSurfaces(
+    lots: ParkingLot[],
+    lotBoxes: { minX: number; maxX: number; minY: number; maxY: number }[],
+    a01DrapeLots: Set<number>,
+    padM: number,
+  ): void {
+    const idxs = [...a01DrapeLots];
+    const m = idxs.length;
+    const compParent = Array.from({ length: m }, (_, i) => i);
+    const findComp = (i: number): number => (compParent[i] === i ? i : (compParent[i] = findComp(compParent[i])));
+    const touchGap = 1.5;
+    const touchGap2 = touchGap * touchGap;
+    for (let i = 0; i < m; i++) {
+      const li = idxs[i], bi = lotBoxes[li], ri = lots[li].footprint;
+      for (let j = i + 1; j < m; j++) {
+        const lj = idxs[j], bj = lotBoxes[lj], rj = lots[lj].footprint;
+        if (bi.maxX + touchGap < bj.minX || bj.maxX + touchGap < bi.minX) continue;
+        if (bi.maxY + touchGap < bj.minY || bj.maxY + touchGap < bi.minY) continue;
+        let touches = false;
+        for (let k = 0; k < ri.length && !touches; k++) {
+          if (pointInRing(ri[k][0], ri[k][1], rj) || distSqToRing(ri[k][0], ri[k][1], rj) <= touchGap2) touches = true;
         }
-      }
-      for (let c = 0; c < cols; c++) {
-        for (let r = 0; r < rows; r++) {
-          const i = r * cols + c;
-          if (!mask[i]) { a[i] = b[i]; continue; }
-          let sum = 0, n = 0;
-          for (let k = Math.max(0, r - radius); k <= Math.min(rows - 1, r + radius); k++) if (mask[k * cols + c]) { sum += b[k * cols + c]; n++; }
-          a[i] = sum / n;
+        for (let k = 0; k < rj.length && !touches; k++) {
+          if (pointInRing(rj[k][0], rj[k][1], ri) || distSqToRing(rj[k][0], rj[k][1], ri) <= touchGap2) touches = true;
+        }
+        if (touches) {
+          const ra = findComp(i), rb = findComp(j);
+          if (ra !== rb) compParent[ra] = rb;
         }
       }
     }
-    return a;
+
+    const components = new Map<number, number[]>();
+    for (let i = 0; i < m; i++) {
+      const root = findComp(i);
+      let arr = components.get(root);
+      if (!arr) { arr = []; components.set(root, arr); }
+      arr.push(idxs[i]);
+    }
+
+    const { cols, rows, stepE, stepN, invSpanE, invSpanN } = this;
+    const { minE, minN } = this.meta;
+
+    for (const comp of components.values()) {
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      for (const li of comp) {
+        const b = lotBoxes[li];
+        if (b.minX < minX) minX = b.minX;
+        if (b.maxX > maxX) maxX = b.maxX;
+        if (b.minY < minY) minY = b.minY;
+        if (b.maxY > maxY) maxY = b.maxY;
+      }
+
+      // Sample untouched LiDAR strictly inside the component footprints (never adjacent banks).
+      const sampleE: number[] = [];
+      const sampleN: number[] = [];
+      const sampleY: number[] = [];
+      const insideComp = (e: number, n: number): boolean => {
+        for (let k = 0; k < comp.length; k++) {
+          const lot = lots[comp[k]];
+          const b = lotBoxes[comp[k]];
+          if (e < b.minX || e > b.maxX || n < b.minY || n > b.maxY) continue;
+          if (pointInRing(e, n, lot.footprint) && !(lot.holes?.some((h) => pointInRing(e, n, h)))) return true;
+        }
+        return false;
+      };
+      for (let e = Math.floor(minX); e <= Math.ceil(maxX); e += 2) {
+        for (let n = Math.floor(minY); n <= Math.ceil(maxY); n += 2) {
+          if (!insideComp(e, n)) continue;
+          sampleE.push(e);
+          sampleN.push(n);
+          sampleY.push(this.lidarAt(e, n));
+        }
+      }
+      if (sampleE.length < 6) {
+        for (const li of comp) {
+          for (const [e, n] of lots[li].footprint) {
+            sampleE.push(e);
+            sampleN.push(n);
+            sampleY.push(this.lidarAt(e, n));
+          }
+        }
+      }
+      const nSamples = sampleE.length;
+      if (nSamples === 0) continue;
+
+      const c0 = Math.max(0, Math.floor((minX - padM - minE) * invSpanE));
+      const c1 = Math.min(cols - 1, Math.ceil((maxX + padM - minE) * invSpanE));
+      const r0 = Math.max(0, Math.floor((minY - padM - minN) * invSpanN));
+      const r1 = Math.min(rows - 1, Math.ceil((maxY + padM - minN) * invSpanN));
+      const subCols = Math.max(2, c1 - c0 + 1);
+      const subRows = Math.max(2, r1 - r0 + 1);
+      const subHeights = new Float32Array(subCols * subRows);
+
+      for (let sr = 0; sr < subRows; sr++) {
+        const north = minN + (r0 + sr) * stepN;
+        const rowOff = sr * subCols;
+        for (let sc = 0; sc < subCols; sc++) {
+          const east = minE + (c0 + sc) * stepE;
+          let radius = A01_LOT_FIT_RADIUS;
+          let wSum = 0, sx = 0, sy = 0, sxx = 0, sxy = 0, syy = 0, sz = 0, sxz = 0, syz = 0, count = 0;
+          for (let attempt = 0; attempt < 4; attempt++) {
+            wSum = sx = sy = sxx = sxy = syy = sz = sxz = syz = count = 0;
+            const invR2 = 1 / (radius * radius);
+            for (let k = 0; k < nSamples; k++) {
+              const dx = sampleE[k] - east;
+              const dy = sampleN[k] - north;
+              const u = (dx * dx + dy * dy) * invR2;
+              if (u >= 1) continue;
+              const w = (1 - u) * (1 - u);
+              const z = sampleY[k];
+              count++;
+              wSum += w;
+              sx += w * dx; sy += w * dy;
+              sxx += w * dx * dx; sxy += w * dx * dy; syy += w * dy * dy;
+              sz += w * z; sxz += w * dx * z; syz += w * dy * z;
+            }
+            if (count >= 6) break;
+            radius *= 1.8;
+          }
+          if (wSum < 1e-9) {
+            subHeights[rowOff + sc] = this.lidarAt(east, north);
+            continue;
+          }
+          const mx = sx / wSum, my = sy / wSum, mz = sz / wSum;
+          const cxx = sxx - wSum * mx * mx;
+          const cxy = sxy - wSum * mx * my;
+          const cyy = syy - wSum * my * my;
+          const cxz = sxz - wSum * mx * mz;
+          const cyz = syz - wSum * my * mz;
+          const reg = 1e-2 * wSum;
+          const a00 = cxx + reg, a01 = cxy, a11 = cyy + reg;
+          const det = a00 * a11 - a01 * a01;
+          let gx = 0, gy = 0;
+          if (det > 1e-9) {
+            gx = (a11 * cxz - a01 * cyz) / det;
+            gy = (-a01 * cxz + a00 * cyz) / det;
+          }
+          const gMag = Math.hypot(gx, gy);
+          if (gMag > A01_LOT_MAX_SLOPE) {
+            const scale = A01_LOT_MAX_SLOPE / gMag;
+            gx *= scale;
+            gy *= scale;
+          }
+          subHeights[rowOff + sc] = mz - gx * mx - gy * my;
+        }
+      }
+
+      const subMeta: TerrainMeta = {
+        ...this.meta,
+        cols: subCols,
+        rows: subRows,
+        minE: minE + c0 * stepE,
+        maxE: minE + (c0 + subCols - 1) * stepE,
+        minN: minN + r0 * stepN,
+        maxN: minN + (r0 + subRows - 1) * stepN,
+      };
+      const surf = new Terrain(subMeta, subCols, subRows, subHeights);
+      for (const li of comp) this.lotSurfaces.set(lots[li].id, surf);
+    }
   }
 
   private capA01PathGrades(paths: Path[], lockedMask: Uint8Array): void {
@@ -1417,6 +1567,79 @@ export class Terrain {
     this.buildingStatsCache = new WeakMap();
   }
 
+  /** Share large height jumps across the approach to a fixed lot or building pad.
+   * Only relax neighbouring grid points supporting pavement. The road and its
+   * outer curb use these same points. Lot anchors and bridge spans stay fixed.
+   */
+  softenPavementTransitions(pavement: PavementIndex, paths: Path[]): void {
+    if (this.isFlat) return;
+    const { cols, rows, heights, stepE, stepN } = this;
+    const pad = Math.hypot(stepE, stepN) + 0.3;
+    const support = new Uint8Array(heights.length);
+    const active: number[] = [];
+    const mask = MASK_ANY_ROAD | MASK_WALKWAY;
+    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+      const e = this.meta.minE + c * stepE, n = this.meta.minN + r * stepN;
+      // Outside the map, heightAt continues the last row/column along the road.
+      const edge = c === 0 || r === 0 || c === cols - 1 || r === rows - 1;
+      if ((!edge && !pavement.inPathMask(e, n, mask, pad)) || this.isUnderRoadBridge(e, n)) continue;
+      const idx = r * cols + c;
+      support[idx] = 1;
+      active.push(idx);
+    }
+    const fixed = this.parkingLockedMask;
+    const relax = (a: number, b: number, limit: number) => {
+      if (!support[b]) return;
+      const diff = heights[b] - heights[a];
+      if (Math.abs(diff) <= limit) return;
+      const excess = diff - Math.sign(diff) * limit;
+      if (!fixed?.[a]) heights[a] += fixed?.[b] ? excess : excess / 2;
+      if (!fixed?.[b]) heights[b] -= fixed?.[a] ? excess : excess / 2;
+    };
+    // Alternate sweep directions so a steep bank eases into both sides of a junction.
+    for (let pass = 0; pass < 32; pass++) {
+      for (let i = 0; i < active.length; i++) {
+        const idx = active[pass % 2 ? active.length - 1 - i : i];
+        if (idx % cols !== cols - 1) relax(idx, idx + 1, stepE * 0.10);
+        if (idx + cols < heights.length) relax(idx, idx + cols, stepN * 0.10);
+      }
+    }
+    // Ease the slope breaks left by the limiter. Average only opposite pairs
+    // so a constant incline remains unchanged, even along the road shoulders.
+    const next = heights.slice();
+    for (let pass = 0; pass < 6; pass++) {
+      for (const k of active) {
+        if (fixed?.[k] || k % cols === 0 || k % cols === cols - 1 || k < cols || k >= heights.length - cols) continue;
+        let sum = 0, count = 0;
+        if (support[k - 1] && support[k + 1]) {
+          sum += heights[k - 1] + heights[k + 1];
+          count += 2;
+        }
+        if (support[k - cols] && support[k + cols]) {
+          sum += heights[k - cols] + heights[k + cols];
+          count += 2;
+        }
+        if (count) next[k] = 0.35 * heights[k] + 0.65 * sum / count;
+      }
+      for (const k of active) heights[k] = next[k];
+    }
+    // A building pad or a high neighbouring lot can reintroduce a sawtooth
+    // along just one curb. Project the final longitudinal profile across the
+    // road and its entire support band AFTER grading those neighbours.
+    const bed = this.fitPavementGrade(paths, "road");
+    for (const idx of bed.weights.keys()) {
+      if (!support[idx]) continue;
+      const e = this.meta.minE + (idx % cols) * stepE;
+      const n = this.meta.minN + Math.floor(idx / cols) * stepN;
+      if (fixed?.[idx] && (!this.a01LotMask?.[idx] || pavement.inParking(e, n))) continue;
+      // An exterior support can sit below its independently rendered lot.
+      // Keep enough cover under that lot when raising a shoulder.
+      const delta = bed.grid[idx] - heights[idx];
+      heights[idx] += Math.max(-0.65, Math.min(fixed?.[idx] ? 0.06 : 0.35, delta));
+    }
+    this.buildingStatsCache = new WeakMap();
+  }
+
   // Keep the elevated parking deck behind the garage from pulling up one edge of the ramp.
   // Use a level cross-section between the cheek walls and ease into the grade at the sidewalk.
   private gradeLesterRamp(): void {
@@ -1670,7 +1893,7 @@ export class Terrain {
   }
 
   /** Fit a shared grade across each paved width, blending the profiles at junctions. */
-  private fitA01Grade(paths: Path[], mode: "road" | "walk") {
+  private fitPavementGrade(paths: Path[], mode: "road" | "walk") {
     const { minE, minN } = this.meta;
     const { cols, rows, stepE, stepN } = this;
     const grid = this.heights.slice();
@@ -1678,19 +1901,12 @@ export class Terrain {
     const road = mode === "road";
     const radius = road ? 20 : 12;
     const diagonal = Math.hypot(stepE, stepN);
-    const pad = PAVEMENT_HALF_W.arterial + 0.3 + diagonal;
-    const west = Math.min(...A01_GUARD.map(p => p[0])) - pad;
-    const east = Math.max(...A01_GUARD.map(p => p[0])) + pad;
-    const south = Math.min(...A01_GUARD.map(p => p[1])) - pad;
-    const north = Math.max(...A01_GUARD.map(p => p[1])) + pad;
     for (const p of paths) {
-      if (p.bridge || !(road ? isAnyRoad(p.kind) : isConcreteWalk(p))) continue;
-      const half = road ? PAVEMENT_HALF_W[p.kind] + 0.3 : 1.2;
+      if (p.bridge || !(road ? isAnyRoad(p.kind) : isPavedWalk(p))) continue;
+      const half = pathHalfWidth(p) + (road ? 0.3 : 0.15);
       const reach = half + diagonal;
       for (let i = 1; i < p.points.length; i++) {
         const [x, y] = p.points[i - 1], [ex, ey] = p.points[i];
-        if (Math.max(x, ex) < west || Math.min(x, ex) > east ||
-            Math.max(y, ey) < south || Math.min(y, ey) > north) continue;
         const len = Math.hypot(ex - x, ey - y);
         if (len < 0.1) continue;
         const u = (ex - x) / len, v = (ey - y) / len;
@@ -1707,7 +1923,7 @@ export class Terrain {
           const s = (e - x) * u + (n - y) * v;
           const end = Math.max(0, -s, s - len);
           const distance = Math.hypot(end, (e - x) * v - (n - y) * u);
-          if (distance > reach || !pointInRing(e, n, A01_GUARD)) continue;
+          if (distance > reach) continue;
 
           // Local linear fit along the centreline. This preserves a steady hill
           // while filtering short undulations and gives both sides the same elevation.
@@ -1720,6 +1936,7 @@ export class Terrain {
             w += a; sx += a * d; sy += a * samples[k];
             sxx += a * d * d; sxy += a * d * samples[k];
           }
+          if (w <= 1e-8) continue;
           const slope = (w * sxy - sx * sy) / Math.max(1e-8, w * sxx - sx * sx);
           const grade = road ? Math.max(-0.08, Math.min(0.08, slope)) : slope;
           const target = (sy - grade * sx) / w;
@@ -1737,8 +1954,8 @@ export class Terrain {
   }
 
   /** Grade the roadbed itself so asphalt, curbs, markings and crossings stay together. */
-  private smoothA01Roads(paths: Path[], pavement: PavementIndex): void {
-    const { grid, weights } = this.fitA01Grade(paths, "road");
+  private smoothRoads(paths: Path[], pavement: PavementIndex): void {
+    const { grid, weights } = this.fitPavementGrade(paths, "road");
     const diagonal = Math.hypot(this.stepE, this.stepN);
     for (const idx of weights.keys()) {
       const e = this.meta.minE + (idx % this.cols) * this.stepE;
@@ -1749,32 +1966,35 @@ export class Terrain {
       // the grade through supporting vertices before tapering into the lawn.
       let blend = 1 - smoothstep((road.dist - road.halfW - diagonal + 1) / 1.3);
       if (blend <= 0) continue;
-      // Leave horizontal lots locked. At the sloping UWP lots, transition
-      // from the existing lot grade 2 m inside the edge to the road 1 m outside.
+      // Leave horizontal lots and A01 lot interiors locked. For supporting vertices
+      // just outside an A01 lot, a lower passing road may cut down the bank so the
+      // road stays smooth without ever pushing grass up through the lot's own surface.
       if (this.parkingLockedMask?.[idx]) {
-        if (!this.a01LotMask?.[idx]) continue;
-        const lot = pavement.nearestParkingEdge(e, n, 5);
-        if (lot) {
-          const distanceOutside = lot.inside ? -lot.dist : lot.dist;
-          blend *= smoothstep((distanceOutside + 2) / 3);
-        }
+        if (!this.a01LotMask?.[idx] || pavement.inParking(e, n)) continue;
+        const change = Math.max(-1.0, Math.min(0, grid[idx] - this.heights[idx]));
+        this.heights[idx] += blend * change;
+        continue;
       }
       const change = Math.max(-1.0, Math.min(0.4, grid[idx] - this.heights[idx]));
       this.heights[idx] += blend * change;
     }
   }
 
-  /** Concrete and its joints use a separate surface on the same grid as the ground. */
+  get walkwaySurface(): Terrain {
+    return this.walks?.surface ?? this;
+  }
+
+  /** Paved paths and door thresholds share a grade on the same grid as the ground. */
   buildWalkwaySurface(
-    paths: Path[], pavement: PavementIndex, sidewalkLift: number, footwayLift: number, cycleLift: number, roadLift: number,
+    paths: Path[], pavement: PavementIndex, lifts: Record<Path["kind"] | "asphalt", number>,
   ): Terrain {
-    const offsets = { pavement, sidewalkLift, footwayLift, cycleLift, roadLift };
+    const offsets = { pavement, lifts };
     if (this.isFlat) {
       this.walks = { surface: this, ...offsets };
       return this;
     }
-    const { grid, weights } = this.fitA01Grade(paths, "walk");
-    // Keep clearance across each whole triangle. At least 4 cm of the concrete
+    const { grid, weights } = this.fitPavementGrade(paths, "walk");
+    // Keep clearance across each whole triangle. At least 2 cm of the paved path
     // lift remains above grade, and the 35 cm skirt still reaches into the lawn.
     for (const idx of weights.keys()) {
       const ground = this.heights[idx];
@@ -1785,16 +2005,41 @@ export class Terrain {
     return surface;
   }
 
+  /** Extend one approach plane across the full sill, even where its corners overhang the path. */
+  entranceGrade(e: number, n: number): { surface: Terrain; lift: number; halfWidth: number } {
+    if (this.walks) {
+      const { pavement, surface, lifts } = this.walks;
+      const walk = pavement.nearestPathMask(e, n, MASK_CONCRETE_WALK | MASK_ASPHALT_WALK | PATH_KIND_BIT.cycleway, 2);
+      if (walk) {
+        const lift = pavement.inPathMask(walk.cx, walk.cy, MASK_ASPHALT_WALK) ? lifts.asphalt : lifts[walk.kind];
+        return { surface, lift, halfWidth: walk.halfW };
+      }
+      const lot = pavement.parkingIdAt(e, n);
+      if (lot) return { surface: this.parkingSurface(lot), lift: this.parkingLift, halfWidth: Infinity };
+      const road = pavement.nearestPathMask(e, n, MASK_ANY_ROAD, 8);
+      if (road && road.dist <= road.halfW + 0.5) return { surface: this, lift: lifts[road.kind], halfWidth: Infinity };
+    }
+    return { surface: this, lift: this.isFlat ? 0.068 : 0.178, halfWidth: Infinity };
+  }
+
   /** Walking height follows the concrete grade and any elevated road bridge deck. */
   surfaceHeightAt(east: number, north: number): number {
     let y = this.heightAt(east, north);
-    // Concrete is raised everywhere, even where the A01 smoothing pass leaves the grid unchanged.
-    if (this.walks && !this.walks.pavement.inParking(east, north)) {
-      const { pavement, surface, sidewalkLift, footwayLift, cycleLift, roadLift } = this.walks;
-      if (pavement.inPathMask(east, north, MASK_ANY_ROAD)) y += roadLift;
-      else if (pavement.inPathMask(east, north, MASK_CONCRETE_WALK)) {
-        y = surface.heightAt(east, north) + (pavement.inPathMask(east, north, PATH_KIND_BIT.sidewalk) ? sidewalkLift : footwayLift);
-      } else if (pavement.inPathMask(east, north, MASK_WALKWAY)) y += cycleLift;
+    if (this.walks) {
+      const { pavement, surface, lifts } = this.walks;
+      const lotId = pavement.parkingIdAt(east, north);
+      if (lotId) {
+        y = this.parkingSurface(lotId).heightAt(east, north) + this.parkingLift;
+      } else if (pavement.inPathMask(east, north, MASK_ANY_ROAD)) {
+        y += pavement.inPathMask(east, north, PATH_KIND_BIT.arterial) ? lifts.arterial :
+          pavement.inPathMask(east, north, PATH_KIND_BIT.road) ? lifts.road : lifts.service;
+      } else if (pavement.inPathMask(east, north, MASK_ASPHALT_WALK)) {
+        y = surface.heightAt(east, north) + lifts.asphalt;
+      } else if (pavement.inPathMask(east, north, MASK_CONCRETE_WALK)) {
+        y = surface.heightAt(east, north) + (pavement.inPathMask(east, north, PATH_KIND_BIT.sidewalk) ? lifts.sidewalk : lifts.footway);
+      } else if (pavement.inPathMask(east, north, PATH_KIND_BIT.cycleway)) {
+        y = surface.heightAt(east, north) + lifts.cycleway;
+      } else if (pavement.inPathMask(east, north, MASK_WALKWAY)) y += lifts.cycleway;
     }
     for (let i = 0; i < this.roadBridges.length; i++) {
       const br = this.roadBridges[i];

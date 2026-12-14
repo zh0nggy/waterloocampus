@@ -11,7 +11,7 @@ import {
 // Storey counts include the lobby. Heights are estimates from the window spacing.
 const FRONTAGES = {
   // University Ave, nbMKaUIGKOgWAGID5_HnlQ (2025-05)
-  w675914969: { style: "blue", floors: 14, door: [680, 215.34] },
+  w675914969: { style: "blue", floors: 16, door: [680, 215.34] },
   // Lester at University, mOEwcePtHAx19557jb2h0Q / cTuzcll47LbSC8DVL75ZAQ (2025-05)
   w204016365: { style: "masonry", floors: 17, door: [753.9, 211.69] },
   // 201 Lester, eeHdkL_Z4WyHSdCaK3DG5Q / gGe_zBSMc3zdDzrpf_PpyA (2025-05)
@@ -69,7 +69,9 @@ export function buildA01Frontage(b: Building, buckets: EastBuckets, terrain: Ter
   const { minY, maxY } = ringTerrainRange([...ring, ...offsetRing(ring, 3.5)], terrain);
   const base = maxY + 0.04;
   const { style, floors, door } = spec;
-  const floorH = style === "buff" ? 3.05 : 3.12;
+  // UniversityResidences.glb and LesterTowers.glb (hanzpo/waterloo c237f94).
+  // Use the curtain-wall, slab and recessed balcony repeats from the models.
+  const floorH = { blue: 2.93, slab: 2.78, masonry: 2.93, buff: 3.05, white: 3.12 }[style];
   const lobby = base + (style === "white" ? 5.5 : 4.25);
   const roof = lobby + (floors - 1) * floorH;
   const masonry = style === "buff" || style === "masonry";

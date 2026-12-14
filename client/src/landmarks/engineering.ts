@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import type { Building, ParkingLot, Path, Vec2, WorldData } from "@wc/shared";
-import { isAnyRoad, MASK_ALL_PATHS, MASK_ANY_ROAD, type PavementIndex } from "../pavement";
+import { forEachCurbRun, isAnyRoad, MASK_ALL_PATHS, MASK_ANY_ROAD, type PavementIndex } from "../pavement";
 import { Terrain } from "../terrain";
 
 // Engineering East District OSM building IDs (E5, E7 Pearl Sullivan, E6 + E5–E3 Overpass part)
@@ -1356,7 +1356,8 @@ function buildEngParkingLots(
   for (const lot of lots) {
     const ring = ensureCCW(lot.footprint);
     // Draped asphalt cap (depth 12 subdivision -> zero below-terrain sag!)
-    addDrapedCap(buckets.asphalt, ring, terrain, 0.055, asphaltCol, 2.6);
+    const lotTerrain = terrain.parkingSurface(lot.id);
+    addDrapedCap(buckets.asphalt, ring, lotTerrain, terrain.parkingLift, asphaltCol, 2.6);
 
     // Continuous mitered curb around the lot, opening ONLY for adjacent roads/service drives
     const outer = offsetRing(ring, 0.22);
@@ -1369,27 +1370,22 @@ function buildEngParkingLots(
       if (len < 0.4) continue;
       const nx = dy / len, ny = -dx / len;
 
-      // Subdivide edge into ~2 m curb runs, skipping only where a road enters the lot
-      const steps = Math.max(1, Math.ceil(len / 2.2));
-      for (let s = 0; s < steps; s++) {
-        const t0 = s / steps, t1 = (s + 1) / steps;
-        const tm = (t0 + t1) * 0.5;
-        const me = a[0] + dx * tm + nx * 0.45;
-        const mn = a[1] + dy * tm + ny * 0.45;
-        if (pavement.inPathMask(me, mn, MASK_ANY_ROAD, 0.8)) continue;
+      const j = (i + 1) % nPts;
+      const blocked = (_t: number, e: number, n: number) =>
+        pavement.inParking(e, n, lot.id) || pavement.inPathMask(e, n, MASK_ANY_ROAD, 0.05);
+      forEachCurbRun(inner[i], outer[i], inner[j], outer[j], len, lotTerrain === terrain ? 2.1 : 0.7, blocked, (t0, t1) => {
+        const i0E = inner[i][0] + (inner[j][0] - inner[i][0]) * t0;
+        const i0N = inner[i][1] + (inner[j][1] - inner[i][1]) * t0;
+        const i1E = inner[i][0] + (inner[j][0] - inner[i][0]) * t1;
+        const i1N = inner[i][1] + (inner[j][1] - inner[i][1]) * t1;
+        const o0E = outer[i][0] + (outer[j][0] - outer[i][0]) * t0;
+        const o0N = outer[i][1] + (outer[j][1] - outer[i][1]) * t0;
+        const o1E = outer[i][0] + (outer[j][0] - outer[i][0]) * t1;
+        const o1N = outer[i][1] + (outer[j][1] - outer[i][1]) * t1;
 
-        const i0E = inner[i][0] + (inner[(i + 1) % nPts][0] - inner[i][0]) * t0;
-        const i0N = inner[i][1] + (inner[(i + 1) % nPts][1] - inner[i][1]) * t0;
-        const i1E = inner[i][0] + (inner[(i + 1) % nPts][0] - inner[i][0]) * t1;
-        const i1N = inner[i][1] + (inner[(i + 1) % nPts][1] - inner[i][1]) * t1;
-        const o0E = outer[i][0] + (outer[(i + 1) % nPts][0] - outer[i][0]) * t0;
-        const o0N = outer[i][1] + (outer[(i + 1) % nPts][1] - outer[i][1]) * t0;
-        const o1E = outer[i][0] + (outer[(i + 1) % nPts][0] - outer[i][0]) * t1;
-        const o1N = outer[i][1] + (outer[(i + 1) % nPts][1] - outer[i][1]) * t1;
-
-        const y0 = terrain.heightAt(i0E, i0N);
-        const y1 = terrain.heightAt(i1E, i1N);
-        const top0 = y0 + 0.19, top1 = y1 + 0.19;
+        const y0 = lotTerrain.heightAt(i0E, i0N);
+        const y1 = lotTerrain.heightAt(i1E, i1N);
+        const top0 = y0 + terrain.parkingLift + 0.11, top1 = y1 + terrain.parkingLift + 0.11;
         const bot0 = y0 - 0.15, bot1 = y1 - 0.15;
 
         // Top face
@@ -1398,7 +1394,7 @@ function buildEngParkingLots(
         buckets.trim.quad([i1E, bot1, -i1N], [i0E, bot0, -i0N], [i0E, top0, -i0N], [i1E, top1, -i1N], curbCol);
         // Outer face
         buckets.trim.quad([o0E, bot0, -o0N], [o1E, bot1, -o1N], [o1E, top1, -o1N], [o0E, top0, -o0N], curbCol);
-      }
+      });
 
       // 90° perpendicular stall lines strictly inside curbed edges >= 14 m
       if (len >= 14) {
@@ -1418,7 +1414,7 @@ function buildEngParkingLots(
           if (pavement.inPathMask(midE, midN, MASK_ALL_PATHS, 0.5)) continue;
           if (nearBuildings.some((nb) => distSqToRing(midE, midN, nb.footprint) < 2.25)) continue;
 
-          addDrapedStripe(buckets.paint, p0E, p0N, p1E, p1N, 0.06, terrain, 0.072, stripeCol, 2);
+          addDrapedStripe(buckets.paint, p0E, p0N, p1E, p1N, 0.06, lotTerrain, terrain.parkingLift + 0.014, stripeCol, 2);
 
           // Scatter level parked cars inside ~42% of stalls (zero overlapping cars)
           if (k < count && rand() < 0.42) {
@@ -1433,7 +1429,7 @@ function buildEngParkingLots(
             ) {
               placedCars.push([ce, cn]);
               const carYaw = Math.atan2(inNy, inNx) + (rand() < 0.5 ? 0 : Math.PI);
-              const carY = terrain.heightAt(ce, cn) + 0.06;
+              const carY = lotTerrain.heightAt(ce, cn) + terrain.parkingLift + 0.005;
               addCar(buckets.car, ce, cn, carY, carYaw, carPalette[Math.floor(rand() * carPalette.length)]);
             }
           }

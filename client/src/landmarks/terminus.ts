@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import type { Building, ParkingLot, Path, Railway, Vec2, WorldData } from "@wc/shared";
-import { MASK_ALL_PATHS, MASK_ANY_ROAD, type PavementIndex } from "../pavement";
+import { forEachCurbRun, MASK_ALL_PATHS, MASK_ANY_ROAD, type PavementIndex } from "../pavement";
 import { Terrain } from "../terrain";
 
 // University of Waterloo Station Bus Terminus (Transit Plaza) OSM building IDs
@@ -1175,7 +1175,8 @@ function buildTerminusParkingLot(
 
   for (const lot of lots) {
     const ring = ensureCCW(lot.footprint);
-    addDrapedCap(buckets.asphalt, ring, terrain, 0.055, asphaltCol, 2.4);
+    const lotTerrain = terrain.parkingSurface(lot.id);
+    addDrapedCap(buckets.asphalt, ring, lotTerrain, terrain.parkingLift, asphaltCol, 2.4);
     const placedCars: Vec2[] = [];
 
     // Continuous mitered curbs opening ONLY for entering roads/service drives
@@ -1189,32 +1190,28 @@ function buildTerminusParkingLot(
       if (len < 0.4) continue;
       const nx = dy / len, ny = -dx / len;
 
-      const steps = Math.max(1, Math.ceil(len / 2.2));
-      for (let s = 0; s < steps; s++) {
-        const t0 = s / steps, t1 = (s + 1) / steps;
-        const tm = (t0 + t1) * 0.5;
-        const me = a[0] + dx * tm + nx * 0.45;
-        const mn = a[1] + dy * tm + ny * 0.45;
-        if (pavement.inPathMask(me, mn, MASK_ANY_ROAD, 0.8)) continue;
+      const j = (i + 1) % nPts;
+      const blocked = (_t: number, e: number, n: number) =>
+        pavement.inParking(e, n, lot.id) || pavement.inPathMask(e, n, MASK_ANY_ROAD, 0.05);
+      forEachCurbRun(inner[i], outer[i], inner[j], outer[j], len, lotTerrain === terrain ? 2.1 : 0.7, blocked, (t0, t1) => {
+        const i0E = inner[i][0] + (inner[j][0] - inner[i][0]) * t0;
+        const i0N = inner[i][1] + (inner[j][1] - inner[i][1]) * t0;
+        const i1E = inner[i][0] + (inner[j][0] - inner[i][0]) * t1;
+        const i1N = inner[i][1] + (inner[j][1] - inner[i][1]) * t1;
+        const o0E = outer[i][0] + (outer[j][0] - outer[i][0]) * t0;
+        const o0N = outer[i][1] + (outer[j][1] - outer[i][1]) * t0;
+        const o1E = outer[i][0] + (outer[j][0] - outer[i][0]) * t1;
+        const o1N = outer[i][1] + (outer[j][1] - outer[i][1]) * t1;
 
-        const i0E = inner[i][0] + (inner[(i + 1) % nPts][0] - inner[i][0]) * t0;
-        const i0N = inner[i][1] + (inner[(i + 1) % nPts][1] - inner[i][1]) * t0;
-        const i1E = inner[i][0] + (inner[(i + 1) % nPts][0] - inner[i][0]) * t1;
-        const i1N = inner[i][1] + (inner[(i + 1) % nPts][1] - inner[i][1]) * t1;
-        const o0E = outer[i][0] + (outer[(i + 1) % nPts][0] - outer[i][0]) * t0;
-        const o0N = outer[i][1] + (outer[(i + 1) % nPts][1] - outer[i][1]) * t0;
-        const o1E = outer[i][0] + (outer[(i + 1) % nPts][0] - outer[i][0]) * t1;
-        const o1N = outer[i][1] + (outer[(i + 1) % nPts][1] - outer[i][1]) * t1;
-
-        const y0 = terrain.heightAt(i0E, i0N);
-        const y1 = terrain.heightAt(i1E, i1N);
-        const top0 = y0 + 0.18, top1 = y1 + 0.18;
+        const y0 = lotTerrain.heightAt(i0E, i0N);
+        const y1 = lotTerrain.heightAt(i1E, i1N);
+        const top0 = y0 + terrain.parkingLift + 0.11, top1 = y1 + terrain.parkingLift + 0.11;
         const bot0 = y0 - 0.15, bot1 = y1 - 0.15;
 
         buckets.trim.quad([i0E, top0, -i0N], [o0E, top0, -o0N], [o1E, top1, -o1N], [i1E, top1, -i1N], curbCol);
         buckets.trim.quad([i1E, bot1, -i1N], [i0E, bot0, -i0N], [i0E, top0, -i0N], [i1E, top1, -i1N], curbCol);
         buckets.trim.quad([o0E, bot0, -o0N], [o1E, bot1, -o1N], [o1E, top1, -o1N], [o0E, top0, -o0N], curbCol);
-      }
+      });
 
       // 90° perpendicular stall lines strictly inside curbed edges >= 18 m (6 m corner margin keeps turning lanes clear)
       if (len >= 18) {
@@ -1234,7 +1231,7 @@ function buildTerminusParkingLot(
           if (pavement.inPathMask(midE, midN, MASK_ALL_PATHS, 0.55)) continue;
           if (nearBuildings.some((nb) => distSqToRing(midE, midN, nb.footprint) < 2.25)) continue;
 
-          addDrapedStripe(buckets.paint, p0E, p0N, p1E, p1N, 0.055, terrain, 0.072, stripeCol, 2);
+          addDrapedStripe(buckets.paint, p0E, p0N, p1E, p1N, 0.055, lotTerrain, terrain.parkingLift + 0.014, stripeCol, 2);
 
           if (k < count && rand() < 0.42) {
             const cDist = distAlong + stallW * 0.5;
@@ -1248,7 +1245,7 @@ function buildTerminusParkingLot(
             ) {
               placedCars.push([ce, cn]);
               const carYaw = Math.atan2(inNy, inNx) + (rand() < 0.5 ? 0 : Math.PI);
-              const carY = terrain.heightAt(ce, cn) + 0.06;
+              const carY = lotTerrain.heightAt(ce, cn) + terrain.parkingLift + 0.005;
               addCar(buckets.vehicle, buckets.glass, ce, cn, carY, carYaw, carPalette[Math.floor(rand() * carPalette.length)]);
             }
           }

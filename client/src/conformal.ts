@@ -64,23 +64,19 @@ export function forEachConformalTri(
   const minY = Math.min(a[1], b[1], c[1]);
   const maxY = Math.max(a[1], b[1], c[1]);
 
-  // If triangle lies completely outside terrain heightmap bounds, emit directly (Terrain.heightAt clamps to edge)
+  // heightAt clamps each coordinate separately. Include one strip beyond each
+  // map edge so an overhanging road still follows grid breaks along the edge.
   const c0Raw = Math.floor((minX - minE) * invStepE);
   const c1Raw = Math.floor((maxX - minE) * invStepE);
   const r0Raw = Math.floor((minY - minN) * invStepN);
   const r1Raw = Math.floor((maxY - minN) * invStepN);
-  if (c1Raw < 0 || c0Raw > cols - 2 || r1Raw < 0 || r0Raw > rows - 2) {
-    onTri(a, b, c);
-    return;
-  }
-
-  const c0 = Math.max(0, c0Raw);
-  const c1 = Math.min(cols - 2, c1Raw);
-  const r0 = Math.max(0, r0Raw);
-  const r1 = Math.min(rows - 2, r1Raw);
+  const c0 = Math.min(cols - 1, Math.max(-1, c0Raw));
+  const c1 = Math.max(-1, Math.min(cols - 1, c1Raw));
+  const r0 = Math.min(rows - 1, Math.max(-1, r0Raw));
+  const r1 = Math.max(-1, Math.min(rows - 1, r1Raw));
 
   // Fast O(1) path: entire triangle fits inside a single terrain cell AND on one side of its diagonal!
-  if (c0 === c1 && r0 === r1 && c0Raw === c0 && c1Raw === c0 && r0Raw === r0 && r1Raw === r0) {
+  if (c0 >= 0 && c0 < cols - 1 && r0 >= 0 && r0 < rows - 1 && c0 === c1 && r0 === r1 && c0Raw === c0 && c1Raw === c0 && r0Raw === r0 && r1Raw === r0) {
     const cx0 = minE + c0 * stepE;
     const cy0 = minN + r0 * stepN;
     const da = (a[0] - cx0) * stepN - (a[1] - cy0) * stepE;
@@ -101,8 +97,8 @@ export function forEachConformalTri(
   };
 
   for (let r = r0; r <= r1; r++) {
-    const cy0 = minN + r * stepN;
-    const cy1 = cy0 + stepN;
+    const cy0 = r < 0 ? minY : minN + r * stepN;
+    const cy1 = r >= rows - 1 ? maxY : minN + (r + 1) * stepN;
     const rowClip =
       r === r0 && r === r1 && r0Raw === r0 && r1Raw === r1
         ? tri
@@ -110,13 +106,18 @@ export function forEachConformalTri(
     if (rowClip.length < 3) continue;
 
     for (let colIdx = c0; colIdx <= c1; colIdx++) {
-      const cx0 = minE + colIdx * stepE;
-      const cx1 = cx0 + stepE;
+      const cx0 = colIdx < 0 ? minX : minE + colIdx * stepE;
+      const cx1 = colIdx >= cols - 1 ? maxX : minE + (colIdx + 1) * stepE;
       const cellClip =
         colIdx === c0 && colIdx === c1 && c0Raw === c0 && c1Raw === c1
           ? rowClip
           : clipPolyHalfPlane(clipPolyHalfPlane(rowClip, cx0, 0, 1, 0), cx1, 0, -1, 0);
       if (cellClip.length < 3) continue;
+
+      if (r < 0 || r >= rows - 1 || colIdx < 0 || colIdx >= cols - 1) {
+        fan(cellClip);
+        continue;
+      }
 
       // Exact SW->NE diagonal split matching Terrain.heightAt(): (x - cx0)*stepN - (y - cy0)*stepE >= 0
       const lowerRight = clipPolyHalfPlane(cellClip, cx0, cy0, stepN, -stepE);

@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import type { Building, ParkingLot, Path, Vec2, WorldData } from "@wc/shared";
-import { isAnyRoad, isWalkway, MASK_ALL_PATHS, MASK_ANY_ROAD, type PavementIndex } from "../pavement";
+import { forEachCurbRun, isAnyRoad, isWalkway, MASK_ALL_PATHS, MASK_ANY_ROAD, type PavementIndex } from "../pavement";
 import { Terrain } from "../terrain";
 
 // University Shops Plaza (170 University Ave W) + 158 University Ave W corner strip OSM building IDs
@@ -2071,35 +2071,10 @@ function addClippedLotCurb(
     const len = Math.hypot(ri1[0] - ri0[0], ri1[1] - ri0[1]);
     if (len < 0.18) continue;
 
-    const steps = Math.max(1, Math.ceil(len / 0.35));
-    const maxRun = terrain.isFlat ? steps : 6;
-    let runStart = -1;
     const lerpPt = (a: Vec2, b: Vec2, t: number): Vec2 => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-
-    const flush = (runEnd: number) => {
-      if (runStart < 0) return;
-      const t0 = runStart / steps, t1 = runEnd / steps;
-      if ((t1 - t0) * len >= 0.14) {
-        pushMiterCurb(lerpPt(ri0, ri1, t0), lerpPt(ro0, ro1, t0), lerpPt(ri0, ri1, t1), lerpPt(ro0, ro1, t1));
-      }
-      runStart = -1;
-    };
-
-    for (let k = 0; k < steps; k++) {
-      const tm = (k + 0.5) / steps;
-      const mi = lerpPt(ri0, ri1, tm);
-      const mo = lerpPt(ro0, ro1, tm);
-      const cx = (mi[0] + mo[0]) * 0.5, cn = (mi[1] + mo[1]) * 0.5;
-      // Open curbs ONLY for roads & adjacent parking lots — never cut curb gaps for sidewalks!
-      const blocked = pavement.inParking(cx, cn, lotId) || pavement.inPathMask(cx, cn, MASK_ANY_ROAD, 0.05);
-      if (blocked) {
-        flush(k);
-      } else {
-        if (runStart < 0) runStart = k;
-        if (k + 1 - runStart >= maxRun) flush(k + 1);
-      }
-    }
-    flush(steps);
+    forEachCurbRun(ri0, ro0, ri1, ro1, len, 2.1,
+      (_, cx, cn) => pavement.inParking(cx, cn, lotId) || pavement.inPathMask(cx, cn, MASK_ANY_ROAD, 0.05),
+      (t0, t1) => pushMiterCurb(lerpPt(ri0, ri1, t0), lerpPt(ro0, ro1, t0), lerpPt(ri0, ri1, t1), lerpPt(ro0, ro1, t1)));
   }
 }
 
@@ -2112,7 +2087,7 @@ function buildPlazaParking(
   buckets: PlazaBuckets,
 ): void {
   const rand = rng(1702026);
-  const LOT_OFFSET = 0.055 + (terrain.isFlat ? 0 : 0.11);
+  const LOT_OFFSET = terrain.parkingLift;
   const asphaltCol = new THREE.Color(0x66696e);
   const curbCol = new THREE.Color(0xcfcbc2);
   const yellowLine = new THREE.Color(0xe5c349); // Street View confirms YELLOW stall lines throughout the Plaza!

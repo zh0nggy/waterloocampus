@@ -20,6 +20,7 @@ interface SegItem {
   kindBit: number;
   pathIdx: number;
   segIdx: number;
+  lastSegment: boolean;
 }
 
 interface LotItem {
@@ -55,8 +56,61 @@ export const MASK_WALKWAY = PATH_KIND_BIT.sidewalk | PATH_KIND_BIT.footway | PAT
 export const MASK_ALL_PATHS = 127;
 // Additional flag for paths that share the smoothed concrete walking surface.
 export const MASK_CONCRETE_WALK = 128;
+export const MASK_ASPHALT_WALK = 256;
 export function isConcreteWalk(p: Path): boolean {
   return !p.bridge && (p.kind === "sidewalk" || (p.kind === "footway" && !p.surface));
+}
+
+export function isAsphaltWalk(p: Path): boolean {
+  return !p.bridge && p.kind === "footway" && p.surface === "asphalt";
+}
+
+export function isPavedWalk(p: Path): boolean {
+  return isConcreteWalk(p) || isAsphaltWalk(p) || (!p.bridge && p.kind === "cycleway");
+}
+
+export function pathHalfWidth(p: Path): number {
+  if (p.width !== undefined) return p.width / 2;
+  if (p.kind === "footway" && p.surface) return p.surface === "dirt" ? 0.8 : 1.4;
+  return PAVEMENT_HALF_W[p.kind];
+}
+
+/** Subdivide a mitered border at drive openings, retaining the full runs between them. */
+export function forEachCurbRun(
+  left0: Vec2, right0: Vec2, left1: Vec2, right1: Vec2,
+  segLen: number, maxLength: number,
+  shouldSkip: (t: number, e: number, n: number) => boolean,
+  draw: (start: number, end: number) => void,
+): void {
+  const emit = (start: number, end: number) => {
+    if ((end - start) * segLen > 0.002) draw(start, end);
+  };
+  if (segLen < 0.01) return;
+  const steps = Math.max(1, Math.ceil(segLen / 0.35));
+  const blocked = (t: number) => shouldSkip(t,
+    (left0[0] + (left1[0] - left0[0]) * t + right0[0] + (right1[0] - right0[0]) * t) * 0.5,
+    (left0[1] + (left1[1] - left0[1]) * t + right0[1] + (right1[1] - right0[1]) * t) * 0.5);
+  let skipping = blocked(0), start = 0;
+  for (let k = 1; k <= steps; k++) {
+    const t = k / steps;
+    const next = blocked(t);
+    if (skipping !== next) {
+      // Refine the intersection instead of rounding the opening to the nearest bar.
+      let lo = (k - 1) / steps, hi = t;
+      for (let j = 0; j < 9; j++) {
+        const mid = (lo + hi) / 2;
+        if (blocked(mid) === skipping) lo = mid;
+        else hi = mid;
+      }
+      if (!skipping) emit(start, lo);
+      start = hi;
+      skipping = next;
+    }
+    if (!skipping && (k === steps || (t - start) * segLen >= maxLength)) {
+      emit(start, t);
+      start = t;
+    }
+  }
 }
 
 function pointInRing(x: number, y: number, ring: Vec2[]): boolean {
@@ -107,16 +161,17 @@ export class PavementIndex {
 
   constructor(paths: Path[], parking: ParkingLot[], private cellSize = 20) {
     paths.forEach((p, pathIdx) => {
-      const halfW = PAVEMENT_HALF_W[p.kind];
-      const kindBit = PATH_KIND_BIT[p.kind] | (isConcreteWalk(p) ? MASK_CONCRETE_WALK : 0);
+      const halfW = pathHalfWidth(p);
+      const kindBit = PATH_KIND_BIT[p.kind] |
+        (isConcreteWalk(p) ? MASK_CONCRETE_WALK : isAsphaltWalk(p) ? MASK_ASPHALT_WALK : 0);
       for (let segIdx = 0; segIdx < p.points.length - 1; segIdx++) {
         const [ax, ay] = p.points[segIdx], [bx, by] = p.points[segIdx + 1];
         const dx = bx - ax, dy = by - ay;
         const l2 = dx * dx + dy * dy;
         if (l2 < 0.0025) continue;
         const idx = this.segs.length;
-        this.segs.push({ ax, ay, bx, by, dx, dy, invL2: 1 / l2, halfW, kind: p.kind, kindBit, pathIdx, segIdx });
-        const pad = halfW + 1.5;
+        this.segs.push({ ax, ay, bx, by, dx, dy, invL2: 1 / l2, halfW, kind: p.kind, kindBit, pathIdx, segIdx, lastSegment: segIdx === p.points.length - 2 });
+        const pad = halfW + 3.2; // include the terrain grid points supporting the outer curb
         const minCx = this.cell(Math.min(ax, bx) - pad);
         const maxCx = this.cell(Math.max(ax, bx) + pad);
         const minCy = this.cell(Math.min(ay, by) - pad);
@@ -204,6 +259,18 @@ export class PavementIndex {
       if (pointInRing(x, y, lot.footprint) && (lot.holes.length === 0 || !lot.holes.some((h) => pointInRing(x, y, h)))) return true;
     }
     return false;
+  }
+
+  /** Return the ID of the parking lot containing `(x, y)`, or `null` if none. */
+  parkingIdAt(x: number, y: number): string | null {
+    const list = this.lotCells.get(cellKey(this.cell(x), this.cell(y)));
+    if (!list) return null;
+    for (let k = 0; k < list.length; k++) {
+      const lot = this.lots[list[k]];
+      if (x < lot.box.minX || x > lot.box.maxX || y < lot.box.minY || y > lot.box.maxY) continue;
+      if (pointInRing(x, y, lot.footprint) && (lot.holes.length === 0 || !lot.holes.some((h) => pointInRing(x, y, h)))) return lot.id;
+    }
+    return null;
   }
 
   /** True only if `(x, y)` lies at least `inset` m strictly inside a parking lot (lets roads tuck cleanly under lot edges with zero grass seam). */
@@ -311,11 +378,11 @@ export class PavementIndex {
     y: number,
     kindMask: number,
     maxDist: number,
-  ): { dist: number; cx: number; cy: number; halfW: number; kind: PathKind } | null {
+  ): { dist: number; cx: number; cy: number; halfW: number; kind: PathKind; beyondEnd: boolean } | null {
     const minCx = this.cell(x - maxDist), maxCx = this.cell(x + maxDist);
     const minCy = this.cell(y - maxDist), maxCy = this.cell(y + maxDist);
     let bestD2 = maxDist * maxDist;
-    let bestCx = 0, bestCy = 0, bestIdx = -1;
+    let bestCx = 0, bestCy = 0, bestIdx = -1, bestT = 0;
     const st = this.nextStamp();
     for (let cx = minCx; cx <= maxCx; cx++) {
       for (let cy = minCy; cy <= maxCy; cy++) {
@@ -337,13 +404,15 @@ export class PavementIndex {
             bestCx = px;
             bestCy = py;
             bestIdx = i;
+            bestT = t;
           }
         }
       }
     }
     if (bestIdx < 0) return null;
     const s = this.segs[bestIdx];
-    return { dist: Math.sqrt(bestD2), cx: bestCx, cy: bestCy, halfW: s.halfW, kind: s.kind };
+    const beyondEnd = (s.segIdx === 0 && bestT === 0) || (s.lastSegment && bestT === 1);
+    return { dist: Math.sqrt(bestD2), cx: bestCx, cy: bestCy, halfW: s.halfW, kind: s.kind, beyondEnd };
   }
 
   /**
@@ -488,7 +557,7 @@ export function adjustParkingLotsForSidewalks(parking: ParkingLot[], paths: Path
 
   const segs: { ax: number; ay: number; bx: number; by: number; halfW: number; minX: number; maxX: number; minY: number; maxY: number }[] = [];
   for (const p of sidewalks) {
-    const hw = PAVEMENT_HALF_W[p.kind];
+    const hw = pathHalfWidth(p);
     for (let i = 0; i < p.points.length - 1; i++) {
       const [ax, ay] = p.points[i], [bx, by] = p.points[i + 1];
       if (Math.hypot(bx - ax, by - ay) < 0.4) continue;
@@ -603,7 +672,7 @@ export function connectParkingLotsToRoads(parking: ParkingLot[], paths: Path[]):
 
   const roadSegs: { ax: number; ay: number; bx: number; by: number; halfW: number; minX: number; maxX: number; minY: number; maxY: number }[] = [];
   for (const p of driveRoads) {
-    const hw = PAVEMENT_HALF_W[p.kind];
+    const hw = pathHalfWidth(p);
     for (let i = 0; i < p.points.length - 1; i++) {
       const [ax, ay] = p.points[i], [bx, by] = p.points[i + 1];
       if (Math.hypot(bx - ax, by - ay) < 0.4) continue;

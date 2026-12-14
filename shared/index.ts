@@ -74,6 +74,8 @@ export type PathSurface = "concrete" | "asphalt" | "gravel" | "dirt";
 
 export interface Path {
   kind: PathKind;
+  /** Full paved width in metres when the surveyed approach differs from the default. */
+  width?: number;
   points: Vec2[];
   /** Optional street name (e.g. "University Avenue West", "Seagram Drive"). */
   name?: string;

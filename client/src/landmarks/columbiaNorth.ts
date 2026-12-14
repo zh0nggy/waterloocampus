@@ -1534,13 +1534,13 @@ function buildGravelLots(
   const borderCol = new THREE.Color(0x9a9488);
   for (const lot of lots) {
     const ring = ensureCCW(lot.footprint);
-    addDrapedCap(buckets.asphalt, ring, terrain, 0.06, gravelCol, 2.0);
+    addDrapedCap(buckets.asphalt, ring, terrain, terrain.parkingLift, gravelCol, 2.0);
     // Low timber/stone bumper edge along perimeter
     for (let i = 0; i < ring.length; i++) {
       const a = ring[i], b = ring[(i + 1) % ring.length];
       if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 3.0) continue;
       const ya = terrain.heightAt(a[0], a[1]), yb = terrain.heightAt(b[0], b[1]);
-      addBeam3D(buckets.trim, [a[0], ya + 0.12, -a[1]], [b[0], yb + 0.12, -b[1]], 0.22, 0.16, borderCol);
+      addBeam3D(buckets.trim, [a[0], ya + terrain.parkingLift + 0.06, -a[1]], [b[0], yb + terrain.parkingLift + 0.06, -b[1]], 0.22, 0.16, borderCol);
     }
   }
 }
