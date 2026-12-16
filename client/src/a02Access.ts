@@ -1,6 +1,5 @@
 import type { Path, Vec2, WorldData } from "@wc/shared";
-import { PAVEMENT_HALF_W } from "./pavement";
-import { enToTpr, southPlatformEdge, tprToEN } from "./transitPlaza";
+import { CANOPY_IDS, enToTpr, platformEdge, tprToEN } from "./transitPlaza";
 
 // Boarding edges run parallel to the platform, including the cross sections
 // at the ends of the two approach ramps.
@@ -121,8 +120,7 @@ export const diningDoors: Vec2[] = [[310.23, 181.24], [311.67, 185.68]];
 export function withA02Access(world: WorldData): WorldData {
   const paths: Path[] = [];
   const landing = e5Point(12.8, 0);
-  // Allow a centimetre of overlap before clipping against the concrete edge.
-  const bike = (u: number) => tprToEN(u, southPlatformEdge - PAVEMENT_HALF_W.cycleway + 0.01);
+  const bike = (u: number) => tprToEN(u, -12.24);
   const bikeJoin = bike(19.5);
   const west: Vec2 = [317.12, 287.70];
   const south: Vec2 = [337.9, 248.6];
@@ -225,13 +223,16 @@ export function withA02Access(world: WorldData): WorldData {
   // Only the upper span projects over the service drive. The raw main part
   // includes its outline too, which otherwise blocks the walk at ground level.
   const buildings = world.buildings.map(b => {
-    if (["w1035250378", "w1035250382", "w1035250383"].includes(b.id)) {
-      // Seat the south shelters on the platform, including their rear glazing.
-      const back = Math.min(...b.footprint.map(p => enToTpr(...p)[1]));
-      const shift = southPlatformEdge + 0.4 - back;
-      const footprint = b.footprint.map(p => {
-        const [u, v] = enToTpr(...p);
-        return tprToEN(u, v + shift);
+    if (CANOPY_IDS.has(b.id)) {
+      // Retain each bay's length, fitting the roof and rear glass between
+      // the boarding strip and the verge on both sides of the street.
+      const local = b.footprint.map(p => enToTpr(...p));
+      const depths = local.map(([, v]) => Math.abs(v));
+      const front = Math.min(...depths), depth = Math.max(...depths) - front;
+      if (depth < 0.01) return b;
+      const footprint = local.map(([u, v]) => {
+        const t = (Math.abs(v) - front) / depth;
+        return tprToEN(u, Math.sign(v) * (5.1 + t * (platformEdge - 5.3)));
       });
       return { ...b, footprint };
     }

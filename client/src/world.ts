@@ -21,6 +21,7 @@ import {
   pathHalfWidth,
   MASK_ANY_ROAD,
   MASK_MAIN_ROAD,
+  PAVEMENT_HALF_W,
   MASK_WALKWAY,
   PavementIndex,
 } from "./pavement";
@@ -1166,6 +1167,7 @@ function buildPaths(paths: Path[], parking: ParkingLot[], pavement: PavementInde
   // OSM often splits a continuous drive at a lot boundary. Join equal-width
   // pairs with the same cross-section as an internal bend, without a round cap.
   const ends = new Map<string, Vec2[]>();
+  const bikeEnds = new Set<string>();
   const key = (q: Vec2, p: Path) => {
     // At a change of paving material the end sections must still coincide.
     const surface = inDistrict(q) ? "" : p.kind + (p.surface ?? "");
@@ -1175,6 +1177,7 @@ function buildPaths(paths: Path[], parking: ParkingLot[], pavement: PavementInde
     const pts = p.points, last = pts.length - 1;
     if (last < 1 || p.bridge || p.kind === "crossing") continue;
     for (const [i, j] of [[0, 1], [last, last - 1]]) {
+      if (p.kind === "cycleway") bikeEnds.add(pts[i].join("/"));
       const id = key(pts[i], p);
       const neighbours = ends.get(id) ?? [];
       neighbours.push(pts[j]);
@@ -1338,7 +1341,9 @@ function buildPaths(paths: Path[], parking: ParkingLot[], pavement: PavementInde
       // 1. Concrete curb-ramp apron on the boulevard BETWEEN sidewalk and road curb (zero grass gap!)
       // 2. Painted white zebra crosswalk bars STRICTLY on road asphalt (never on grass or sidewalks!)
       const apronCol = new THREE.Color(PATH_STYLE.sidewalk.color);
-      const apronHW = 1.0;
+      // A crossing joining two cycleways keeps the lane width and finish
+      // right up to the road. The road still carries the zebra bars.
+      const cycling = bikeEnds.has(pts[0].join("/")) && bikeEnds.has(pts[pts.length - 1].join("/"));
       for (let i = 0; i < pts.length - 1; i++) {
         const p0 = pts[i], p1 = pts[i + 1];
         const [x1, n1] = p0, [x2, n2] = p1;
@@ -1347,13 +1352,14 @@ function buildPaths(paths: Path[], parking: ParkingLot[], pavement: PavementInde
         const tx = (x2 - x1) / len, tn = (n2 - n1) / len;
         const px = -tn, pn = tx;
 
-        // Concrete boulevard apron wherever crossing is outside the unbroken road/lot border (flush, zero overlap!)
+        const merged = inDistrict(p0, p1);
+        const apronHW = cycling && merged ? PAVEMENT_HALF_W.cycleway : 1.0;
         const l0: Vec2 = [x1 + px * apronHW, n1 + pn * apronHW];
         const r0: Vec2 = [x1 - px * apronHW, n1 - pn * apronHW];
         const l1: Vec2 = [x2 + px * apronHW, n2 + pn * apronHW];
         const r1: Vec2 = [x2 - px * apronHW, n2 - pn * apronHW];
-        const merged = inDistrict(p0, p1);
-        if (merged) district.segment(p0, p1, [l0, r0, r1, l1], concrete, false, apronHW, true);
+        if (merged) district.segment(p0, p1, [l0, r0, r1, l1],
+          cycling ? PATH_STYLE.cycleway.color : concrete, false, apronHW, !cycling);
         const steps = merged ? 0 : Math.max(1, Math.ceil(len / 0.35));
         let prevA = l0, prevB = r0;
         let prevInA = insideRoadOrLotBorderXY(prevA[0], prevA[1]);

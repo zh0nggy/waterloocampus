@@ -15,4 +15,24 @@ export function enToTpr(e: number, n: number): Vec2 {
   return [de * TPR_UX + dn * TPR_UN, de * TPR_VX + dn * TPR_VN];
 }
 
-export const southPlatformEdge = -10.85;
+// Keep a verge between each boarding deck and the cycle track. Both banks
+// share the same road level, with room to blend into the four adjacent lots.
+export const platformEdge = 9.4;
+export const platformBays = [
+  { u0: -6, u1: 77.8, side: 1 }, { u0: 15, u1: 77.8, side: -1 },
+  { u0: 122.8, u1: 206.4, side: 1 }, { u0: 122.8, u1: 206.4, side: -1 },
+];
+export const stationBounds = [
+  tprToEN(-11, 14), tprToEN(214, 14), tprToEN(214, -14), tprToEN(-11, -14),
+];
+
+// University of Waterloo Station Bus Terminus (Transit Plaza) OSM building IDs
+export const CANOPY_IDS = new Set<string>([
+  "w1035250376", // West-North-West bay canopy
+  "w1035250377", // West-North-East bay canopy
+  "w1035250378", // West-South long bay canopy (~61 m)
+  "w1035250380", // East-North-West bay canopy
+  "w1035250381", // East-North-East bay canopy
+  "w1035250382", // East-South-East bay canopy
+  "w1035250383", // East-South-West bay canopy (front of AVRIL)
+]);

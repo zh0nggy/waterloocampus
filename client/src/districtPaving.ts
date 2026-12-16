@@ -1,3 +1,4 @@
+import { stationBounds } from "./transitPlaza";
 import C from "clipper-lib";
 import type { ParkingLot, Railway, Vec2 } from "@wc/shared";
 import { A01_GUARD, A02_POLY } from "./terrain";
@@ -32,10 +33,11 @@ function expand(paths: C.Paths, width: number): C.Paths {
   return result;
 }
 
-// Both survey rings are convex and clockwise. Include through segments with both
+// The survey rings are convex and clockwise. Include through segments with both
 // endpoints outside, stopping on the original miter at the next map node.
 export function inDistrict([x, y]: Vec2, [u, v]: Vec2 = [x, y]): boolean {
-  return intersects(A01_GUARD, 12, x, y, u, v) || intersects(A02_POLY, 8, x, y, u, v);
+  return intersects(A01_GUARD, 12, x, y, u, v) || intersects(A02_POLY, 8, x, y, u, v) ||
+    intersects(stationBounds, 0, x, y, u, v);
 }
 
 function intersects(ring: Vec2[], buffer: number, x: number, y: number, u: number, v: number): boolean {
@@ -133,7 +135,7 @@ export class DistrictPaving {
   segment(a: Vec2, b: Vec2, corners: Vec2[], color: number, road: boolean, half: number, sidewalk = false): void {
     // Short legs and acute turns can fold a miter back on itself. Include
     // both full cross-sections in the union and bevel their outside corners.
-    if (!road && intersects(A02_POLY, 8, ...a, ...b)) {
+    if (!road && (intersects(A02_POLY, 8, ...a, ...b) || intersects(stationBounds, 0, ...a, ...b))) {
       const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
       const section = ([x, y]: Vec2, sign: number): Vec2 =>
         [x - sign * half * dy / len, y + sign * half * dx / len];
@@ -186,14 +188,13 @@ export class DistrictPaving {
     // should interrupt the concrete. Keep the full apron for the outer curb.
     const aprons = options.aprons.map(ring => contour(ring));
     const drives = clip([...taken, ...aprons]);
-    // Through trails take the full section at a T, regardless of which
-    // way was imported first. A door spur ends at the near asphalt edge.
-    // Keep the bike lane continuous across asphalt footway spurs.
-    const cycle = this.walks.get(options.cycle) ?? [];
-    layer(clip(this.walks.get(options.asphalt) ?? [], [...this.sidewalks, ...cycle]), options.asphalt);
+    // Roads and lots own their crossings. A cycle track keeps its full
+    // width across pedestrian approaches, including the sidewalk joints.
+    layer(this.walks.get(options.cycle) ?? [], options.cycle);
+    layer(clip(this.walks.get(options.asphalt) ?? [], this.sidewalks), options.asphalt);
     const concrete = layer(this.walks.get(options.concrete) ?? [], options.concrete);
     for (const [color, paths] of this.walks) {
-      if (color !== options.asphalt && color !== options.concrete) layer(paths, color);
+      if (color !== options.cycle && color !== options.asphalt && color !== options.concrete) layer(paths, color);
     }
     // Clip complete markings to the material that was actually triangulated.
     emit(clip(this.joints, concrete, C.ClipType.ctIntersection), options.joint, 0.005, "joint");

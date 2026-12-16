@@ -19,10 +19,10 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import * as THREE from "three";
 import type { Vec2, WorldData } from "@wc/shared";
-import { adjustParkingLotsForSidewalks, connectParkingLotsToRoads, pathHalfWidth } from "../client/src/pavement";
+import { adjustParkingLotsForSidewalks, connectParkingLotsToRoads, pathHalfWidth, PavementIndex, PATH_KIND_BIT } from "../client/src/pavement";
 import { A01_GUARD, A01_POLY, A02_POLY, Terrain } from "../client/src/terrain";
 import { withA02Access, e5Point, e6Doors, e7Court } from "../client/src/a02Access";
-import { tprToEN } from "../client/src/transitPlaza";
+import { platformBays, platformEdge, tprToEN } from "../client/src/transitPlaza";
 import { residences, withA01Access } from "../client/src/a01Access";
 import { buildScene } from "../client/src/world";
 import { FootprintCollider, type Obstacle } from "../client/src/collision";
@@ -257,6 +257,28 @@ function checkTransport(scene: THREE.Scene, terrain: Terrain) {
   checkParking(engineering, 373.13, 285.42);
   check(381.2, 199.33, 0xd9d5cb);
   assert(!hits(lot, 381.2, 199.33).length, "Lot cuts into the shop sidewalk");
+  // Test both banks, including the corners most susceptible to adjacent
+  // lot grading. The road and the four decks share one finished height.
+  const station = terrain.surfaceHeightAt(...tprToEN(45, 0));
+  let spread = 0;
+  for (const { u0, u1, side } of platformBays) {
+    for (let j = 0; j <= 100; j++) {
+      const u = u0 + 0.02 + (u1 - u0 - 0.04) * j / 100;
+      for (const v of [4.4, 6.5, 8.5, platformEdge - 0.02]) {
+        const point = tprToEN(u, v * side);
+        spread = Math.max(spread, Math.abs(terrain.surfaceHeightAt(...point) - station));
+        if (j % 50 === 0) check(...point, 0xd9d5cb);
+      }
+    }
+  }
+  assert(spread < 0.005, `Uneven boarding deck by ${spread} m`);
+  console.log(`Transit Plaza: four decks within ${(1000 * spread).toFixed(2)} mm of road level.`);
+  // T junctions, through sidewalks and the approaches to the service road.
+  for (const [u, v] of [[87.94, -11.85], [110.96, -11.97], [87.55, 12.55], [110.51, 12.06],
+                         [96, -12.12], [96.8, 12.36]]) {
+    for (const offset of [-1.2, 0, 1.2]) check(...tprToEN(u, v + offset), 0x5d666c);
+    check(...tprToEN(u, 0), 0x54585f);
+  }
   const roof = scene.getObjectByName("terminus-roof") as THREE.Mesh;
   check(...tprToEN(19.5, -15.8), 0x5c6168);
   for (const u of [14, 19.5, 46, 76, 125, 144, 180, 205]) {
@@ -276,7 +298,8 @@ function checkTransport(scene: THREE.Scene, terrain: Terrain) {
 // Probe the finished triangles, including seams between separately batched
 // lots and roads. An elevation check alone misses a missing triangle entirely.
 function districtProbes(world: WorldData, terrain: Terrain) {
-  type Probe = { e: number; n: number; h: number; top: number; a02: boolean; cmhWalk: boolean; eastWalk: boolean };
+  const cycles = new PavementIndex(world.paths.filter(p => p.kind === "cycleway" && !p.bridge), []);
+  type Probe = { bike: boolean; e: number; n: number; h: number; top: number; a02: boolean; cmhWalk: boolean; eastWalk: boolean };
   // The last few metres of three sidewalks reach the centre of a drive or lot.
   const mouths = [[264.4, 363.34], [266.14, 347.35], [415.07, 135.96]];
   const buckets = new Map<number, Probe[]>();
@@ -303,12 +326,13 @@ function districtProbes(world: WorldData, terrain: Terrain) {
           const cmhWalk = p.kind === "sidewalk" && e > 596 && e < 617 && n > -69 && n < -43;
           const eastWalk = a02 && p.kind === "sidewalk" &&
             !mouths.some(([x, y]) => Math.hypot(x - e, y - n) < 4);
-          buckets.get(k)!.push({ e, n, h: terrain.surfaceHeightAt(e, n), top: -Infinity, a02, cmhWalk, eastWalk });
+          const bike = eastWalk && cycles.inPathMask(e, n, PATH_KIND_BIT.cycleway);
+          buckets.get(k)!.push({ bike, e, n, h: terrain.surfaceHeightAt(e, n), top: -Infinity, a02, cmhWalk, eastWalk });
         }
       }
     }
   }
-  const triangle = (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, concrete: boolean) => {
+  const triangle = (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, concrete: boolean, bike: boolean) => {
     if (a.x < 75 || a.x > 950 || a.z < -510 || a.z > 200) return;
     const x1 = b.x - a.x, y1 = a.z - b.z, x2 = c.x - a.x, y2 = a.z - c.z;
     const det = x1 * y2 - x2 * y1;
@@ -323,7 +347,8 @@ function districtProbes(world: WorldData, terrain: Terrain) {
           if (s < -1e-5 || t < -1e-5 || s + t > 1.00001) continue;
           const h = a.y + s * (b.y - a.y) + t * (c.y - a.y);
           if (q.cmhWalk) assert(concrete, `CMH sidewalk covered by asphalt at (${q.e}, ${q.n})`);
-          if (q.eastWalk) assert(concrete, `A02 sidewalk covered by asphalt at (${q.e}, ${q.n})`);
+          if (q.bike) assert(bike, `Broken cycleway at (${q.e}, ${q.n})`);
+          else if (q.eastWalk) assert(concrete, `A02 sidewalk covered by asphalt at (${q.e}, ${q.n})`);
           q.top = Math.max(q.top, h);
         }
       }
@@ -352,6 +377,7 @@ async function main() {
   checkExplorer(world, terrain, obstacles);
   checkTransport(scene, terrain);
   const probes = districtProbes(world, terrain);
+  const bikeRed = new THREE.Color(0x5d666c).r;
 
   let totalMeshes = 0;
   let totalVerts = 0;
@@ -452,7 +478,8 @@ async function main() {
 
       if (obj.name === "paths-surfaces" || obj.name === "campus-parking-lots" || obj.name.endsWith("-asphalt")) {
         // Light concrete and dark asphalt share the paths-surfaces batch.
-        probes.triangle(vA, vB, vC, obj.name === "paths-surfaces" && colors.getX(i0) > 0.5);
+        probes.triangle(vA, vB, vC, obj.name === "paths-surfaces" && colors.getX(i0) > 0.5,
+          obj.name === "paths-surfaces" && Math.abs(colors.getX(i0) - bikeRed) < 1e-6);
       }
       if (obj.name === "paths-surfaces" && ny < Math.cos((35 * Math.PI) / 180)) {
         steepPathTris++;

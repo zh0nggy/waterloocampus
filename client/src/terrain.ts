@@ -1,3 +1,4 @@
+import { enToTpr, platformBays, platformEdge, tprToEN, TPR_UN, TPR_UX } from "./transitPlaza";
 import { e7Court, type E5Stair, type IslandAccess } from "./a02Access";
 import { LESTER_RAMP, residences } from "./a01Access";
 import * as THREE from "three";
@@ -1992,9 +1993,36 @@ export class Terrain {
     this.joinDistrictGrades(grid, weights, pavement);
     if (pavement.inPathMask(321.3, 224.37, MASK_ANY_ROAD)) this.gradeForecourt(grid);
     this.gradeTracks(grid);
+    if (pavement.inPathMask(...tprToEN(100, 0), MASK_ANY_ROAD)) this.gradeBusStation(grid, pavement);
     const surface = new Terrain(this.meta, this.cols, this.rows, grid);
     this.walks = { surface, ...offsets };
     return surface;
+  }
+
+  // The road, all four bays and the intermediate crossings share a level
+  // bench. Adjacent parking pads have different elevations on each side.
+  private gradeBusStation(grid: Float32Array, pavement: PavementIndex): void {
+    const start = Math.min(...platformBays.map(b => b.u0));
+    const end = Math.max(...platformBays.map(b => b.u1));
+    const level = (this.heightAt(...tprToEN(180, -20)) + this.heightAt(...tprToEN(180, 20))) / 2;
+    // The grid diagonal runs SW to NE. Across the road the two projections
+    // have opposite signs, so the reach of one triangle is the larger leg.
+    const across = Math.max(TPR_UN * this.stepE, TPR_UX * this.stepN);
+    const along = TPR_UX * this.stepE + TPR_UN * this.stepN;
+    const [x, y] = tprToEN(start, 0), [a, b] = tprToEN(end, 0);
+    this.visitGrade(x, y, a, b, 35, (idx, e, n) => {
+      const [u, v] = enToTpr(e, n);
+      const outside = Math.max(start - u, u - end) - along;
+      const side = Math.abs(v) - platformEdge - across;
+      const weight = (1 - smoothstep(outside / (u < start ? 6 : 12))) * (1 - smoothstep(side / 5));
+      if (!weight) return;
+      // Lot locking covers whole grid squares. Only reclaim the outer
+      // margin when its triangles cannot reach the parallel parking edge.
+      if (this.parkingLockedMask?.[idx] &&
+          (side > 0 || outside > 0 || pavement.nearestParkingEdge(e, n, across + 0.1))) return;
+      this.heights[idx] += weight * (level - this.heights[idx]);
+      grid[idx] += weight * (level - grid[idx]);
+    }, true);
   }
 
   private gradeForecourt(grid: Float32Array): void {
@@ -2010,7 +2038,7 @@ export class Terrain {
   }
 
   private visitGrade(x: number, y: number, u: number, v: number, pad: number,
-    visit: (index: number, e: number, n: number) => void): void {
+    visit: (index: number, e: number, n: number) => void, includeLotMargins = false): void {
     const { minE, minN } = this.meta;
     const x0 = Math.max(0, Math.floor((Math.min(x, u) - pad - minE) / this.stepE));
     const x1 = Math.min(this.cols - 1, Math.ceil((Math.max(x, u) + pad - minE) / this.stepE));
@@ -2018,7 +2046,7 @@ export class Terrain {
     const y1 = Math.min(this.rows - 1, Math.ceil((Math.max(y, v) + pad - minN) / this.stepN));
     for (let j = y0; j <= y1; j++) for (let i = x0; i <= x1; i++) {
       const idx = j * this.cols + i;
-      if (!this.parkingLockedMask?.[idx] && !this.waterBedMask?.[idx])
+      if ((includeLotMargins || !this.parkingLockedMask?.[idx]) && !this.waterBedMask?.[idx])
         visit(idx, minE + i * this.stepE, minN + j * this.stepN);
     }
   }

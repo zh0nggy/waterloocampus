@@ -1,21 +1,10 @@
-import { enToTpr, tprToEN, southPlatformEdge, TPR_YAW, TPR_UX, TPR_UN } from "../transitPlaza";
+import { CANOPY_IDS, enToTpr, tprToEN, platformBays, platformEdge, TPR_YAW, TPR_UX, TPR_UN } from "../transitPlaza";
 import { addLotSurface } from "./lotSurface";
 import type { Obstacle } from "../collision";
 import * as THREE from "three";
 import type { Building, ParkingLot, Path, Railway, Vec2, WorldData } from "@wc/shared";
 import { MASK_ALL_PATHS, MASK_ANY_ROAD, type PavementIndex } from "../pavement";
 import { Terrain } from "../terrain";
-
-// University of Waterloo Station Bus Terminus (Transit Plaza) OSM building IDs
-const CANOPY_IDS = new Set<string>([
-  "w1035250376", // West-North-West bay canopy
-  "w1035250377", // West-North-East bay canopy
-  "w1035250378", // West-South long bay canopy (~61 m)
-  "w1035250380", // East-North-West bay canopy
-  "w1035250381", // East-North-East bay canopy
-  "w1035250382", // East-South-East bay canopy
-  "w1035250383", // East-South-West bay canopy (front of AVRIL)
-]);
 
 const AVRIL_ID = "w731803685"; // Autonomous Vehicle Research and Intelligence Lab
 
@@ -67,16 +56,9 @@ const BEG_TEST_HUT = {
   note: "Maps Static satellite z19 / roadmap 2026",
 };
 
-/**
- * Concrete boarding platform slabs beneath the 4 bus terminus bay clusters.
- * The south slabs meet the cycleway along their back edge.
- */
-const PLATFORM_SLABS: { u0: number; u1: number; v0: number; v1: number; curbV: number }[] = [
-  { u0: -6.0, u1: 77.8, v0: 4.26, v1: 10.85, curbV: 4.26 },   // West-North (w1035250376 + w1035250377)
-  { u0: 15.0, u1: 77.8, v0: southPlatformEdge, v1: -4.26, curbV: -4.26 }, // West-South (w1035250378)
-  { u0: 122.8, u1: 206.4, v0: 4.26, v1: 10.85, curbV: 4.26 },  // East-North (w1035250380 + w1035250381)
-  { u0: 122.8, u1: 206.4, v0: southPlatformEdge, v1: -4.26, curbV: -4.26 }, // East-South (w1035250383 + w1035250382)
-];
+const PLATFORM_SLABS = platformBays.map(({ u0, u1, side }) => ({
+  u0, u1, v0: side > 0 ? 3.85 : -platformEdge, v1: side > 0 ? platformEdge : -3.85, side,
+}));
 
 /**
  * Street-View-verified GRT wayfinding totems at both ends of the bus terminus
@@ -301,7 +283,6 @@ class Accum {
 interface Buckets {
   fascia: Accum;    // Brushed aluminum canopy fascia & AVRIL vertical insulated panels
   soffit: Accum;    // Warm UW golden-amber paneled underside soffit of bus canopies
-  platform: Accum;  // Brushed light-gray concrete boarding platforms & tactile strips
   trim: Accum;      // Architectural piers, mullions, totems, lampposts, curbs, signs, benches
   glass: Accum;     // Opaque/reflective dark glass (AVRIL windows, bus windows, displays)
   shelterGlass: Accum; // Semi-transparent architectural shelter windscreens
@@ -317,7 +298,6 @@ function makeBuckets(): Buckets {
   return {
     fascia: new Accum(),
     soffit: new Accum(),
-    platform: new Accum(),
     trim: new Accum(),
     glass: new Accum(),
     shelterGlass: new Accum(),
@@ -376,36 +356,6 @@ function makeGoldSoffitTexture(maxAnisotropy: number): THREE.CanvasTexture | nul
     ctx.fillRect(0, y, W, H / 16 - 1);
     ctx.fillStyle = "rgba(120,76,12,0.22)";
     ctx.fillRect(0, y, W, 2);
-  }
-  const tex = new THREE.CanvasTexture(cv);
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = maxAnisotropy;
-  return tex;
-}
-
-/** Light-gray brushed concrete platform paver texture. */
-function makeConcreteTexture(maxAnisotropy: number): THREE.CanvasTexture | null {
-  if (typeof document === "undefined") return null;
-  const W = 256, H = 256;
-  const cv = document.createElement("canvas");
-  cv.width = W; cv.height = H;
-  const ctx = cv.getContext("2d")!;
-  ctx.fillStyle = "#d5d3cc";
-  ctx.fillRect(0, 0, W, H);
-  const r = rng(44109);
-  for (let i = 0; i < 2400; i++) {
-    const v = 195 + Math.floor(r() * 34);
-    ctx.fillStyle = `rgb(${v},${v - 1},${v - 5})`;
-    ctx.fillRect(r() * W, r() * H, 2, 2);
-  }
-  // Expansion joint grid
-  ctx.strokeStyle = "rgba(110,108,102,0.26)";
-  ctx.lineWidth = 2;
-  for (let i = 0; i < 4; i++) {
-    const p = (i / 4) * W;
-    ctx.beginPath(); ctx.moveTo(p, 0); ctx.lineTo(p, H); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(0, p); ctx.lineTo(W, p); ctx.stroke();
   }
   const tex = new THREE.CanvasTexture(cv);
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
@@ -519,83 +469,28 @@ function addDrapedStripe(
 // ---------- 1. Bus Terminus Boarding Platforms & 7 Architectural Canopies ----------
 
 function buildBoardingPlatforms(buckets: Buckets, terrain: Terrain, pavement: PavementIndex): void {
-  const concCol = new THREE.Color(0xdad8d1);
-  const skirtCol = new THREE.Color(0xbab8b0);
-  const tactileCol = new THREE.Color(0xc98b2c); // Cast-iron/ochre tactile curb warning band
-
-  for (const slab of PLATFORM_SLABS) {
-    // The two south platforms share A02's cycle track and road edges.
-    // Extend to the road cut so neither a lawn strip nor a double curb remains.
-    if (slab.curbV < 0) {
+  const tactile = new THREE.Color(0xc98b2c);
+  for (const { u0, u1, v0, v1, side } of PLATFORM_SLABS) {
+    // The district cuts the road and cycle tracks out of the same slab
+    // outline used for walking, and adds skirts only on exposed edges.
+    pavement.concretePads.push([
+      tprToEN(u0, v0), tprToEN(u1, v0), tprToEN(u1, v1), tprToEN(u0, v1),
+    ]);
+    // Two short paths across the verge keep each bay accessible from
+    // the track. Its asphalt cuts the far end of each approach flush.
+    for (const u of [u0 + 1.4, u1 - 1.4]) {
       pavement.concretePads.push([
-        tprToEN(slab.u0, slab.v0), tprToEN(slab.u1, slab.v0),
-        tprToEN(slab.u1, -3.85), tprToEN(slab.u0, -3.85),
+        tprToEN(u - 1.2, side * (platformEdge - 0.1)), tprToEN(u + 1.2, side * (platformEdge - 0.1)),
+        tprToEN(u + 1.2, side * 12), tprToEN(u - 1.2, side * 12),
       ]);
-      addDrapedStripe(buckets.paint, ...tprToEN(slab.u0 + 0.6, -4.68), ...tprToEN(slab.u1 - 0.6, -4.68),
-        0.24, terrain, terrain.parkingLift + 0.008, tactileCol, Math.ceil((slab.u1 - slab.u0) / 0.5));
-      continue;
     }
-    // Subdivided concrete slab strictly outside Transit Plaza Rd curb (|v|=4.26) & cycleway (|v|=10.65)
-    const stepU = 2.0;
-    const stepV = 1.6;
-    const nu = Math.max(2, Math.ceil((slab.u1 - slab.u0) / stepU));
-    const nv = Math.max(2, Math.ceil((slab.v1 - slab.v0) / stepV));
-
-    for (let iu = 0; iu < nu; iu++) {
-      const ua = slab.u0 + (slab.u1 - slab.u0) * (iu / nu);
-      const ub = slab.u0 + (slab.u1 - slab.u0) * ((iu + 1) / nu);
-      for (let iv = 0; iv < nv; iv++) {
-        const va = slab.v0 + (slab.v1 - slab.v0) * (iv / nv);
-        const vb = slab.v0 + (slab.v1 - slab.v0) * ((iv + 1) / nv);
-        const [e00, n00] = tprToEN(ua, va);
-        const [e10, n10] = tprToEN(ub, va);
-        const [e11, n11] = tprToEN(ub, vb);
-        const [e01, n01] = tprToEN(ua, vb);
-        const p00: [number, number, number] = [e00, terrain.heightAt(e00, n00) + 0.056, -n00];
-        const p10: [number, number, number] = [e10, terrain.heightAt(e10, n10) + 0.056, -n10];
-        const p11: [number, number, number] = [e11, terrain.heightAt(e11, n11) + 0.056, -n11];
-        const p01: [number, number, number] = [e01, terrain.heightAt(e01, n01) + 0.056, -n01];
-        // Upward (+Y) winding: (+u) x (+v) = +Y -> (p00, p10, p11, p01)
-        buckets.platform.quad(p00, p10, p11, p01, concCol, (ub - ua) / 4, (vb - va) / 4, ua / 4, va / 4);
-      }
-    }
-
-    // Perimeter grounded concrete skirts along all 4 sides of the slab
-    const addEdgeSkirt = (a: Vec2, b: Vec2, segs: number) => {
-      for (let s = 0; s < segs; s++) {
-        const t0 = s / segs, t1 = (s + 1) / segs;
-        const e0 = a[0] + (b[0] - a[0]) * t0, n0 = a[1] + (b[1] - a[1]) * t0;
-        const e1 = a[0] + (b[0] - a[0]) * t1, n1 = a[1] + (b[1] - a[1]) * t1;
-        const y0 = terrain.heightAt(e0, n0), y1 = terrain.heightAt(e1, n1);
-        buckets.trim.quad(
-          [e0, y0 - 0.12, -n0],
-          [e1, y1 - 0.12, -n1],
-          [e1, y1 + 0.056, -n1],
-          [e0, y0 + 0.056, -n0],
-          skirtCol,
-        );
-      }
-    };
-    const c00 = tprToEN(slab.u0, slab.v0);
-    const c10 = tprToEN(slab.u1, slab.v0);
-    const c11 = tprToEN(slab.u1, slab.v1);
-    const c01 = tprToEN(slab.u0, slab.v1);
-    addEdgeSkirt(c00, c10, nu);
-    addEdgeSkirt(c10, c11, nv);
-    addEdgeSkirt(c11, c01, nu);
-    addEdgeSkirt(c01, c00, nv);
-
-    // Tactile warning band along the bus boarding curb edge
-    const sign = slab.curbV > 0 ? 1 : -1;
-    const tv = slab.curbV + sign * 0.42;
-    const [ts0E, ts0N] = tprToEN(slab.u0 + 0.6, tv);
-    const [ts1E, ts1N] = tprToEN(slab.u1 - 0.6, tv);
-    addDrapedStripe(buckets.paint, ts0E, ts0N, ts1E, ts1N, 0.24, terrain, 0.064, tactileCol, Math.max(8, Math.ceil((slab.u1 - slab.u0) / 2.2)));
+    addDrapedStripe(buckets.paint, ...tprToEN(u0 + 0.6, side * 4.68), ...tprToEN(u1 - 0.6, side * 4.68),
+      0.24, terrain, terrain.parkingLift + 0.008, tactile, 1);
   }
 }
 
 /**
- * Build one University of Waterloo Station Bus Terminus canopy from its exact OSM footprint:
+ * Build one University of Waterloo Station Bus Terminus canopy from its fitted platform footprint:
  * - Thick brushed-silver beveled roof fascia + light-silver membrane roof
  * - Iconic warm UW golden-amber underside soffit with recessed linear LED light strips
  * - Flat rectangular light-silver architectural structural piers
@@ -619,15 +514,8 @@ function buildBusCanopy(b: Building, buckets: Buckets, terrain: Terrain): void {
   const midV = (vMin + vMax) * 0.5;
   const isNorthSide = midV > 0; // North side of Transit Plaza Rd faces south (-v) toward buses
 
-  // Smooth linear elevation grade from west end to east end matching Transit Plaza Road slope
-  const [eStart, nStart] = tprToEN(uMin, midV);
-  const [eEnd, nEnd] = tprToEN(uMax, midV);
-  const yStart = terrain.heightAt(eStart, nStart);
-  const yEnd = terrain.heightAt(eEnd, nEnd);
-  const gradeY = (u: number): number => {
-    const t = Math.max(0, Math.min(1, (u - uMin) / Math.max(lenU, 0.1)));
-    return yStart + (yEnd - yStart) * t;
-  };
+  // All fixtures stand on the finished deck, above the graded ground.
+  const deck = terrain.heightAt(...tprToEN((uMin + uMax) / 2, midV)) + terrain.parkingLift;
 
   // Canopy vertical profile (matched to 2025-05 & 2026-10 telephoto Street View)
   const SOFFIT_H = 3.42;   // Clear headroom under golden soffit
@@ -651,11 +539,11 @@ function buildBusCanopy(b: Building, buckets: Buckets, terrain: Terrain): void {
   const grtBlue = new THREE.Color(0x1e60b8);
   const binCol = new THREE.Color(0x363b40);
 
-  // Build segmented beveled canopy roof along u so it tracks terrain grade cleanly
+  // Split the fascia into panels along the length of the roof.
   const roofSegs = Math.max(4, Math.round(lenU / 6.0));
   const pt3 = (u: number, v: number, h: number): [number, number, number] => {
     const [e, n] = tprToEN(u, v);
-    return [e, gradeY(u) + h, -n];
+    return [e, deck + h, -n];
   };
 
   for (let s = 0; s < roofSegs; s++) {
@@ -811,8 +699,8 @@ function buildBusCanopy(b: Building, buckets: Buckets, terrain: Terrain): void {
   for (let i = 0; i <= numBays; i++) {
     const pu = uMin + pierInset + ((lenU - pierInset * 2) * i) / numBays;
     const [pe, pn] = tprToEN(pu, colV);
-    const py = terrain.heightAt(pe, pn);
-    const roofY = gradeY(pu) + SOFFIT_H + 0.08;
+    const py = deck;
+    const roofY = deck + SOFFIT_H + 0.08;
     const h = roofY - (py - 0.25);
     // Wide sleek light-silver structural pier + dark shadow reveal base
     buckets.trim.box(pe, (py - 0.25 + roofY) * 0.5, -pn, 0.34, h, 0.92, TPR_YAW, pierCol);
@@ -828,8 +716,8 @@ function buildBusCanopy(b: Building, buckets: Buckets, terrain: Terrain): void {
   for (const su of shelterCenters) {
     const sLen = 7.4;
     const [se, sn] = tprToEN(su, backWallV);
-    const sy = terrain.heightAt(se, sn);
-    const topY = gradeY(su) + SOFFIT_H - 0.04;
+    const sy = deck;
+    const topY = deck + SOFFIT_H - 0.04;
     const sH = topY - sy;
 
     // Rear glass windscreen wall + slim vertical mullions
@@ -860,7 +748,7 @@ function buildBusCanopy(b: Building, buckets: Buckets, terrain: Terrain): void {
     // Solid white-gray utility/info box pier on one end (matches Street View h238.0_f35!)
     const ku = su - sLen * 0.5 - 0.72;
     const [ke, kn] = tprToEN(ku, sideMidV);
-    const ky = terrain.heightAt(ke, kn);
+    const ky = deck;
     buckets.trim.box(ke, (ky + topY) * 0.5, -kn, 1.15, topY - ky, 1.55, TPR_YAW, pierCol);
     // Digital next-bus display screen mounted on the road-facing side of the kiosk
     const [de, dn] = tprToEN(ku, sideMidV - backSign * 0.79);
@@ -871,7 +759,7 @@ function buildBusCanopy(b: Building, buckets: Buckets, terrain: Terrain): void {
     // Transit bench inside the heated shelter (wood slats + dark metal legs)
     const benchV = backWallV - backSign * 0.55;
     const [be, bn] = tprToEN(su, benchV);
-    const by = terrain.heightAt(be, bn);
+    const by = deck;
     buckets.trim.box(be, by + 0.46, -bn, 2.6, 0.07, 0.50, TPR_YAW, woodBenchCol);
     buckets.trim.box(be, by + 0.78, -bn + backSign * 0.18, 2.6, 0.24, 0.06, TPR_YAW, woodBenchCol);
     for (const lo of [-1.0, 0, 1.0]) {
@@ -881,16 +769,16 @@ function buildBusCanopy(b: Building, buckets: Buckets, terrain: Terrain): void {
 
     // Dark-charcoal waste/recycling bin beside the shelter entrance
     const [we, wn] = tprToEN(su + sLen * 0.5 + 0.55, backWallV - backSign * 0.35);
-    const wy = terrain.heightAt(we, wn);
+    const wy = deck;
     buckets.trim.box(we, wy + 0.52, -wn, 0.52, 1.04, 0.52, TPR_YAW, binCol);
     buckets.trim.box(we, wy + 1.06, -wn, 0.56, 0.07, 0.56, TPR_YAW, pierDarkCol);
   }
 
   // GRT royal-blue bus bay marker flag & sign post near each bay's boarding edge (visible on h238.0_f35!)
-  const flagV = isNorthSide ? vMin - 0.55 : vMax + 0.55;
+  const flagV = isNorthSide ? vMin + 0.08 : vMax - 0.08;
   for (const fu of [uMin + 4.0, uMax - 4.0]) {
     const [fe, fn] = tprToEN(fu, flagV);
-    const fy = terrain.heightAt(fe, fn);
+    const fy = deck;
     buckets.trim.prism(fe, fn, fy - 0.1, fy + 2.95, 0.045, 0.045, 6, mullionCol, true);
     buckets.trim.box(fe, fy + 2.55, -fn, 0.46, 0.72, 0.06, TPR_YAW + Math.PI * 0.5, grtBlue);
     buckets.trim.box(fe, fy + 2.02, -fn, 0.36, 0.30, 0.06, TPR_YAW + Math.PI * 0.5, fasciaCol);
@@ -1176,7 +1064,7 @@ function addTransitBus(
   const len = livery === "go" ? 13.4 : 12.1;
   const wid = 2.55;
   const bodyH = livery === "go" ? 3.25 : 2.85;
-  const y = terrain.heightAt(e, n) + 0.04;
+  const y = terrain.heightAt(e, n) + (livery === "grt" ? terrain.parkingLift - 0.01 : 0.04);
 
   const whiteCol = new THREE.Color(0xedf0f2);
   const accentCol = livery === "go" ? new THREE.Color(0x287838) : new THREE.Color(0x1f64ba); // GO emerald green vs GRT royal blue
@@ -1717,21 +1605,6 @@ export function buildTerminusLandmarks(
       emissive: new THREE.Color(0xc88416),
       emissiveIntensity: 0.48,
     }),
-  );
-  addBucket(
-    "terminus-platforms",
-    buckets.platform,
-    new THREE.MeshStandardMaterial({
-      map: makeConcreteTexture(maxAnisotropy),
-      vertexColors: true,
-      roughness: 0.86,
-      metalness: 0.04,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
-    }),
-    false,
-    true,
   );
   addBucket(
     "terminus-trim",
