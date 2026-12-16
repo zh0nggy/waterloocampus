@@ -125,5 +125,6 @@ export function buildLandmarks(
   // and both ION LRT stations across all 14 built districts (100% of campus).
   group.add(buildStreetscape(world, parking, pavement, terrain, maxAnisotropy));
 
-  return { group, handledIds, handledPartKeys, handledParkingIds, obstacles: [...ringRoadCore.obstacles, ...uwp.obstacles] };
+  return { group, handledIds, handledPartKeys, handledParkingIds,
+    obstacles: [...ringRoadCore.obstacles, ...uwp.obstacles, ...terminus.obstacles] };
 }

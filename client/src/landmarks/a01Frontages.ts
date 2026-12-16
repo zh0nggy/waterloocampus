@@ -1,9 +1,9 @@
 import * as THREE from "three";
 import type { Building, Vec2 } from "@wc/shared";
-import { LESTER_RAMP } from "../a01Access";
+import { LESTER_RAMP, streetEntries } from "../a01Access";
 import type { Terrain } from "../terrain";
 import {
-  addDrapedCap, addFlatCap, addRingWalls, addRoofCoping, addWallBox,
+  addFlatCap, addRingWalls, addRoofCoping, addWallBox,
   ensureCCW, offsetRing, ringTerrainRange, type EastBuckets,
 } from "./eastShared";
 
@@ -11,28 +11,24 @@ import {
 // Storey counts include the lobby. Heights are estimates from the window spacing.
 const FRONTAGES = {
   // University Ave, nbMKaUIGKOgWAGID5_HnlQ (2025-05)
-  w675914969: { style: "blue", floors: 16, door: [680, 215.34] },
+  w675914969: { style: "blue", floors: 16, door: streetEntries.w675914969.door },
   // Lester at University, mOEwcePtHAx19557jb2h0Q / cTuzcll47LbSC8DVL75ZAQ (2025-05)
-  w204016365: { style: "masonry", floors: 17, door: [753.9, 211.69] },
+  w204016365: { style: "masonry", floors: 17, door: streetEntries.w204016365.door },
   // 201 Lester, eeHdkL_Z4WyHSdCaK3DG5Q / gGe_zBSMc3zdDzrpf_PpyA (2025-05)
-  w204016364: { style: "buff", floors: 11, door: [802.6, 147.9] },
+  w204016364: { style: "buff", floors: 11, door: streetEntries.w204016364.door },
   // 181 Lester, oc01evA5p6j5DrO4swMupQ (2025-05), rear GSEstADxNc9YTCNVKpOCfQ (2018-10)
-  w421343149: { style: "white", floors: 18, door: [848.05, 92.85] },
+  w421343149: { style: "white", floors: 18, door: streetEntries.w421343149.door },
   // Tree-screened south elevation, HIDPwsFpGSQ6e9cG74qfPg (2018-10). No visible lobby.
   w102752973: { style: "slab", floors: 12, door: null },
 } as const;
 
 // Include the walk across the verge when testing grass and pole clearance.
-const walks: [readonly [number, number], Vec2, number][] = [
-  [FRONTAGES.w675914969.door, [673.8, 222.2], 2],
-  [FRONTAGES.w204016365.door, [759.1, 215.2], 2],
-  [FRONTAGES.w204016364.door, [808.3, 152.6], 2],
-  [FRONTAGES.w421343149.door, [853.9, 97.5], 4.1],
-];
+const walks = Object.values(streetEntries);
 
 export function onA01Approach(e: number, n: number): boolean {
   if (e < 665 || e > 870 || n < 40 || n > 226) return false;
-  return walks.some(([[x, y], [a, b], radius]) => {
+  return walks.some(({ door: [x, y], sidewalk: [a, b], width }) => {
+    const radius = width / 2 + 0.3;
     const u = a - x, v = b - y;
     const t = Math.max(0, Math.min(1, ((e - x) * u + (n - y) * v) / (u * u + v * v)));
     return (e - x - t * u) ** 2 + (n - y - t * v) ** 2 < radius * radius;
@@ -168,7 +164,7 @@ export function buildA01Frontage(b: Building, buckets: EastBuckets, terrain: Ter
     // Ground the threshold at both jambs. The raised glass lobby at 181 has a full-width stair.
     const grade = Math.min(...[-1.65, 0, 1.65].map(ds => terrain.heightAt(...at(entry + ds, 0.24))));
     const steps = style === "white" ? 6 : 0;
-    const sill = grade + 0.18 + steps * 0.155;
+    const sill = grade + terrain.parkingLift + steps * 0.155;
     pane(entry, 3.3, sill, lobby - 0.4, 0.26, sky, silver, 4);
     block(entry, 3.3, sill + 2.26, sill + 2.35, 0.26, 0.33, silver);
     for (const side of [-1, 1]) block(entry + side * 0.12, 0.04, sill + 0.85, sill + 1.35, 0.3, 0.38, silver);
@@ -197,10 +193,6 @@ export function buildA01Frontage(b: Building, buckets: EastBuckets, terrain: Ter
         block(entry, 7.6, minY - 0.2, sill - k * 0.155, k * 0.35, (k + 1) * 0.35 + 0.42, concrete);
       }
     }
-    const half = steps ? 3.8 : 1.75;
-    const reach = style === "blue" ? 9 : style === "masonry" ? 6 : 7;
-    addDrapedCap(buckets.trim, [at(entry - half, 0), at(entry + half, 0),
-      at(entry + half, reach), at(entry - half, reach)], terrain, 0.18, concrete);
   }
   return true;
 }

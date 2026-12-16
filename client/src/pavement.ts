@@ -147,10 +147,14 @@ function cellKey(cx: number, cy: number): number {
 
 /**
  * Fast 2D spatial index over all parking lots and road/sidewalk segments so we can enforce
- * clean pavement priority (`parking lot > main road > small road`) and clip curbs/sidewalks
+ * pavement clearance checks and clip curbs/sidewalks
  * out of intersections and parking lots.
  */
 export class PavementIndex {
+  /** Ground-level forecourts submitted by landmark builders before roads are batched. */
+  readonly concretePads: Vec2[][] = [];
+  /** Rise above the shared grade, or undefined beyond the finished outlines. */
+  districtRiseAt?: (e: number, n: number) => number | undefined;
   private segCells = new Map<number, number[]>();
   private lotCells = new Map<number, number[]>();
   private segs: SegItem[] = [];

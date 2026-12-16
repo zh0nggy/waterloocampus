@@ -83,50 +83,54 @@ const EC_TREES: SurveyedTree[] = [
   { e: 88.0, n: 744.0, kind: "broad", h: 8.6, note: "8w16Jw7Ap7JGYJi1MQ3r9g 2018-10" },
 ];
 
-/** East Campus Hall (ECH) — 1-storey cedar/brown brick + continuous glazing + mid-century cream entrance pavilion. */
+/** ECH has a low service hall between the Fine Arts mezzanine and the
+ * upper entrance on Phillip. Use the mapped returns to locate each wing. */
 function buildECH(b: Building, buckets: EastBuckets, terrain: Terrain): void {
-  const ccw = ensureCCW(b.footprint);
-  const { minY, maxY } = ringTerrainRange(ccw, terrain);
-  const baseY = maxY + 0.04;
-  const foundY = minY - 2.4;
-  const roofY = baseY + 5.3; // Street View verified 1-storey (~5.3 m), not 8.6 m
+  const ring = ensureCCW(b.footprint);
+  const { minY } = ringTerrainRange(ring, terrain);
+  const floor = terrain.heightAt(302.59, 313.94) + terrain.parkingLift;
+  const roof = floor + 5.45;
+  const panel = new THREE.Color(0xc9c5b9), trim = new THREE.Color(0x746c61);
+  const glass = new THREE.Color(0x516a77), cap = new THREE.Color(0x696d70);
+  const volume = (outline: Vec2[], bottom: number, top: number) => {
+    addRingWalls(buckets.panel, outline, bottom, top, panel, 4, 3);
+    addFlatCap(buckets.roof, outline, top, cap, [], true, 10);
+    addRoofCoping(buckets.trim, outline, top, 0.23, 0.22, trim);
+  };
+  volume(ring, minY - 1.2, roof);
+  const upper = floor + 8.0;
+  volume([[292.47, 332.5], [310.7, 299.07], [327.9, 308.32], [323.2, 317.25],
+    [337.8, 325.1], [328.2, 343.1], [310.1, 333.4], [306.8, 340.2]], roof, upper);
+  volume([[381.88, 372.17], [398.25, 380.97], [379.6, 415.19], [363.2, 406.4]], roof, upper);
 
-  const brownWall = new THREE.Color(0x7c614c);
-  const fasciaCol = new THREE.Color(0x6e5b4b);
-  const trimCol = new THREE.Color(0xd8d0c0);
-  const glassCol = new THREE.Color(0x3a4a56);
-  const roofCol = new THREE.Color(0x686b70);
-
-  addRingWalls(buckets.siding, ccw, foundY, roofY, brownWall, 4, 3);
-  addFlatCap(buckets.roof, ccw, roofY, roofCol, b.holes ?? [], true, 10);
-  addRoofCoping(buckets.trim, ccw, roofY, 0.36, 0.28, fasciaCol);
-
-  let pavilionDone = false;
-  for (let i = 0; i < ccw.length; i++) {
-    const a = ccw[i], ptB = ccw[(i + 1) % ccw.length];
-    const dx = ptB[0] - a[0], dy = ptB[1] - a[1];
-    const len = Math.hypot(dx, dy);
-    if (len < 6) continue;
-    const nx = dy / len, ny = -dx / len;
-    const pad = Math.min(1.0 / len, 0.08);
-    // Continuous upper band of dark-mullion windows along all major sides
-    addWallBand(buckets.glass, a, ptB, pad, 1 - pad, baseY + 1.15, roofY - 0.95, 0.06, glassCol, 3.6, 2.8);
-    addWallBand(buckets.trim, a, ptB, 0, 1, roofY - 0.95, roofY, 0.09, fasciaCol, 6, 1);
-
-    // Mid-century cream concrete entrance pavilion with vertical decorative screen facing Phillip St (NE)
-    if (!pavilionDone && len > 25 && nx > 0.5 && ny > 0.2) {
-      pavilionDone = true;
-      const me = (a[0] + ptB[0]) * 0.5;
-      const mn = (a[1] + ptB[1]) * 0.5;
-      const doorY = Math.min(terrain.heightAt(me, mn), terrain.heightAt(me + nx * 2.0, mn + ny * 2.0));
-      addWallBox(buckets.panel, me + nx * 1.1, mn + ny * 1.1, nx, ny, doorY - 0.3, roofY - 0.25, 11.5, 2.2, trimCol);
-      // Recessed double glass doors on right side of pavilion
-      const tx = -ny, ty = nx;
-      addWallBox(buckets.glass, me + nx * 2.24 + tx * 2.8, mn + ny * 2.24 + ty * 2.8, nx, ny, doorY, doorY + 2.6, 2.8, 0.12, new THREE.Color(0x526b7e));
-      // Decorative breeze-block vertical louvers on left side of pavilion
-      for (let k = -4; k <= 0; k++) {
-        addWallBox(buckets.trim, me + nx * 2.24 + tx * (k * 1.05), mn + ny * 2.24 + ty * (k * 1.05), nx, ny, doorY + 0.1, roofY - 0.65, 0.26, 0.22, new THREE.Color(0x9a9488));
-      }
+  const bay = (a: Vec2, c: Vec2, t: number, width: number, y: number, height: number, panes: number) => {
+    const dx = c[0] - a[0], dn = c[1] - a[1], len = Math.hypot(dx, dn);
+    const nx = dn / len, ny = -dx / len;
+    const offset = width / (2 * len);
+    addWallBand(buckets.glass, a, c, t - offset, t + offset, y, y + height, 0.08, glass, 3, 2);
+    for (let i = 0; i <= panes; i++) {
+      const f = t - offset + 2 * offset * i / panes;
+      addWallBox(buckets.trim, a[0] + dx * f + nx * 0.1, a[1] + dn * f + ny * 0.1,
+        nx, ny, y - 0.04, y + height + 0.04, 0.09, 0.13, trim);
+    }
+  };
+  // The Phillip ribbon breaks at the entrance. The opposite wall is solid.
+  const frontA: Vec2 = [398.25, 380.97], frontB: Vec2 = [379.6, 415.19];
+  const high = terrain.heightAt(389.79, 396.48) + terrain.parkingLift;
+  for (const t of [0.2, 0.75]) bay(frontA, frontB, t, 13.8, high + 0.94, 1.84, 7);
+  addWallBox(buckets.trim, 390.59, 396.91, 0.88, 0.48, high + 2.94, high + 3.18, 5.6, 2.6, panel);
+  // Fine Arts and service walls have individual punched windows.
+  for (const t of [0.09, 0.17, 0.26, 0.36, 0.56, 0.65, 0.76, 0.86, 0.95]) {
+    bay([310.7, 299.07], [396.57, 345.22], t, 1.85, floor + 1.12, 1.6, 1);
+  }
+  for (let i = 0; i < 6; i++) bay([313.86, 344], [292.47, 332.5], (i + 0.5) / 6, 1.72, floor + 0.97, 1.94, 1);
+  // The dispatch entrance sits between the two overhead bays.
+  for (const t of [0.2, 0.81]) {
+    const e = 306.8 + 7.06 * t, n = 356.94 - 12.94 * t;
+    const y = terrain.heightAt(e, n) + terrain.parkingLift;
+    addWallBox(buckets.trim, e, n, -0.878, -0.479, y, y + 3.5, 3.3, 0.22, trim);
+    for (let i = 0; i < 6; i++) {
+      addWallBox(buckets.panel, e - 0.13, n - 0.07, -0.878, -0.479, y + i * 0.56, y + i * 0.56 + 0.51, 3, 0.11, cap);
     }
   }
 }
@@ -245,7 +249,12 @@ export function buildEastCampusLandmarks(
   }
 
   const ech = bldgMap.get(EC_IDS.ech);
-  if (ech) buildECH(ech, buckets, terrain);
+  if (ech) {
+    buildECH(ech, buckets, terrain);
+    pavement.concretePads.push([
+      [313.86, 344], [306.8, 356.94], [298.4, 352.4], [305.46, 339.46],
+    ]);
+  }
 
   const ec1 = bldgMap.get(EC_IDS.ec1);
   if (ec1) buildEC1orEC4(ec1, buckets, terrain);

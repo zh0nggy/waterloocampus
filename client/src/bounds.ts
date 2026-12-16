@@ -77,7 +77,8 @@ function clipSegment(
   ) {
     return null;
   }
-  return [ax + t0 * dx, ay + t0 * dy, ax + t1 * dx, ay + t1 * dy];
+  // Recomputing an unclipped endpoint can split an exact junction in the walking graph.
+  return [ax + t0 * dx, ay + t0 * dy, t1 === 1 ? bx : ax + t1 * dx, t1 === 1 ? by : ay + t1 * dy];
 }
 
 /**

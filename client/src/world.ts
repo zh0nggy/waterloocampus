@@ -1,4 +1,6 @@
-import { inUwpServiceCourt } from "./landmarks/uwp";
+import { E5Stair, e5Point, IslandAccess, withA02Access } from "./a02Access";
+import { CMH_PLAZA, SERVICE_APRONS } from "./landmarks/uwp";
+import { DistrictPaving, inDistrict } from "./districtPaving";
 import { withA01Access } from "./a01Access";
 import * as THREE from "three";
 import type { Building, BuildingPart, Entrance, ParkingLot, Path, PathKind, RoofShape, Vec2, WorldData } from "@wc/shared";
@@ -25,7 +27,7 @@ import {
 import { Terrain } from "./terrain";
 import { forEachConformalTri } from "./conformal";
 import { buildWater } from "./water";
-import { buildRailways } from "./railways";
+import { buildRailways, campusTracks } from "./railways";
 
 // Local data coords are (x = east, y = north). Three.js world is (x = east, y = up, z = -north).
 
@@ -70,7 +72,7 @@ export async function loadWorld(
   if (!onProgress || !res.body) {
     const data = (await res.json()) as WorldData;
     onProgress?.(1, 1);
-    return withA01Access(data);
+    return withA02Access(withA01Access(data));
   }
   const totalHeader = Number(res.headers.get("content-length") ?? 0);
   const reader = res.body.getReader();
@@ -90,7 +92,7 @@ export async function loadWorld(
     offset += c.byteLength;
   }
   const text = new TextDecoder().decode(merged);
-  return withA01Access(JSON.parse(text) as WorldData);
+  return withA02Access(withA01Access(JSON.parse(text) as WorldData));
 }
 
 /** Deterministic hash in [0, 1). */
@@ -203,6 +205,11 @@ class MeshAccumulator {
     const abx = bx - ax, abz = bz - az;
     const acx = cx - ax, acz = cz - az;
     if (Math.abs(abx * acz - abz * acx) < 1e-6) return;
+    // A clipped sliver can collapse only after conversion to the GPU's
+    // Float32 positions. Test the actual projected area there as well.
+    const x = Math.fround(ax), z = Math.fround(az);
+    if (Math.abs((Math.fround(bx) - x) * (Math.fround(cz) - z) -
+      (Math.fround(bz) - z) * (Math.fround(cx) - x)) < 1e-6) return;
 
     this.ensure(3);
     let i3 = this.count * 3;
@@ -890,9 +897,11 @@ function pushConformalSmoothTri(
     return;
   }
   forEachConformalTri(a, b, c, terrain, (p0, p1, p2) => {
-    const y0 = terrain.heightAt(p0[0], p0[1]) + yOff;
-    const y1 = terrain.heightAt(p1[0], p1[1]) + yOff;
-    const y2 = terrain.heightAt(p2[0], p2[1]) + yOff;
+    // Sample at the actual Float32 mesh coordinates. A long clipped ear can
+    // have two vertices only a single float apart near a terrain grid line.
+    const y0 = terrain.heightAt(Math.fround(p0[0]), Math.fround(p0[1])) + yOff;
+    const y1 = terrain.heightAt(Math.fround(p1[0]), Math.fround(p1[1])) + yOff;
+    const y2 = terrain.heightAt(Math.fround(p2[0]), Math.fround(p2[1])) + yOff;
     terrain.normalAt(p0[0], p0[1], _cnA);
     terrain.normalAt(p1[0], p1[1], _cnB);
     terrain.normalAt(p2[0], p2[1], _cnC);
@@ -960,36 +969,39 @@ function pushMiterBar(
   // clear its highest point creates a step where two adjacent bars meet.
   const top = col.clone().multiplyScalar(1.06);
   pushMiterQuad(acc, left0, right0, left1, right1, yTopOff, yTopOff, top, terrain);
-  const side = (a: Vec2, b: Vec2) => {
-    const cuts = [1];
-    if (!terrain.isFlat) {
-      // The height field changes slope only on cell boundaries and SW-NE diagonals.
-      const u0 = (a[0] - terrain.meta.minE) / terrain.stepE, u1 = (b[0] - terrain.meta.minE) / terrain.stepE;
-      const v0 = (a[1] - terrain.meta.minN) / terrain.stepN, v1 = (b[1] - terrain.meta.minN) / terrain.stepN;
-      const split = (start: number, end: number) => {
-        for (let k = Math.floor(Math.min(start, end)) + 1; k < Math.max(start, end); k++) {
-          cuts.push((k - start) / (end - start));
-        }
-      };
-      split(u0, u1);
-      split(v0, v1);
-      split(u0 - v0, u1 - v1);
-      cuts.sort((x, y) => x - y);
-    }
-    let prev = a, h = terrain.heightAt(...a);
-    for (const t of cuts) {
-      const next = lerp2(a, b, t), y = terrain.heightAt(...next);
-      acc.pushFlatQuadXYZ(
-        prev[0], h + yBotOff, -prev[1], prev[0], h + yTopOff, -prev[1],
-        next[0], y + yTopOff, -next[1], next[0], y + yBotOff, -next[1],
-        col.r * 0.84, col.g * 0.84, col.b * 0.84,
-      );
-      prev = next;
-      h = y;
-    }
-  };
-  side(left0, left1);
-  side(right1, right0);
+  pushPavementWall(acc, left0, left1, yBotOff, yTopOff, col, terrain);
+  pushPavementWall(acc, right1, right0, yBotOff, yTopOff, col, terrain);
+}
+
+function pushPavementWall(
+  acc: MeshAccumulator, a: Vec2, b: Vec2, yBotOff: number, yTopOff: number, col: THREE.Color, terrain: Terrain,
+): void {
+  const cuts = [1];
+  if (!terrain.isFlat) {
+    // The height field changes slope only on cell boundaries and SW-NE diagonals.
+    const u0 = (a[0] - terrain.meta.minE) / terrain.stepE, u1 = (b[0] - terrain.meta.minE) / terrain.stepE;
+    const v0 = (a[1] - terrain.meta.minN) / terrain.stepN, v1 = (b[1] - terrain.meta.minN) / terrain.stepN;
+    const split = (start: number, end: number) => {
+      for (let k = Math.floor(Math.min(start, end)) + 1; k < Math.max(start, end); k++) {
+        cuts.push((k - start) / (end - start));
+      }
+    };
+    split(u0, u1);
+    split(v0, v1);
+    split(u0 - v0, u1 - v1);
+    cuts.sort((x, y) => x - y);
+  }
+  let prev = a, h = terrain.heightAt(...a);
+  for (const t of cuts) {
+    const next = lerp2(a, b, t), y = terrain.heightAt(...next);
+    acc.pushFlatQuadXYZ(
+      prev[0], h + yBotOff, -prev[1], prev[0], h + yTopOff, -prev[1],
+      next[0], y + yTopOff, -next[1], next[0], y + yBotOff, -next[1],
+      col.r * 0.84, col.g * 0.84, col.b * 0.84,
+    );
+    prev = next;
+    h = y;
+  }
 }
 
 /** Paint dashed or solid lane lines cleanly following mitered curves and terrain height. */
@@ -1084,12 +1096,21 @@ function preparePavement(paths: Path[], pavement: PavementIndex, terrain: Terrai
     footway: PATH_STYLE.footway.y + lift + CONCRETE_OFFSET,
     asphalt: PATH_STYLE.footway.y + lift + ASPHALT_OFFSET,
   });
+  terrain.island = new IslandAccess((e, n) => terrain.heightAt(e, n), terrain.parkingLift);
+  terrain.e5Stair = new E5Stair(
+    terrain.heightAt(...e5Point(0, 0)) + terrain.parkingLift,
+    terrain.heightAt(...e5Point(12.8, 40)) + terrain.parkingLift,
+  );
 }
 
-function buildPaths(paths: Path[], pavement: PavementIndex, ground: Terrain): THREE.Group {
+const TRAIL_ASPHALT = 0x5c6168;
+
+function buildPaths(paths: Path[], parking: ParkingLot[], pavement: PavementIndex, ground: Terrain): THREE.Group {
   const group = new THREE.Group();
   group.name = "campus-roads-and-sidewalks";
 
+  const district = new DistrictPaving(parking, ground.railways);
+  const concrete = PATH_STYLE.footway.color;
   const surfaceAcc = new MeshAccumulator(65536);
   const curbAcc = new MeshAccumulator(65536);
   const markingAcc = new MeshAccumulator(32768);
@@ -1145,7 +1166,11 @@ function buildPaths(paths: Path[], pavement: PavementIndex, ground: Terrain): TH
   // OSM often splits a continuous drive at a lot boundary. Join equal-width
   // pairs with the same cross-section as an internal bend, without a round cap.
   const ends = new Map<string, Vec2[]>();
-  const key = (q: Vec2, p: Path) => [q[0], q[1], p.kind, p.surface, pathHalfWidth(p)].join("/");
+  const key = (q: Vec2, p: Path) => {
+    // At a change of paving material the end sections must still coincide.
+    const surface = inDistrict(q) ? "" : p.kind + (p.surface ?? "");
+    return [q[0], q[1], surface, pathHalfWidth(p)].join("/");
+  };
   for (const p of paths) {
     const pts = p.points, last = pts.length - 1;
     if (last < 1 || p.bridge || p.kind === "crossing") continue;
@@ -1186,6 +1211,7 @@ function buildPaths(paths: Path[], pavement: PavementIndex, ground: Terrain): TH
         Math.hypot(cxBridge - 261.7, cyBridge - -33.8) < 10 ||  // E2–DWE skybridge
         Math.hypot(cxBridge - -2.2, cyBridge - 142.6) < 8 ||    // C2–ESC skybridge
         Math.hypot(cxBridge - 221.8, cyBridge - 93.0) < 8 ||    // E2–E3 skybridge
+        p.name === "E6 Bridge" || // The elevated link is built with E7. The ground walk has its own route.
         Math.hypot(cxBridge - -221.0, cyBridge - 287.9) < 8     // LHI–BMH skybridge
       ) {
         continue;
@@ -1203,7 +1229,7 @@ function buildPaths(paths: Path[], pavement: PavementIndex, ground: Terrain): TH
         pathColor = 0x8e7c66; // natural woodland dirt footpath
         surfYOff = -0.012;
       } else if (p.surface === "asphalt") {
-        pathColor = 0x5c6168; // paved multi-use asphalt park trail
+        pathColor = TRAIL_ASPHALT; // paved multi-use asphalt park trail
         surfYOff = ASPHALT_OFFSET; // through asphalt covers concrete branch caps on the shared grade
       }
     }
@@ -1326,7 +1352,9 @@ function buildPaths(paths: Path[], pavement: PavementIndex, ground: Terrain): TH
         const r0: Vec2 = [x1 - px * apronHW, n1 - pn * apronHW];
         const l1: Vec2 = [x2 + px * apronHW, n2 + pn * apronHW];
         const r1: Vec2 = [x2 - px * apronHW, n2 - pn * apronHW];
-        const steps = Math.max(1, Math.ceil(len / 0.35));
+        const merged = inDistrict(p0, p1);
+        if (merged) district.segment(p0, p1, [l0, r0, r1, l1], concrete, false, apronHW, true);
+        const steps = merged ? 0 : Math.max(1, Math.ceil(len / 0.35));
         let prevA = l0, prevB = r0;
         let prevInA = insideRoadOrLotBorderXY(prevA[0], prevA[1]);
         let prevInB = insideRoadOrLotBorderXY(prevB[0], prevB[1]);
@@ -1360,10 +1388,10 @@ function buildPaths(paths: Path[], pavement: PavementIndex, ground: Terrain): TH
             [ax + tx * (barW * 0.5), an + tn * (barW * 0.5)],
             [bx - tx * (barW * 0.5), bn - tn * (barW * 0.5)],
             [bx + tx * (barW * 0.5), bn + tn * (barW * 0.5)],
-            styleY + 0.016,
-            styleY + 0.016,
+            merged ? ground.parkingLift + 0.012 : styleY + 0.016,
+            merged ? ground.parkingLift + 0.012 : styleY + 0.016,
             whitePaint,
-            terrain,
+            merged ? ground : terrain,
             1,
           );
         }
@@ -1379,6 +1407,10 @@ function buildPaths(paths: Path[], pavement: PavementIndex, ground: Terrain): TH
       if (neighbours?.length !== 2) continue;
       const other = neighbours.find(q => q !== pts[j]);
       if (!other) continue;
+      // At acute forks a clamped miter narrows both approaches before
+      // their meeting point. Let the district join their full-width ends.
+      const [x, y] = pts[i];
+      if (inDistrict(pts[i]) && (other[0] - x) * (pts[j][0] - x) + (other[1] - y) * (pts[j][1] - y) > 0) continue;
       const bend = i === 0 ? [other, pts[i], pts[j]] : [pts[j], pts[i], other];
       miters[i] = computeMiterVectors(bend)[1];
       joined.add(i);
@@ -1395,6 +1427,62 @@ function buildPaths(paths: Path[], pavement: PavementIndex, ground: Terrain): TH
       const r0: Vec2 = [p0[0] - m0[0] * hw, p0[1] - m0[1] * hw];
       const l1: Vec2 = [p1[0] + m1[0] * hw, p1[1] + m1[1] * hw];
       const r1: Vec2 = [p1[0] - m1[0] * hw, p1[1] - m1[1] * hw];
+      const merged = !p.bridge && inDistrict(p0, p1);
+      if (merged) {
+        district.segment(p0, p1, [l0, r0, r1, l1], p.kind === "sidewalk" ? concrete : pathColor, !isWalk, hw, p.kind === "sidewalk");
+      } else if (!p.bridge && ((i > 0 && inDistrict(pts[i - 1], p0)) ||
+                 (i + 2 < pts.length && inDistrict(p1, pts[i + 2])))) {
+        district.continuation([l0, r0, r1, l1]);
+      }
+
+      const walkNearRoadOrLot = isWalk
+        ? pavement.hasRoadOrLotInBox(
+            Math.min(l0[0], r0[0], l1[0], r1[0]) - 2.0,
+            Math.min(l0[1], r0[1], l1[1], r1[1]) - 2.0,
+            Math.max(l0[0], r0[0], l1[0], r1[0]) + 2.0,
+            Math.max(l0[1], r0[1], l1[1], r1[1]) + 2.0,
+          )
+        : false;
+
+      const paintHeight = merged ? ground.parkingLift : styleY;
+      const paintSurface = merged ? ground : terrain;
+      // Mitered painted road markings (following road curves smoothly & clipped out of parking lots)
+      const skipMark = (cx: number, cn: number) =>
+        pavement.inParking(cx, cn) || pavement.inPathMask(cx, cn, MASK_MAIN_ROAD, -0.5, pathIdx, i);
+
+      if (p.kind === "arterial") {
+        pushMiterStripe(markingAcc, p0, p1, m0, m1, -0.14, 0.12, paintHeight + 0.009, 0, 0, yellowPaint, paintSurface, skipMark);
+        pushMiterStripe(markingAcc, p0, p1, m0, m1, 0.14, 0.12, paintHeight + 0.009, 0, 0, yellowPaint, paintSurface, skipMark);
+        pushMiterStripe(markingAcc, p0, p1, m0, m1, 3.1, 0.12, paintHeight + 0.009, 3.0, 4.5, whitePaint, paintSurface, skipMark);
+        pushMiterStripe(markingAcc, p0, p1, m0, m1, -3.1, 0.12, paintHeight + 0.009, 3.0, 4.5, whitePaint, paintSurface, skipMark);
+        pushMiterStripe(markingAcc, p0, p1, m0, m1, hw - 0.35, 0.12, paintHeight + 0.009, 0, 0, whitePaint, paintSurface, skipMark);
+        pushMiterStripe(markingAcc, p0, p1, m0, m1, -(hw - 0.35), 0.12, paintHeight + 0.009, 0, 0, whitePaint, paintSurface, skipMark);
+      } else if (p.kind === "road") {
+        pushMiterStripe(markingAcc, p0, p1, m0, m1, 0, 0.12, paintHeight + 0.008, 3.2, 3.2, yellowPaint, paintSurface, skipMark);
+        pushMiterStripe(markingAcc, p0, p1, m0, m1, hw - 0.30, 0.11, paintHeight + 0.008, 0, 0, whitePaint, paintSurface, skipMark);
+        pushMiterStripe(markingAcc, p0, p1, m0, m1, -(hw - 0.30), 0.11, paintHeight + 0.008, 0, 0, whitePaint, paintSurface, skipMark);
+      } else if (p.kind === "cycleway") {
+        pushMiterStripe(markingAcc, p0, p1, m0, m1, 0, 0.08, paintHeight + 0.008, 2.0, 2.8, whitePaint, paintSurface, (cx, cn) => walkNearRoadOrLot && insideRoadOrLotBorderXY(cx, cn));
+      }
+      if (p.kind === "sidewalk") {
+        for (let d = 1.8; d < len - 0.4; d += 1.8) {
+          const tm = d / len;
+          const cx = p0[0] + (p1[0] - p0[0]) * tm, cn = p0[1] + (p1[1] - p0[1]) * tm;
+          if (pavement.inPathMask(cx, cn, MASK_ANY_ROAD, 0.8, pathIdx, i) ||
+              pavement.inPathMask(cx, cn, MASK_WALKWAY, 0.0, pathIdx, i) ||
+              (walkNearRoadOrLot && insideRoadOrLotBorderXY(cx, cn))) continue;
+          if (merged) {
+            const dt = 0.022 / len;
+            district.joint([lerp2(l0, l1, tm - dt), lerp2(r0, r1, tm - dt),
+              lerp2(r0, r1, tm + dt), lerp2(l0, l1, tm + dt)]);
+          } else {
+            const jl = lerp2(l0, l1, tm), jr = lerp2(r0, r1, tm);
+            pushRibbonSegment(markingAcc, jl[0], jl[1], jr[0], jr[1], 0.022, paintHeight + 0.005, jointCol, paintSurface, 0);
+          }
+        }
+      }
+      if (merged) continue;
+
       // Test the actual miter corners, including both ends. Centreline tests
       // miss the outside of a turn and leave triangular holes in driveways.
       const skipRoadSurfaceAt = (start: number, end: number): boolean => {
@@ -1406,16 +1494,6 @@ function buildPaths(paths: Path[], pavement: PavementIndex, ground: Terrain): TH
         return (lot && corners.every(q => pavement.inParkingDeep(...q, 0.05))) ||
           (main && corners.every(q => pavement.inPathMask(...q, MASK_MAIN_ROAD, -0.05, pathIdx, i)));
       };
-
-      // Coarse check: if a walkway segment's expanded bbox has no roads or parking lots, skip 0.35 m border clipping!
-      const walkNearRoadOrLot = isWalk
-        ? pavement.hasRoadOrLotInBox(
-            Math.min(l0[0], r0[0], l1[0], r1[0]) - 2.0,
-            Math.min(l0[1], r0[1], l1[1], r1[1]) - 2.0,
-            Math.max(l0[0], r0[0], l1[0], r1[0]) + 2.0,
-            Math.max(l0[1], r0[1], l1[1], r1[1]) + 2.0,
-          )
-        : false;
 
       // Fine chunking (0.35m for walkways near roads/lots, 1.4m for roads) with edge clipping at road and lot borders.
       const chunkLen = isWalk ? (walkNearRoadOrLot ? 0.35 : 2.4) : 1.4;
@@ -1485,7 +1563,7 @@ function buildPaths(paths: Path[], pavement: PavementIndex, ground: Terrain): TH
         flushFlatRun(steps);
       }
 
-      // Continuous FULLY-EXTENDED road borders — NEVER cut gaps for walkways/sidewalks; only open for other roads & parking lots!
+      // Leave openings through the curb at drives, lots and rail crossings.
       if (style.curbW && style.curbH && len >= 0.4) {
         const cw = style.curbW;
         const lOut0: Vec2 = [p0[0] + m0[0] * (hw + cw), p0[1] + m0[1] * (hw + cw)];
@@ -1494,8 +1572,7 @@ function buildPaths(paths: Path[], pavement: PavementIndex, ground: Terrain): TH
         const rOut1: Vec2 = [p1[0] - m1[0] * (hw + cw), p1[1] - m1[1] * (hw + cw)];
 
         const skipRoadCurb = (_tm: number, cx: number, cn: number): boolean =>
-          (p.kind === "service" && inUwpServiceCourt(cx, cn)) ||
-          pavement.inParking(cx, cn) ||
+          district.onTrack(cx, cn) || pavement.inParking(cx, cn) ||
           pavement.inPathMask(cx, cn, MASK_ANY_ROAD, 0.04, pathIdx, i);
 
         // Left curb (outer is left of inner -> left0=lOut0, right0=l0)
@@ -1525,44 +1602,13 @@ function buildPaths(paths: Path[], pavement: PavementIndex, ground: Terrain): TH
         const edgeCol = p.kind === "cycleway" || (p.kind === "footway" && p.surface) ? surfCol : sidewalkEdgeCol;
         pushClippedMiterBar(curbAcc, lOut0, l0, lOut1, l1, len, skirtBotOff, styleY, edgeCol, terrain, skipSkirt);
         pushClippedMiterBar(curbAcc, r0, rOut0, r1, rOut1, len, skirtBotOff, styleY, edgeCol, terrain, skipSkirt);
-
-        if (p.kind === "sidewalk") {
-          for (let d = 1.8; d < len - 0.4; d += 1.8) {
-            const tm = d / len;
-            const ci = Math.min(steps - 1, Math.floor(tm * steps));
-            if (!drawnChunk[ci]) continue;
-            const cx = p0[0] + (p1[0] - p0[0]) * tm, cn = p0[1] + (p1[1] - p0[1]) * tm;
-            if (pavement.inPathMask(cx, cn, MASK_ANY_ROAD, 0.8, pathIdx, i) || pavement.inPathMask(cx, cn, MASK_WALKWAY, 0.0, pathIdx, i)) continue;
-            const jl = lerp2(l0, l1, tm), jr = lerp2(r0, r1, tm);
-            pushRibbonSegment(markingAcc, jl[0], jl[1], jr[0], jr[1], 0.022, styleY + 0.005, jointCol, terrain, 0);
-          }
-        }
-      }
-
-      // Mitered painted road markings (following road curves smoothly & clipped out of parking lots)
-      const skipMark = (cx: number, cn: number) =>
-        pavement.inParking(cx, cn) || pavement.inPathMask(cx, cn, MASK_MAIN_ROAD, -0.5, pathIdx, i);
-
-      if (p.kind === "arterial") {
-        pushMiterStripe(markingAcc, p0, p1, m0, m1, -0.14, 0.12, styleY + 0.009, 0, 0, yellowPaint, terrain, skipMark);
-        pushMiterStripe(markingAcc, p0, p1, m0, m1, 0.14, 0.12, styleY + 0.009, 0, 0, yellowPaint, terrain, skipMark);
-        pushMiterStripe(markingAcc, p0, p1, m0, m1, 3.1, 0.12, styleY + 0.009, 3.0, 4.5, whitePaint, terrain, skipMark);
-        pushMiterStripe(markingAcc, p0, p1, m0, m1, -3.1, 0.12, styleY + 0.009, 3.0, 4.5, whitePaint, terrain, skipMark);
-        pushMiterStripe(markingAcc, p0, p1, m0, m1, hw - 0.35, 0.12, styleY + 0.009, 0, 0, whitePaint, terrain, skipMark);
-        pushMiterStripe(markingAcc, p0, p1, m0, m1, -(hw - 0.35), 0.12, styleY + 0.009, 0, 0, whitePaint, terrain, skipMark);
-      } else if (p.kind === "road") {
-        pushMiterStripe(markingAcc, p0, p1, m0, m1, 0, 0.12, styleY + 0.008, 3.2, 3.2, yellowPaint, terrain, skipMark);
-        pushMiterStripe(markingAcc, p0, p1, m0, m1, hw - 0.30, 0.11, styleY + 0.008, 0, 0, whitePaint, terrain, skipMark);
-        pushMiterStripe(markingAcc, p0, p1, m0, m1, -(hw - 0.30), 0.11, styleY + 0.008, 0, 0, whitePaint, terrain, skipMark);
-      } else if (p.kind === "cycleway") {
-        pushMiterStripe(markingAcc, p0, p1, m0, m1, 0, 0.08, styleY + 0.008, 2.0, 2.8, whitePaint, terrain, (cx, cn) => walkNearRoadOrLot && insideRoadOrLotBorderXY(cx, cn));
       }
     }
 
     // A miter already closes the outside of a bend. Full discs at interior
     // vertices protrude on both sides of an acute turn.
     for (const vi of [0, last]) {
-      if (joined.has(vi)) continue;
+      if (joined.has(vi) || inDistrict(pts[vi], pts[vi === 0 ? 1 : last - 1])) continue;
       const [px, pn] = pts[vi];
       if (isWalk) {
         // Keep walkway junction caps strictly outside road/parking curb borders so they never poke onto roads!
@@ -1580,6 +1626,98 @@ function buildPaths(paths: Path[], pavement: PavementIndex, ground: Terrain): TH
       }
     }
 
+  }
+
+  for (const pad of pavement.concretePads) district.add(pad, concrete, false);
+  district.add(CMH_PLAZA, concrete, false);
+  // The shared drive and parallel asphalt trail form a single paved
+  // frontage. Fill the narrow median between their surveyed centrelines.
+  district.add([[288.17, 205.88], [330.25, 229.37], [344.72, 235.76],
+    [346.02, 232.99], [322.19, 220.09], [290.04, 202.52]], TRAIL_ASPHALT, false);
+  const slabs = ground.e5Stair?.slabs ?? [];
+  const elevated = slabs.map(s => [e5Point(s.start, s.left), e5Point(s.start, s.right),
+    e5Point(s.end, s.right), e5Point(s.end, s.left)]);
+  pavement.districtRiseAt = district.render((rings, color, rise, layer) => {
+    const vectors = rings.map(r => r.map(([e, n]) => new THREE.Vector2(e, n)));
+    const points = rings.flat();
+    // Distinguish the drive from the slightly lighter parking bays.
+    const col = new THREE.Color(color === PATH_STYLE.service.color ? TRAIL_ASPHALT : color);
+    const top = ground.parkingLift + rise;
+    const acc = layer === "joint" ? markingAcc : layer === "border" ? curbAcc : surfaceAcc;
+    for (const [a, b, c] of THREE.ShapeUtils.triangulateShape(vectors[0], vectors.slice(1))) {
+      pushConformalSmoothTri(acc, points[a], points[b], points[c], top, col, ground);
+    }
+    if (layer === "border") {
+      for (const ring of rings) {
+        for (let i = 0; i < ring.length; i++) {
+          pushPavementWall(acc, ring[(i + 1) % ring.length], ring[i], skirtBotOff, top, col, ground);
+        }
+      }
+    }
+  }, {
+    roadPriority: [PATH_STYLE.arterial.color, PATH_STYLE.road.color, PATH_STYLE.service.color],
+    asphalt: TRAIL_ASPHALT, cycle: PATH_STYLE.cycleway.color,
+    elevated: elevated.concat(ground.island?.ramps.map(r => r.outline) ?? []),
+    aprons: SERVICE_APRONS, service: PATH_STYLE.service.color, concrete, joint: jointCol.getHex(),
+  });
+
+  // The approach, tactile edges and cheeks share both end sections.
+  const island = ground.island;
+  if (island) {
+    const yellow = new THREE.Color(0xe6b41c), panel = new THREE.Color(0xc8c5bc);
+    const side = new THREE.Color(0x929490);
+    for (const { at, base } of island.ramps) {
+      const vertex = (t: number, s: number, inset: number, bottom = false): [number, number, number] => {
+        const [x, n] = at(t, s, inset);
+        return [x, bottom ? ground.heightAt(x, n) - 0.5 : t ? island.deck : base, -n];
+      };
+      surfaceAcc.pushFlatQuad(vertex(0, 1, 0.22), vertex(0, -1, 0.22),
+        vertex(1, -1, 0.22), vertex(1, 1, 0.22), panel);
+      for (const sign of [1, -1]) {
+        const a = sign > 0 ? 0 : 1, b = 1 - a;
+        surfaceAcc.pushFlatQuad(vertex(a, sign, 0), vertex(a, sign, 0.22),
+          vertex(b, sign, 0.22), vertex(b, sign, 0), yellow);
+        curbAcc.pushFlatQuad(vertex(a, sign, 0, true), vertex(a, sign, 0),
+          vertex(b, sign, 0), vertex(b, sign, 0, true), side);
+      }
+      curbAcc.pushFlatQuad(vertex(0, 1, 0, true), vertex(0, -1, 0, true),
+        vertex(0, -1, 0), vertex(0, 1, 0), side);
+    }
+  }
+
+  // E5 has two flights and a long sloping return. Put the tops in the
+  // pavement batch so coverage checks measure the same steps the player uses.
+  const trim = new THREE.Color(0xbcb9ae);
+  const slab = new THREE.Color(0xd2cfc6);
+  for (const [i, s] of slabs.entries()) {
+    const [a, b, c, d] = elevated[i];
+    const topStrip = (u: number, w: number, v: number, z: number, color: THREE.Color) => {
+      const [p, q, r, t] = [e5Point(u, v), e5Point(u, z), e5Point(w, z), e5Point(w, v)];
+      const h = (k: number) => s.y0 + (s.y1 - s.y0) * (k - s.left) / (s.right - s.left);
+      surfaceAcc.pushFlatQuadXYZ(p[0], h(v), -p[1], q[0], h(z), -q[1],
+        r[0], h(z), -r[1], t[0], h(v), -t[1], color.r, color.g, color.b);
+    };
+    // Split the actual treads and the sloping return into adjoining strips.
+    // Leave the turn onto the landing open.
+    const edge = 0.095;
+    if (s.y0 !== s.y1) {
+      topStrip(s.start, s.start + edge, s.left, s.right, trim);
+      topStrip(s.start + edge, s.end - edge, s.left, s.right, slab);
+      topStrip(s.end - edge, s.end, s.left, s.right, trim);
+    } else {
+      const right = s.start < 11.6 ? s.right - edge : s.right;
+      topStrip(s.start, s.end, s.left, s.left + edge, trim);
+      topStrip(s.start, s.end, s.left + edge, right, slab);
+      if (right < s.right) topStrip(s.start, s.end, right, s.right, trim);
+    }
+    const side = (p: Vec2, q: Vec2, y: number, h: number) => {
+      curbAcc.pushFlatQuadXYZ(p[0], y, -p[1], p[0], ground.heightAt(...p) - 0.6, -p[1],
+        q[0], ground.heightAt(...q) - 0.6, -q[1], q[0], h, -q[1], 0.37, 0.35, 0.32);
+    };
+    side(a, b, s.y0, s.y1);
+    side(b, c, s.y1, s.y1);
+    side(c, d, s.y1, s.y0);
+    side(d, a, s.y0, s.y0);
   }
 
   const add = (acc: MeshAccumulator, name: string, roughness: number, polyOffset: number) => {
@@ -1677,7 +1815,7 @@ export function buildScene(
   );
   const pavement = new PavementIndex(world.paths, parking);
   // Smoothly grade terrain across road & rail corridors, parking lots, and water basins/creeks.
-  const lotHeights = terrain.gradePavementTerrain(parking, world.paths, pavement, world.railways ?? []);
+  const lotHeights = terrain.gradePavementTerrain(parking, world.paths, pavement, campusTracks(world, terrain));
   terrain.gradeBuildingTerrain(world.buildings, pavement);
   terrain.softenPavementTransitions(pavement, world.paths);
   const waterInfo = terrain.gradeWaterTerrain(world.water ?? [], world.waterways ?? [], pavement);
@@ -1688,8 +1826,8 @@ export function buildScene(
   const landmarks = buildLandmarks(world, parking, pavement, terrain, lotHeights, maxAnisotropy);
   scene.add(landmarks.group);
   scene.add(buildBuildings(world.buildings, terrain, world.entrances, maxAnisotropy, landmarks.handledIds, landmarks.handledPartKeys));
-  scene.add(buildPaths(world.paths, pavement, terrain));
-  scene.add(buildRailways(world, pavement, terrain, maxAnisotropy));
+  scene.add(buildPaths(world.paths, parking, pavement, terrain));
+  scene.add(buildRailways(terrain.railways, pavement, terrain, maxAnisotropy));
   if (parking.length) {
     const parkingMesh = buildParkingLots(parking, terrain, landmarks.handledParkingIds);
     if (parkingMesh) scene.add(parkingMesh);
@@ -1728,7 +1866,7 @@ export async function buildSceneAsync(
     world.paths,
   );
   const pavement = new PavementIndex(world.paths, parking);
-  const lotHeights = terrain.gradePavementTerrain(parking, world.paths, pavement, world.railways ?? []);
+  const lotHeights = terrain.gradePavementTerrain(parking, world.paths, pavement, campusTracks(world, terrain));
   terrain.gradeBuildingTerrain(world.buildings, pavement);
   terrain.softenPavementTransitions(pavement, world.paths);
   const waterInfo = terrain.gradeWaterTerrain(world.water ?? [], world.waterways ?? [], pavement);
@@ -1750,8 +1888,8 @@ export async function buildSceneAsync(
 
   onProgress?.(0.75, "Laying roads, sidewalks, train tracks, and parking lots…");
   await yieldFrame();
-  scene.add(buildPaths(world.paths, pavement, terrain));
-  scene.add(buildRailways(world, pavement, terrain, maxAnisotropy));
+  scene.add(buildPaths(world.paths, parking, pavement, terrain));
+  scene.add(buildRailways(terrain.railways, pavement, terrain, maxAnisotropy));
   if (parking.length) {
     const parkingMesh = buildParkingLots(parking, terrain, landmarks.handledParkingIds);
     if (parkingMesh) scene.add(parkingMesh);

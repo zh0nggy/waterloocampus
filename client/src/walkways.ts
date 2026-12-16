@@ -43,7 +43,8 @@ export class Walkways {
       return v;
     }
     for (const path of paths) {
-      if (path.bridge || !["footway", "sidewalk", "crossing", "cycleway"].includes(path.kind)) continue;
+      const shared = path.kind === "service" && path.sharedWalk;
+      if (path.bridge || (!shared && !["footway", "sidewalk", "crossing", "cycleway"].includes(path.kind))) continue;
       for (let i = 1; i < path.points.length; i++) {
         const [e, n] = path.points[i - 1], [x, y] = path.points[i];
         const parts = Math.ceil(Math.hypot(x - e, y - n) / 5);

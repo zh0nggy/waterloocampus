@@ -1,6 +1,9 @@
+import { enToTpr, tprToEN, southPlatformEdge, TPR_YAW, TPR_UX, TPR_UN } from "../transitPlaza";
+import { addLotSurface } from "./lotSurface";
+import type { Obstacle } from "../collision";
 import * as THREE from "three";
 import type { Building, ParkingLot, Path, Railway, Vec2, WorldData } from "@wc/shared";
-import { forEachCurbRun, MASK_ALL_PATHS, MASK_ANY_ROAD, type PavementIndex } from "../pavement";
+import { MASK_ALL_PATHS, MASK_ANY_ROAD, type PavementIndex } from "../pavement";
 import { Terrain } from "../terrain";
 
 // University of Waterloo Station Bus Terminus (Transit Plaza) OSM building IDs
@@ -22,21 +25,6 @@ const TERMINUS_PARKING_IDS = new Set<string>([
 
 // Bounding box for the Bus Terminus district (local campus metres)
 const TERM_MIN_E = 115, TERM_MAX_E = 395, TERM_MIN_N = 345, TERM_MAX_N = 522;
-
-// Transit Plaza Road axis (origin at west end of bus bays, +u toward Phillip St ENE, +v toward NNW)
-const TPR_OX = 137.4, TPR_ON = 365.0;
-const TPR_UX = 0.8841, TPR_UN = 0.4672;
-const TPR_VX = -0.4672, TPR_VN = 0.8841;
-const TPR_YAW = Math.atan2(TPR_UN, TPR_UX); // ~0.486 rad (~27.85 deg CCW from East)
-
-function tprToEN(u: number, v: number): Vec2 {
-  return [TPR_OX + u * TPR_UX + v * TPR_VX, TPR_ON + u * TPR_UN + v * TPR_VN];
-}
-
-function enToTpr(e: number, n: number): Vec2 {
-  const de = e - TPR_OX, dn = n - TPR_ON;
-  return [de * TPR_UX + dn * TPR_UN, de * TPR_VX + dn * TPR_VN];
-}
 
 type TreeKind = "pine" | "spruce" | "columnar" | "broad" | "young";
 
@@ -81,13 +69,13 @@ const BEG_TEST_HUT = {
 
 /**
  * Concrete boarding platform slabs beneath the 4 bus terminus bay clusters.
- * Spans from road curb outer edge (|v|=4.26 m) to cycleway inner edge (|v|=10.65 m).
+ * The south slabs meet the cycleway along their back edge.
  */
 const PLATFORM_SLABS: { u0: number; u1: number; v0: number; v1: number; curbV: number }[] = [
   { u0: -6.0, u1: 77.8, v0: 4.26, v1: 10.85, curbV: 4.26 },   // West-North (w1035250376 + w1035250377)
-  { u0: 15.0, u1: 77.8, v0: -10.85, v1: -4.26, curbV: -4.26 }, // West-South (w1035250378)
+  { u0: 15.0, u1: 77.8, v0: southPlatformEdge, v1: -4.26, curbV: -4.26 }, // West-South (w1035250378)
   { u0: 122.8, u1: 206.4, v0: 4.26, v1: 10.85, curbV: 4.26 },  // East-North (w1035250380 + w1035250381)
-  { u0: 122.8, u1: 206.4, v0: -10.85, v1: -4.26, curbV: -4.26 }, // East-South (w1035250383 + w1035250382)
+  { u0: 122.8, u1: 206.4, v0: southPlatformEdge, v1: -4.26, curbV: -4.26 }, // East-South (w1035250383 + w1035250382)
 ];
 
 /**
@@ -502,80 +490,6 @@ function distSqToPolyline(x: number, y: number, pts: Vec2[]): number {
   return best;
 }
 
-function offsetRing(ring: Vec2[], dist: number): Vec2[] {
-  const n = ring.length;
-  const out: Vec2[] = [];
-  for (let i = 0; i < n; i++) {
-    const prev = ring[(i - 1 + n) % n];
-    const curr = ring[i];
-    const next = ring[(i + 1) % n];
-    const dx1 = curr[0] - prev[0], dy1 = curr[1] - prev[1];
-    const dx2 = next[0] - curr[0], dy2 = next[1] - curr[1];
-    const l1 = Math.hypot(dx1, dy1) || 1;
-    const l2 = Math.hypot(dx2, dy2) || 1;
-    const n1x = dy1 / l1, n1y = -dx1 / l1;
-    const n2x = dy2 / l2, n2y = -dx2 / l2;
-    let bx = n1x + n2x, by = n1y + n2y;
-    const bl = Math.hypot(bx, by);
-    if (bl < 1e-4) {
-      out.push([curr[0] + n1x * dist, curr[1] + n1y * dist]);
-    } else {
-      bx /= bl; by /= bl;
-      const dot = Math.max(0.35, bx * n1x + by * n1y);
-      const scale = Math.min(2.4, 1 / dot);
-      out.push([curr[0] + bx * dist * scale, curr[1] + by * dist * scale]);
-    }
-  }
-  return out;
-}
-
-/** Triangulate & subdivide a polygon cap draped over `terrain.heightAt + yOff` with depth 12 (zero below-terrain sag). */
-function addDrapedCap(
-  acc: Accum,
-  ring: Vec2[],
-  terrain: Terrain,
-  yOff: number,
-  col: THREE.Color,
-  maxEdge = 2.4,
-  uvScale = 6,
-): void {
-  const ccw = ensureCCW(ring);
-  const shapes = THREE.ShapeUtils.triangulateShape(
-    ccw.map(([e, n]) => new THREE.Vector2(e, n)),
-    [],
-  );
-
-  const emitTri = (a: Vec2, b: Vec2, c: Vec2, depth: number): void => {
-    const ab = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    const bc = Math.hypot(c[0] - b[0], c[1] - b[1]);
-    const ca = Math.hypot(a[0] - c[0], a[1] - c[1]);
-    if (depth < 12 && Math.max(ab, bc, ca) > maxEdge) {
-      if (ab >= bc && ab >= ca) {
-        const m: Vec2 = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
-        emitTri(a, m, c, depth + 1);
-        emitTri(m, b, c, depth + 1);
-      } else if (bc >= ca) {
-        const m: Vec2 = [(b[0] + c[0]) * 0.5, (b[1] + c[1]) * 0.5];
-        emitTri(a, b, m, depth + 1);
-        emitTri(a, m, c, depth + 1);
-      } else {
-        const m: Vec2 = [(c[0] + a[0]) * 0.5, (c[1] + a[1]) * 0.5];
-        emitTri(a, b, m, depth + 1);
-        emitTri(m, b, c, depth + 1);
-      }
-      return;
-    }
-    const pa: [number, number, number] = [a[0], terrain.heightAt(a[0], a[1]) + yOff, -a[1]];
-    const pb: [number, number, number] = [b[0], terrain.heightAt(b[0], b[1]) + yOff, -b[1]];
-    const pc: [number, number, number] = [c[0], terrain.heightAt(c[0], c[1]) + yOff, -c[1]];
-    acc.tri(pa, pb, pc, col, [a[0] / uvScale, a[1] / uvScale], [b[0] / uvScale, b[1] / uvScale], [c[0] / uvScale, c[1] / uvScale]);
-  };
-
-  for (const [i0, i1, i2] of shapes) {
-    emitTri(ccw[i0], ccw[i1], ccw[i2], 0);
-  }
-}
-
 function addDrapedStripe(
   acc: Accum,
   e0: number, n0: number,
@@ -604,12 +518,23 @@ function addDrapedStripe(
 
 // ---------- 1. Bus Terminus Boarding Platforms & 7 Architectural Canopies ----------
 
-function buildBoardingPlatforms(buckets: Buckets, terrain: Terrain): void {
+function buildBoardingPlatforms(buckets: Buckets, terrain: Terrain, pavement: PavementIndex): void {
   const concCol = new THREE.Color(0xdad8d1);
   const skirtCol = new THREE.Color(0xbab8b0);
   const tactileCol = new THREE.Color(0xc98b2c); // Cast-iron/ochre tactile curb warning band
 
   for (const slab of PLATFORM_SLABS) {
+    // The two south platforms share A02's cycle track and road edges.
+    // Extend to the road cut so neither a lawn strip nor a double curb remains.
+    if (slab.curbV < 0) {
+      pavement.concretePads.push([
+        tprToEN(slab.u0, slab.v0), tprToEN(slab.u1, slab.v0),
+        tprToEN(slab.u1, -3.85), tprToEN(slab.u0, -3.85),
+      ]);
+      addDrapedStripe(buckets.paint, ...tprToEN(slab.u0 + 0.6, -4.68), ...tprToEN(slab.u1 - 0.6, -4.68),
+        0.24, terrain, terrain.parkingLift + 0.008, tactileCol, Math.ceil((slab.u1 - slab.u0) / 0.5));
+      continue;
+    }
     // Subdivided concrete slab strictly outside Transit Plaza Rd curb (|v|=4.26) & cycleway (|v|=10.65)
     const stepU = 2.0;
     const stepV = 1.6;
@@ -974,7 +899,7 @@ function buildBusCanopy(b: Building, buckets: Buckets, terrain: Terrain): void {
 
 // ---------- 2. AVRIL (w731803685) & BEG Test Hut ----------
 
-function buildAVRIL(b: Building, buckets: Buckets, terrain: Terrain): void {
+function buildAVRIL(b: Building, buckets: Buckets, terrain: Terrain, pavement: PavementIndex): Obstacle {
   const ring = ensureCCW(b.footprint);
   let minY = Infinity, maxY = -Infinity;
   for (const [e, n] of ring) {
@@ -1053,7 +978,7 @@ function buildAVRIL(b: Building, buckets: Buckets, terrain: Terrain): void {
         [a[0] + ux * 17.9 + nx * 2.2, a[1] + un * 17.9 + nn * 2.2],
         [a[0] + ux * 15.1 + nx * 2.2, a[1] + un * 15.1 + nn * 2.2],
       ];
-      addDrapedCap(buckets.platform, thrPoly, terrain, 0.048, new THREE.Color(0xd6d4cd), 1.4, 4);
+      pavement.concretePads.push(thrPoly);
       // Corner wide glazed lab bay
       addWindowBay(20.6, 2.8, floorY + 0.35, roofY - 0.55);
     } else if (nx < -0.7) {
@@ -1073,14 +998,14 @@ function buildAVRIL(b: Building, buckets: Buckets, terrain: Terrain): void {
         }
       }
       // Paved brushed-concrete garage driveway apron matching satellite z19 (connects both bays to west drive)
-      const apronDepth = 4.6;
+      const apronDepth = 17.4;
       const apronPoly: Vec2[] = [
         [a[0] + ux * 3.2, a[1] + un * 3.2],
         [a[0] + ux * 17.2, a[1] + un * 17.2],
         [a[0] + ux * 17.2 + nx * apronDepth, a[1] + un * 17.2 + nn * apronDepth],
         [a[0] + ux * 3.2 + nx * apronDepth, a[1] + un * 3.2 + nn * apronDepth],
       ];
-      addDrapedCap(buckets.platform, apronPoly, terrain, 0.048, new THREE.Color(0xd2d0c8), 1.6, 4);
+      pavement.concretePads.push(apronPoly);
       // North-west corner glazed pedestrian entry & slit windows
       addWindowBay(19.5, 0.85, floorY + 0.35, roofY - 0.55);
       addWindowBay(22.6, 2.2, floorY + 0.35, roofY - 0.55);
@@ -1136,6 +1061,13 @@ function buildAVRIL(b: Building, buckets: Buckets, terrain: Terrain): void {
   buckets.roof.quad(lpt(hl, h.wallH, -hw), lpt(-hl, h.wallH, -hw), lpt(-hl, h.ridgeH, 0), lpt(hl, h.ridgeH, 0), hutRoofCol);
   buckets.trim.tri(lpt(-hl + 0.2, h.wallH, hw - 0.2), lpt(-hl + 0.2, h.ridgeH, 0), lpt(-hl + 0.2, h.wallH, -hw + 0.2), hutWallCol);
   buckets.trim.tri(lpt(hl - 0.2, h.wallH, -hw + 0.2), lpt(hl - 0.2, h.ridgeH, 0), lpt(hl - 0.2, h.wallH, hw - 0.2), hutWallCol);
+  // This freestanding hut has no map footprint. Index the walls, leaving
+  // the eaves above the walk clear.
+  const footprint = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, v]): Vec2 => {
+    const [x, , z] = lpt(u * h.len / 2, 0, v * h.wid / 2);
+    return [x, -z];
+  });
+  return { footprint, maxY: hy + h.ridgeH };
 }
 
 // ---------- 3. Parking Lot w175811073 (Mitered Curbs, 90° Stalls, Parked Cars) ----------
@@ -1161,7 +1093,6 @@ function buildTerminusParkingLot(
   nearBuildings: Building[],
 ): void {
   const asphaltCol = new THREE.Color(0xd2d0c8); // Light weathered lot tone matching satellite & Street View
-  const curbCol = new THREE.Color(0xc2c4c0);
   const stripeCol = new THREE.Color(0xe6e4dc);
   const carPalette = [
     new THREE.Color(0xe2e5e8), // white service van / sedan
@@ -1176,12 +1107,10 @@ function buildTerminusParkingLot(
   for (const lot of lots) {
     const ring = ensureCCW(lot.footprint);
     const lotTerrain = terrain.parkingSurface(lot.id);
-    addDrapedCap(buckets.asphalt, ring, lotTerrain, terrain.parkingLift, asphaltCol, 2.4);
+    addLotSurface(buckets.asphalt, lot, lotTerrain, asphaltCol, 6);
     const placedCars: Vec2[] = [];
 
-    // Continuous mitered curbs opening ONLY for entering roads/service drives
-    const outer = offsetRing(ring, 0.22);
-    const inner = offsetRing(ring, 0.0);
+    // DistrictPaving borders the joined lot and approach footprint.
     const nPts = ring.length;
     for (let i = 0; i < nPts; i++) {
       const a = ring[i], b = ring[(i + 1) % nPts];
@@ -1189,29 +1118,6 @@ function buildTerminusParkingLot(
       const len = Math.hypot(dx, dy);
       if (len < 0.4) continue;
       const nx = dy / len, ny = -dx / len;
-
-      const j = (i + 1) % nPts;
-      const blocked = (_t: number, e: number, n: number) =>
-        pavement.inParking(e, n, lot.id) || pavement.inPathMask(e, n, MASK_ANY_ROAD, 0.05);
-      forEachCurbRun(inner[i], outer[i], inner[j], outer[j], len, lotTerrain === terrain ? 2.1 : 0.7, blocked, (t0, t1) => {
-        const i0E = inner[i][0] + (inner[j][0] - inner[i][0]) * t0;
-        const i0N = inner[i][1] + (inner[j][1] - inner[i][1]) * t0;
-        const i1E = inner[i][0] + (inner[j][0] - inner[i][0]) * t1;
-        const i1N = inner[i][1] + (inner[j][1] - inner[i][1]) * t1;
-        const o0E = outer[i][0] + (outer[j][0] - outer[i][0]) * t0;
-        const o0N = outer[i][1] + (outer[j][1] - outer[i][1]) * t0;
-        const o1E = outer[i][0] + (outer[j][0] - outer[i][0]) * t1;
-        const o1N = outer[i][1] + (outer[j][1] - outer[i][1]) * t1;
-
-        const y0 = lotTerrain.heightAt(i0E, i0N);
-        const y1 = lotTerrain.heightAt(i1E, i1N);
-        const top0 = y0 + terrain.parkingLift + 0.11, top1 = y1 + terrain.parkingLift + 0.11;
-        const bot0 = y0 - 0.15, bot1 = y1 - 0.15;
-
-        buckets.trim.quad([i0E, top0, -i0N], [o0E, top0, -o0N], [o1E, top1, -o1N], [i1E, top1, -i1N], curbCol);
-        buckets.trim.quad([i1E, bot1, -i1N], [i0E, bot0, -i0N], [i0E, top0, -i0N], [i1E, top1, -i1N], curbCol);
-        buckets.trim.quad([o0E, bot0, -o0N], [o1E, bot1, -o1N], [o1E, top1, -o1N], [o0E, top0, -o0N], curbCol);
-      });
 
       // 90° perpendicular stall lines strictly inside curbed edges >= 18 m (6 m corner margin keeps turning lanes clear)
       if (len >= 18) {
@@ -1729,6 +1635,7 @@ function buildTerminusGrass(
 // ---------- Entry Point ----------
 
 export interface TerminusLandmarkResult {
+  obstacles: Obstacle[];
   group: THREE.Group;
   handledIds: Set<string>;
   handledParkingIds: Set<string>;
@@ -1747,18 +1654,19 @@ export function buildTerminusLandmarks(
 
   const handledIds = new Set<string>([...CANOPY_IDS, AVRIL_ID]);
   const handledParkingIds = new Set<string>(TERMINUS_PARKING_IDS);
+  const obstacles: Obstacle[] = [];
 
   const buckets = makeBuckets();
 
   // 1. Concrete boarding platforms beneath all 4 bus bay clusters
-  buildBoardingPlatforms(buckets, terrain);
+  buildBoardingPlatforms(buckets, terrain, pavement);
 
   // 2. All 7 Bus Terminus canopies + AVRIL research lab
   for (const b of world.buildings) {
     if (CANOPY_IDS.has(b.id)) {
       buildBusCanopy(b, buckets, terrain);
     } else if (b.id === AVRIL_ID) {
-      buildAVRIL(b, buckets, terrain);
+      obstacles.push(buildAVRIL(b, buckets, terrain, pavement));
     }
   }
 
@@ -1924,5 +1832,5 @@ export function buildTerminusLandmarks(
   const grass = buildTerminusGrass(nearBuildings, nearLots, pavement, terrain, railways);
   if (grass) group.add(grass);
 
-  return { group, handledIds, handledParkingIds };
+  return { group, handledIds, handledParkingIds, obstacles };
 }

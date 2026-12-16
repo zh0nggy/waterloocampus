@@ -1,9 +1,10 @@
+import { districtLot } from "../districtPaving";
 import { residences, type ResidenceFrontage } from "../a01Access";
 import type { Obstacle } from "../collision";
 import { onA01Approach } from "./a01Frontages";
 import * as THREE from "three";
 import type { Building, Entrance, ParkingLot, Path, Vec2, WorldData } from "@wc/shared";
-import { forEachCurbRun, isAnyRoad, isWalkway, MASK_ALL_PATHS, MASK_ANY_ROAD, type PavementIndex } from "../pavement";
+import { forEachCurbRun, isAnyRoad, isWalkway, pathHalfWidth, MASK_ALL_PATHS, MASK_ANY_ROAD, type PavementIndex } from "../pavement";
 import { Terrain } from "../terrain";
 import { forEachConformalTri } from "../conformal";
 
@@ -41,17 +42,15 @@ const COURT_BALCONIES: Record<string, Vec2[]> = {
 
 // Google satellite and October 2020 Street View. These are paved service courts, not parking stalls.
 // Use the same outlines for surface rendering and vegetation exclusions.
-const SERVICE_APRONS: Vec2[][] = [
+export const SERVICE_APRONS: Vec2[][] = [
   // CMH receiving court, Ui4XWFSWz3VkU7vsdcC4zg
-  [[594,-67],[601,-70],[609,-70],[616,-64],[620,-53],[616,-46],[611,-42],[606,-45],[598,-57]],
+  // Follow the two sidewalk centrelines back from the crossing. The
+  // concrete owns the shared edge on either side of the turning space.
+  [[597.66,-64.22],[615.16,-69.45],[615.16,-59.24],[615.29,-52.59],[614.41,-50.55],[608.47,-50.55]],
   // CMH loading lane between the brick podium and Eby, zoEFVN-_kgKbt_5FC5Pa7A
   [[566,25],[575,13],[594,-9],[598,-6],[577,21],[571,27]],
-  // Wellesley west entrance, rjFJlgyNYaMUhbpgCBGdsA
-  [[530,118],[536,110],[547,110],[554,121],[550,125],[539,120]],
-  // Beck south entrance, HH0N88qq3tKUQGG3USmFHA
-  [[662,6],[668,12],[684,24],[689,17],[674,1]],
 ];
-const CMH_PLAZA: Vec2[] = [
+export const CMH_PLAZA: Vec2[] = [
   [528.55, -14.35], [552.9, -33.86], [564.15, -19.81], [539.8, -0.31],
 ];
 
@@ -1357,9 +1356,6 @@ function buildCMH(
   const vTerraceOut = -4.25;
   const uTerraceOut = -2.75;
 
-  // Wrap the outer plaza to grade without a slab edge at the kerb.
-  addDrapedCap(buckets.trim, CMH_PLAZA, terrain, (terrain.isFlat ? 0 : 0.11) + 0.07 - datumY, plazaCol);
-
   // B. Upper Concrete Terrace Landing tucked cleanly into CMH's corner recess
   boxUV(buckets.trim, uTerraceOut, 8.3, vTerraceOut, 3.2, foundationDrop, doorY + 0.04, stepCol, plazaCol);
 
@@ -2139,7 +2135,7 @@ function buildUWPParking(
 
     // 1. Priority-1 terrain-draped asphalt surface + clipped terrain-hugging perimeter curb (zero cliffs!)
     addDrapedCap(buckets.asphalt, ring, lotTerrain, LOT_OFFSET, asphaltCol, holes, 2.6);
-    addClippedLotCurb(buckets.trim, ring, lot.id, LOT_OFFSET, pavement, lotTerrain, terrain, curbCol);
+    if (!districtLot(lot)) addClippedLotCurb(buckets.trim, ring, lot.id, LOT_OFFSET, pavement, lotTerrain, terrain, curbCol);
 
     const commons = lot.id === "uwp-commons";
     const stripeCol = commons || lot.id === "w145079005" || li % 3 === 0 ? whiteLine : yellowLine;
@@ -2340,7 +2336,7 @@ function buildUWPParking(
 // ---------- 6. UWP Courtyards: Trees, Lamp Posts, Benches ----------
 
 function buildUWPProps(
-  uwpBuildings: Building[],
+  vestibules: Obstacle[],
   nearBuildings: Building[],
   nearPaths: Path[],
   uwpLots: ParkingLot[],
@@ -2350,7 +2346,9 @@ function buildUWPProps(
   const rand = rng(772026);
   const bury = terrain.isFlat ? 0 : 0.30;
 
+  const lobbies = vestibules.map(v => v.footprint);
   const isClear = (e: number, n: number, bldgClear: number, pathClear: number, lotClear = 2.0): boolean => {
+    if (lobbies.some(ring => pointInRing(e, n, ring) || distToRing(e, n, ring) < bldgClear)) return false;
     if (SERVICE_APRONS.some(ring => pointInRing(e, n, ring) || distToRing(e, n, ring) < 0.5)) return false;
     for (const b of nearBuildings) {
       if (pointInRing(e, n, b.footprint) || distToRing(e, n, b.footprint) < bldgClear) return false;
@@ -2359,7 +2357,8 @@ function buildUWPProps(
       if (pointInRing(e, n, lot.footprint) || distToRing(e, n, lot.footprint) < lotClear) return false;
     }
     for (const p of nearPaths) {
-      const clear = p.kind === "arterial" ? pathClear + 6.8 : p.kind === "road" ? pathClear + 4.5 : p.kind === "service" ? pathClear + 3.0 : pathClear;
+      const clear = isAnyRoad(p.kind) ? pathHalfWidth(p) + pathClear + 0.5
+        : Math.max(pathClear, pathHalfWidth(p) + 0.6);
       if (distToPolyline(e, n, p.points) < clear) return false;
     }
     return true;
@@ -2377,13 +2376,14 @@ function buildUWPProps(
   const poplarGreen = new THREE.Color(0x4a6f3a);
 
   /** Find a clear spot within 3 m of a surveyed tree (photo projection error is ~1-2 m), or null. */
-  const settle = (e: number, n: number): Vec2 | null => {
-    if (isClear(e, n, 1.2, 0.6, 0.6)) return [e, n];
+  const trees: Vec2[] = [];
+  const settle = (e: number, n: number, clearance: number): Vec2 | null => {
+    if (isClear(e, n, 1.2, clearance, 0.9)) return [e, n];
     for (const r of [0.75, 1.5, 2.25, 3.0]) {
       for (let k = 0; k < 12; k++) {
         const a = (k / 12) * Math.PI * 2;
         const pe = e + Math.cos(a) * r, pn = n + Math.sin(a) * r;
-        if (isClear(pe, pn, 1.2, 0.6, 0.6)) return [pe, pn];
+        if (isClear(pe, pn, 1.2, clearance, 0.9)) return [pe, pn];
       }
     }
     return null;
@@ -2392,8 +2392,9 @@ function buildUWPProps(
   const vary = (c: THREE.Color) => c.clone().offsetHSL((rand() - 0.5) * 0.03, 0, (rand() - 0.5) * 0.07);
 
   for (const t of UWP_TREES) {
-    const spot = settle(t.e, t.n);
+    const spot = settle(t.e, t.n, t.kind === "spruce" ? t.h * 0.26 + 1.6 : 2.6);
     if (!spot) continue;
+    trees.push(spot);
     const [e, n] = spot;
     const gy = terrain.heightAt(e, n);
     const H = t.h;
@@ -2483,7 +2484,8 @@ function buildUWPProps(
       const lx = midE + nE * 2.4 * side, ly = midN + nN * 2.4 * side;
       const nearCmhEntry = Math.hypot(lx - 540.7, ly - -12.3) < 14.0;
 
-      if (!nearCmhEntry && placedLamps.every(([e, n]) => Math.hypot(e - lx, n - ly) > 24) && isClear(lx, ly, 3.8, 2.2, 1.4)) {
+      if (!nearCmhEntry && trees.every(([e, n]) => Math.hypot(e - lx, n - ly) > 1.8) &&
+          placedLamps.every(([e, n]) => Math.hypot(e - lx, n - ly) > 24) && isClear(lx, ly, 3.8, 2.2, 1.4)) {
         placedLamps.push([lx, ly]);
         const gy = terrain.heightAt(lx, ly);
         // Orient arm directly toward the nearest road (or walkway if deep in a courtyard)
@@ -2498,7 +2500,8 @@ function buildUWPProps(
       if (p.kind === "footway") {
         const bx = midE - nE * 2.4 * side, by = midN - nN * 2.4 * side;
         const benchNearCmh = Math.hypot(bx - 540.7, by - -12.3) < 15.0;
-        if (!benchNearCmh && placedBenches.every(([e, n]) => Math.hypot(e - bx, n - by) > 32) && isClear(bx, by, 3.8, 2.2, 2.0)) {
+        if (!benchNearCmh && [...trees, ...placedLamps].every(([e, n]) => Math.hypot(e - bx, n - by) > 1.8) &&
+            placedBenches.every(([e, n]) => Math.hypot(e - bx, n - by) > 32) && isClear(bx, by, 3.8, 2.2, 2.0)) {
           placedBenches.push([bx, by]);
           const gy = terrain.heightAt(bx, by);
           buckets.trim.wallBox(bx, by, tE, tN, gy + 0.42, gy + 0.50, 0.85, -0.24, 0.24, woodCol);
@@ -2847,11 +2850,8 @@ export function buildUWPLandmarks(
   }
 
   // Just above the service lane and below the sidewalk and lot surfaces.
-  for (const ring of SERVICE_APRONS) {
-    addDrapedCap(buckets.asphalt, ring, terrain, (terrain.isFlat ? 0 : 0.11) + 0.031, new THREE.Color(0x737579));
-  }
   buildUWPParking(uwpLots, nearBuildings, nearPaths, pavement, terrain, buckets);
-  buildUWPProps([...byId.values()], nearBuildings, nearPaths, uwpLots, terrain, buckets);
+  buildUWPProps(vestibules, nearBuildings, nearPaths, uwpLots, terrain, buckets);
 
   const group = new THREE.Group();
   group.name = "uwp-dorms-district";

@@ -1,6 +1,8 @@
+import { diningDoors, diningFront } from "../a02Access";
+import { addLotSurface } from "./lotSurface";
 import * as THREE from "three";
 import type { Building, ParkingLot, Path, Vec2, WorldData } from "@wc/shared";
-import { forEachCurbRun, isAnyRoad, isWalkway, MASK_ALL_PATHS, MASK_ANY_ROAD, type PavementIndex } from "../pavement";
+import { isAnyRoad, isWalkway, MASK_ALL_PATHS, type PavementIndex } from "../pavement";
 import { Terrain } from "../terrain";
 
 // University Shops Plaza (170 University Ave W) + 158 University Ave W corner strip OSM building IDs
@@ -326,7 +328,7 @@ class Accum {
   }
 }
 
-interface PlazaBuckets {
+interface PlazaMeshes {
   brick: Accum;    // Vertical-grooved brown-red brick & terracotta rear masonry
   siding: Accum;   // Horizontal clapboard fascia siding (beige-tan, charcoal, taupe, white)
   panel: Accum;    // Smooth cream stucco (158 Univ Ave), corrugated metal (Rooster's S), stone base
@@ -340,9 +342,13 @@ interface PlazaBuckets {
   glow: Accum;     // Warm lamppost lamps & headlights
 }
 
+interface PlazaBuckets extends PlazaMeshes {
+  concretePads: Vec2[][];
+}
+
 function setBucketsYOffset(buckets: PlazaBuckets, yOffset: number): void {
-  for (const key of Object.keys(buckets) as (keyof PlazaBuckets)[]) {
-    buckets[key].yOffset = yOffset;
+  for (const batch of Object.values(buckets)) {
+    if (batch instanceof Accum) batch.yOffset = yOffset;
   }
 }
 
@@ -701,6 +707,7 @@ function addStorefrontEdge(
     hasColumns?: boolean;
     hasConcreteApron?: boolean;
     hasPlanters?: boolean;
+    entrances?: Vec2[];
     terrain: Terrain;
     datumY: number;
     foundationDrop: number;
@@ -715,7 +722,6 @@ function addStorefrontEdge(
   const glassCol = opts.glassCol ?? new THREE.Color(0x7393ab);
   const kickCol = new THREE.Color(0x4b4844);
   const soffitCol = new THREE.Color(0xc4b9a6);
-  const concreteCol = new THREE.Color(0xd2cdc3);
   const dOut = opts.arcadeDepth;
 
   // 1. Projecting horizontal-siding fascia band & ceiling soffit
@@ -753,6 +759,7 @@ function addStorefrontEdge(
   const bayW = len / bayCount;
   const glassTop = Math.min(opts.fasciaBotY - 0.08, 2.55);
 
+  const entrances: Vec2[] = [];
   for (let b = 0; b < bayCount; b++) {
     const sMid = -len * 0.5 + (b + 0.5) * bayW;
     const be = midE + sMid * tE, bn = midN + sMid * tN;
@@ -782,11 +789,19 @@ function addStorefrontEdge(
     if (transomY > sillY + 0.5) {
       buckets.trim.wallRelief(be, bn, tE, tN, transomY - 0.034, transomY + 0.034, usableW * 0.5 - 0.04, 0.09, 0.14, frameCol);
     }
-    // Entrance glass door handle bar on the right-of-center pane
-    const doorS = usableW * 0.22;
+    // Full-height entrance pane interrupts the display-window kick plate.
+    // Leave the centre of the arcade bay free for its supporting column.
+    const doorS = Math.min(usableW * 0.25, usableW * 0.5 - 0.59);
+    entrances.push([be + doorS * tE, bn + doorS * tN]);
+  }
+  for (const [de, dn] of opts.entrances ?? entrances) {
+    const sill = opts.terrain.heightAt(de + 0.18 * tN, dn - 0.18 * tE) - opts.datumY + opts.terrain.parkingLift;
+    const transomY = Math.min(glassTop - 0.25, sill + 2.08);
+    buckets.trim.wallRelief(de, dn, tE, tN, sill - 0.1, transomY, 0.57, 0.12, 0.17, frameCol);
+    buckets.glass.wallRelief(de, dn, tE, tN, sill + 0.08, transomY - 0.05, 0.5, 0.17, 0.19, glassCol);
     buckets.trim.wallRelief(
-      be + doorS * tE, bn + doorS * tN, tE, tN,
-      gY + 0.92, gY + 1.18, 0.028, 0.11, 0.17,
+      de + 0.38 * tE, dn + 0.38 * tN, tE, tN,
+      sill + 0.86, sill + 1.24, 0.028, 0.19, 0.24,
       new THREE.Color(0xe4e8ee),
     );
   }
@@ -816,25 +831,10 @@ function addStorefrontEdge(
   }
 
   if (opts.hasConcreteApron && dOut > 0.6) {
-    // Concrete arcade sidewalk apron reaching cleanly from wall out past columns to meet the parking curb!
-    const segs = Math.max(2, Math.ceil(len / 2.5));
-    const nE = tN, nN = -tE;
-    const apronW = dOut + 2.45;
-    const yOff = opts.terrain.isFlat ? 0.065 : 0.185;
-    for (let k = 0; k < segs; k++) {
-      const s0 = -len * 0.5 + (k / segs) * len;
-      const s1 = -len * 0.5 + ((k + 1) / segs) * len;
-      const aE = midE + s0 * tE, aN = midN + s0 * tN;
-      const bE = midE + s1 * tE, bN = midN + s1 * tN;
-      const cE = bE + apronW * nE, cN = bN + apronW * nN;
-      const dE = aE + apronW * nE, dN = aN + apronW * nN;
-      const ya = (opts.terrain.isFlat ? 0 : opts.terrain.heightAt(aE, aN) - opts.datumY) + yOff;
-      const yb = (opts.terrain.isFlat ? 0 : opts.terrain.heightAt(bE, bN) - opts.datumY) + yOff;
-      const yc = (opts.terrain.isFlat ? 0 : opts.terrain.heightAt(cE, cN) - opts.datumY) + yOff;
-      const yd = (opts.terrain.isFlat ? 0 : opts.terrain.heightAt(dE, dN) - opts.datumY) + yOff;
-      buckets.trim.upQuad([aE, ya, -aN], [bE, yb, -bN], [cE, yc, -cN], [dE, yd, -dN], concreteCol);
-      buckets.trim.quad([dE, yd - 0.24, -dN], [cE, yc - 0.24, -cN], [cE, yc, -cN], [dE, yd, -dN], concreteCol.clone().multiplyScalar(0.84));
-    }
+    const depth = dOut + 2.45;
+    buckets.concretePads.push([
+      [x1, y1n], [x2, y2n], [x2 + depth * tN, y2n - depth * tE], [x1 + depth * tN, y1n - depth * tE],
+    ]);
   }
 }
 
@@ -914,70 +914,6 @@ function addRooftopEquipment(
       buckets.trim.prism(pe, pn, roofY - 0.1, roofY + 0.95, 0.32, 0.28, 7, ventCol, true);
       buckets.trim.prism(pe, pn, roofY + 0.95, roofY + 1.18, 0.44, 0.12, 7, ventCol, true);
     }
-  }
-}
-
-/** Drape a triangulated polygon cleanly onto graded terrain (depth limit 12 so every triangle hits maxEdge). */
-function addDrapedCap(
-  acc: Accum,
-  ring: Vec2[],
-  terrain: Terrain,
-  yOff: number,
-  col: THREE.Color,
-  holes: Vec2[][] = [],
-  maxEdge = 2.6,
-): void {
-  if (terrain.isFlat) {
-    addFlatCap(acc, ring, yOff, col, holes);
-    return;
-  }
-  const contour = ring.map(([x, ny]) => new THREE.Vector2(x, ny));
-  const holeVecs = holes.map((h) => h.map(([x, ny]) => new THREE.Vector2(x, ny)));
-  const faces = THREE.ShapeUtils.triangulateShape(contour, holeVecs);
-  const pts: Vec2[] = [...ring];
-  for (const h of holes) pts.push(...h);
-
-  const emitTri = (a: Vec2, b: Vec2, c: Vec2, depth: number): void => {
-    const ab = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    const bc = Math.hypot(c[0] - b[0], c[1] - b[1]);
-    const ca = Math.hypot(a[0] - c[0], a[1] - c[1]);
-    if (depth < 12 && Math.max(ab, bc, ca) > maxEdge) {
-      if (ab >= bc && ab >= ca) {
-        const m: Vec2 = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
-        emitTri(a, m, c, depth + 1);
-        emitTri(m, b, c, depth + 1);
-      } else if (bc >= ab && bc >= ca) {
-        const m: Vec2 = [(b[0] + c[0]) * 0.5, (b[1] + c[1]) * 0.5];
-        emitTri(a, b, m, depth + 1);
-        emitTri(a, m, c, depth + 1);
-      } else {
-        const m: Vec2 = [(c[0] + a[0]) * 0.5, (c[1] + a[1]) * 0.5];
-        emitTri(a, b, m, depth + 1);
-        emitTri(m, b, c, depth + 1);
-      }
-      return;
-    }
-    const ya = terrain.heightAt(a[0], a[1]) + yOff;
-    const yb = terrain.heightAt(b[0], b[1]) + yOff;
-    const yc = terrain.heightAt(c[0], c[1]) + yOff;
-    const mx = (a[0] + b[0] + c[0]) / 3;
-    const my = (a[1] + b[1] + c[1]) / 3;
-    const ym = terrain.heightAt(mx, my) + yOff + 0.014;
-    const va: [number, number, number] = [a[0], ya, -a[1]];
-    const vb: [number, number, number] = [b[0], yb, -b[1]];
-    const vc: [number, number, number] = [c[0], yc, -c[1]];
-    if (ym > (ya + yb + yc) / 3 + 0.005) {
-      const vm: [number, number, number] = [mx, ym, -my];
-      acc.tri(va, vb, vm, col, [a[0] / 8, a[1] / 8], [b[0] / 8, b[1] / 8], [mx / 8, my / 8]);
-      acc.tri(vb, vc, vm, col, [b[0] / 8, b[1] / 8], [c[0] / 8, c[1] / 8], [mx / 8, my / 8]);
-      acc.tri(vc, va, vm, col, [c[0] / 8, c[1] / 8], [a[0] / 8, a[1] / 8], [mx / 8, my / 8]);
-    } else {
-      acc.tri(va, vb, vc, col, [a[0] / 8, a[1] / 8], [b[0] / 8, b[1] / 8], [c[0] / 8, c[1] / 8]);
-    }
-  };
-
-  for (const [ia, ib, ic] of faces) {
-    emitTri(pts[ia], pts[ib], pts[ic], 0);
   }
 }
 
@@ -1194,7 +1130,21 @@ function buildWestPad(b: Building | undefined, buckets: PlazaBuckets, terrain: T
   addMansardHipRoof(buckets.roof, ring, eaveY, peakY, 0.55, 5.2, COL_SHINGLE, COL_ROOF_DECK);
   addRooftopEquipment(buckets, ring, peakY, 39606053, 4);
 
-  const [cx, cy] = centroid(ring);
+  // Clipped patio, with a clear opening to the drive between railing runs.
+  const outer: Vec2[] = [[316.3, 174.07], [319.09, 182.68]];
+  buckets.concretePads.push([diningFront[0], ...outer, diningFront[1]]);
+  for (const [a, b] of [[diningFront[0], outer[0]], [outer[0], [318.05, 179.47]], [outer[1], diningFront[1]]]) {
+    const dx = b[0] - a[0], dy = b[1] - a[1], length = Math.hypot(dx, dy);
+    const count = Math.ceil(length / 2);
+    const level = (e: number, n: number) => terrain.heightAt(e, n) + terrain.parkingLift - datumY;
+    for (let k = 0; k <= count; k++) {
+      const e = a[0] + dx * k / count, n = a[1] + dy * k / count, y = level(e, n);
+      buckets.trim.prism(e, n, y - 0.1, y + 1.06, 0.05, 0.05, 8, COL_DARK_COL, true);
+      if (k === count) continue;
+      const x = e + dx / (2 * count), z = n + dy / (2 * count), h = level(x, z);
+      buckets.trim.wallBox(x, z, dx / length, dy / length, h + 0.96, h + 1.04, length / (2 * count), -0.04, 0.04, COL_DARK_COL);
+    }
+  }
 
   for (let i = 0; i < ring.length; i++) {
     const [x1, y1n] = ring[i], [x2, y2n] = ring[(i + 1) % ring.length];
@@ -1215,33 +1165,20 @@ function buildWestPad(b: Building | undefined, buckets: PlazaBuckets, terrain: T
         signBandCol: new THREE.Color(0x2c323a),
         hasColumns: false,
         hasConcreteApron: false,
+        entrances: x1 === diningFront[0][0] ? diningDoors : [],
         terrain,
         datumY,
         foundationDrop: drop,
       });
 
-      // Raised patio deck + black metal railing + dark round bollards along the SE/S edge (Photo 25)
-      if (len >= 8.0 && nE > 0.3 && nN < 0.0) {
-        const deckD = 3.2;
-        const dBase = sampleDoorGroundY(midE, midN, tE, tN, len * 0.4, terrain, datumY);
-        buckets.trim.wallBox(midE, midN, tE, tN, dBase - 0.35, dBase + 0.24, len * 0.48, 0.0, deckD, new THREE.Color(0xc5c0b6));
-        // Black metal top & bottom rails along front edge
-        buckets.trim.wallBox(midE, midN, tE, tN, dBase + 1.05, dBase + 1.12, len * 0.48, deckD - 0.06, deckD + 0.02, COL_DARK_COL);
-        buckets.trim.wallBox(midE, midN, tE, tN, dBase + 0.32, dBase + 0.38, len * 0.48, deckD - 0.06, deckD + 0.02, COL_DARK_COL);
-        const posts = Math.max(3, Math.round(len / 2.2));
-        for (let p = 0; p < posts; p++) {
-          const ps = -len * 0.46 + (p / (posts - 1)) * len * 0.92;
-          const pe = midE + ps * tE + (deckD - 0.04) * nE;
-          const pn = midN + ps * tN + (deckD - 0.04) * nN;
-          buckets.trim.prism(pe, pn, dBase + 0.20, dBase + 1.18, 0.11, 0.11, 8, COL_DARK_COL, true);
-        }
-      }
-
       // Prominent taller angled beige-siding entrance canopy on the main E front (Photos 24 & 25)
-      if (nE > 0.85 && midN > 178 && midN < 192) {
+      if (x1 === diningFront[0][0]) {
+        // Centre the projection on the two entrances.
+        const midE = (diningDoors[0][0] + diningDoors[1][0]) / 2;
+        const midN = (diningDoors[0][1] + diningDoors[1][1]) / 2;
         buckets.siding.wallRelief(midE, midN, tE, tN, 2.75, 5.05, Math.min(3.8, len * 0.48), 0, 1.95, COL_CREAM_SIDING);
         buckets.trim.wallRelief(midE, midN, tE, tN, 4.98, 5.14, Math.min(3.86, len * 0.49), 0, 2.02, COL_DARK_COL);
-        for (const s of [-2.8, 2.8]) {
+        for (const s of [-3.55, 3.55]) {
           const ce = midE + s * tE + 1.65 * nE, cn = midN + s * tN + 1.65 * nN;
           const gY = sampleDoorGroundY(ce, cn, tE, tN, 0.3, terrain, datumY);
           buckets.trim.prism(ce, cn, gY - 0.35, 2.82, 0.20, 0.20, 8, COL_DARK_COL, false);
@@ -1265,7 +1202,6 @@ function buildWestPad(b: Building | undefined, buckets: PlazaBuckets, terrain: T
       });
     }
   }
-  void cx; void cy;
   setBucketsYOffset(buckets, 0);
 }
 
@@ -1542,7 +1478,7 @@ function buildCenterSpine(
 
     for (let idx = 0; idx < parts.length; idx++) {
       if (idx === 12) continue; // Arcade overhang strip handled directly on south storefront edges
-      const ring = ensureCCW(parts[idx].footprint);
+      const ring = idx <= 2 ? eastPartRings[idx] : westPartRings[idx - 3];
       const stats = ringTerrainStats(ring, terrain);
       const isEastTall = idx <= 2;
       const datumY = terrain.isFlat ? 0 : Math.max(stats.maxY + 0.04, isEastTall ? spineEastDatum : spineWestDatum);
@@ -1594,6 +1530,7 @@ function buildCenterSpine(
           fAcc.v(x1, eaveY, -y1n, nx, 0, nz, 0, fv, fCol.r, fCol.g, fCol.b);
         }
 
+        if (partyTest(x1, y1n, x2, y2n)) continue;
         if (isSouthFront && len >= 3.5) {
           // South arcade storefronts (Photo 17: Nuri Village, Dental Clinic, D Spot Desserts!)
           if (idx === 2) {
@@ -1915,6 +1852,10 @@ function build158CornerStrip(
       const isEastPhillip = isEastTower && nE > 0.70; // NE facing Phillip St
 
       if (isFrontUniv || isRearLot || isEastPhillip) {
+        // Both rows of doors share a continuous walk around the Phillip corner.
+        const depth = isRearLot ? 3.4 : 4.1;
+        buckets.concretePads.push([[x1, y1n], [x2, y2n],
+          [x2 + depth * nE, y2n + depth * nN], [x1 + depth * nE, y1n + depth * nN]]);
         // Storefronts on BOTH SE (University Ave) AND NW (parking lot w39606000) sides — glass proud of frame!
         const gY = sampleDoorGroundY(midE, midN, tE, tN, len * 0.4, terrain, datumY);
         const hw = Math.max(1.6, len * 0.44);
@@ -1928,6 +1869,14 @@ function build158CornerStrip(
         }
         // Horizontal transom
         buckets.trim.wallRelief(midE, midN, tE, tN, gY + 2.12, gY + 2.18, hw - 0.05, 0.10, 0.15, new THREE.Color(0x2c2f34));
+        if (isFrontUniv || isRearLot) {
+          const shift = isFrontUniv ? (isWest ? 1.65 : 1.05) : (isWest ? 1.85 : isEastTower ? 1.65 : 0);
+          const de = midE + shift * tE, dn = midN + shift * tN;
+          const sill = terrain.heightAt(de, dn) + terrain.parkingLift - datumY;
+          buckets.trim.wallRelief(de, dn, tE, tN, sill - 0.08, sill + 2.15, 0.66, 0.14, 0.19, COL_DARK_COL);
+          buckets.glass.wallRelief(de, dn, tE, tN, sill + 0.07, sill + 2.06, 0.59, 0.19, 0.22, new THREE.Color(0x598097));
+          buckets.trim.wallRelief(de + 0.46 * tE, dn + 0.46 * tN, tE, tN, sill + 0.85, sill + 1.24, 0.03, 0.22, 0.28, COL_SILVER_METAL);
+        }
         // Clean dark architectural fascia band above storefront (SE University Ave side)
         if (isFrontUniv && !isEastTower) {
           buckets.trim.wallRelief(midE, midN, tE, tN, 3.05, 3.68, hw, 0, 0.08, new THREE.Color(0x26292e));
@@ -1965,7 +1914,7 @@ function addParkedCar(
   terrain: Terrain,
   lotOffset: number,
 ): void {
-  const carBuckets = [buckets.asphalt, buckets.car, buckets.trim, buckets.glass, buckets.glow];
+  const carBuckets = [buckets.car, buckets.trim, buckets.glass, buckets.glow];
   const starts = carBuckets.map((b) => b.pos.length);
 
   const tE = -fN, tN = fE;
@@ -1984,7 +1933,7 @@ function addParkedCar(
   const headLight = new THREE.Color(0xf7f5e8);
   const tailLight = new THREE.Color(0xc8322c);
 
-  buckets.asphalt.wallBox(e, n, tE, tN, 0.005, 0.011, halfW + 0.08, -(halfL + 0.08), halfL + 0.08, new THREE.Color(0x3a3c40));
+  buckets.trim.wallBox(e, n, tE, tN, 0.005, 0.011, halfW + 0.08, -(halfL + 0.08), halfL + 0.08, new THREE.Color(0x3a3c40));
   buckets.car.wallBox(e, n, tE, tN, chassisY0, beltY, halfW, -halfL, halfL, bodyCol, roofCol);
   buckets.trim.wallBox(e, n, tE, tN, chassisY0 - 0.04, chassisY0 + 0.20, halfW + 0.02, halfL - 0.14, halfL + 0.04, bumperCol);
   buckets.trim.wallBox(e, n, tE, tN, chassisY0 - 0.04, chassisY0 + 0.20, halfW + 0.02, -(halfL + 0.04), -(halfL - 0.14), bumperCol);
@@ -2031,53 +1980,6 @@ function addParkedCar(
   }
 }
 
-function addClippedLotCurb(
-  acc: Accum,
-  ring: Vec2[],
-  lotId: string,
-  lotOffset: number,
-  pavement: PavementIndex,
-  terrain: Terrain,
-  col: THREE.Color,
-): void {
-  const topCol = col.clone().multiplyScalar(1.07);
-  const sideCol = col.clone().multiplyScalar(0.84);
-  const curbTopOff = lotOffset + 0.11;
-  const curbW = 0.22;
-  const n = ring.length;
-  const outer = offsetRing(ring, curbW);
-
-  const pushMiterCurb = (i0: Vec2, o0: Vec2, i1: Vec2, o1: Vec2) => {
-    const gi0 = terrain.heightAt(i0[0], i0[1]);
-    const gi1 = terrain.heightAt(i1[0], i1[1]);
-    const go0 = terrain.heightAt(o0[0], o0[1]);
-    const go1 = terrain.heightAt(o1[0], o1[1]);
-    const topI0 = gi0 + curbTopOff, topI1 = gi1 + curbTopOff;
-    const topO0 = go0 + curbTopOff, topO1 = go1 + curbTopOff;
-    const botI0 = terrain.isFlat ? 0 : gi0 - 0.30;
-    const botI1 = terrain.isFlat ? 0 : gi1 - 0.30;
-    const botO0 = terrain.isFlat ? 0 : go0 - 0.30;
-    const botO1 = terrain.isFlat ? 0 : go1 - 0.30;
-
-    acc.quad([i0[0], topI0, -i0[1]], [o0[0], topO0, -o0[1]], [o1[0], topO1, -o1[1]], [i1[0], topI1, -i1[1]], topCol);
-    acc.quad([o0[0], botO0, -o0[1]], [o1[0], botO1, -o1[1]], [o1[0], topO1, -o1[1]], [o0[0], topO0, -o0[1]], sideCol);
-    acc.quad([i1[0], botI1, -i1[1]], [i0[0], botI0, -i0[1]], [i0[0], topI0, -i0[1]], [i1[0], topI1, -i1[1]], sideCol);
-  };
-
-  for (let i = 0; i < n; i++) {
-    const j = (i + 1) % n;
-    const ri0 = ring[i], ri1 = ring[j];
-    const ro0 = outer[i], ro1 = outer[j];
-    const len = Math.hypot(ri1[0] - ri0[0], ri1[1] - ri0[1]);
-    if (len < 0.18) continue;
-
-    const lerpPt = (a: Vec2, b: Vec2, t: number): Vec2 => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-    forEachCurbRun(ri0, ro0, ri1, ro1, len, 2.1,
-      (_, cx, cn) => pavement.inParking(cx, cn, lotId) || pavement.inPathMask(cx, cn, MASK_ANY_ROAD, 0.05),
-      (t0, t1) => pushMiterCurb(lerpPt(ri0, ri1, t0), lerpPt(ro0, ro1, t0), lerpPt(ri0, ri1, t1), lerpPt(ro0, ro1, t1)));
-  }
-}
-
 function buildPlazaParking(
   plazaLots: ParkingLot[],
   nearBuildings: Building[],
@@ -2089,7 +1991,6 @@ function buildPlazaParking(
   const rand = rng(1702026);
   const LOT_OFFSET = terrain.parkingLift;
   const asphaltCol = new THREE.Color(0x66696e);
-  const curbCol = new THREE.Color(0xcfcbc2);
   const yellowLine = new THREE.Color(0xe5c349); // Street View confirms YELLOW stall lines throughout the Plaza!
   const blueBay = new THREE.Color(0x2f74c0);
   const stopCol = new THREE.Color(0xd0ccc3);
@@ -2112,8 +2013,7 @@ function buildPlazaParking(
     const ring = ensureCCW(lot.footprint);
     const holes = lot.holes ?? [];
 
-    addDrapedCap(buckets.asphalt, ring, terrain, LOT_OFFSET, asphaltCol, holes, 2.6);
-    addClippedLotCurb(buckets.trim, ring, lot.id, LOT_OFFSET, pavement, terrain, curbCol);
+    addLotSurface(buckets.asphalt, lot, terrain, asphaltCol);
 
     const placedStalls: { x: number; y: number; inE: number; inN: number }[] = [];
     const parkedCars: Vec2[] = [];
@@ -2727,6 +2627,7 @@ export function buildPlazaLandmarks(
   const plazaLots = parking.filter((lot) => PLAZA_PARKING_IDS.has(lot.id));
 
   const buckets: PlazaBuckets = {
+    concretePads: pavement.concretePads,
     brick: new Accum(),
     siding: new Accum(),
     panel: new Accum(),
@@ -2754,7 +2655,7 @@ export function buildPlazaLandmarks(
   const group = new THREE.Group();
   group.name = "university-shops-plaza-district";
 
-  const mats: Record<keyof PlazaBuckets, THREE.Material> = {
+  const mats: Record<keyof PlazaMeshes, THREE.Material> = {
     brick: new THREE.MeshStandardMaterial({
       map: createVerticalScoredBrickTexture(maxAnisotropy),
       roughness: 0.92,
@@ -2822,7 +2723,7 @@ export function buildPlazaLandmarks(
     }),
   };
 
-  for (const key of Object.keys(buckets) as (keyof PlazaBuckets)[]) {
+  for (const key of Object.keys(mats) as (keyof PlazaMeshes)[]) {
     const geo = buckets[key].toGeometry();
     if (!geo) continue;
     const mesh = new THREE.Mesh(geo, mats[key]);

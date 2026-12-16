@@ -19,9 +19,11 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import * as THREE from "three";
 import type { Vec2, WorldData } from "@wc/shared";
-import { adjustParkingLotsForSidewalks, connectParkingLotsToRoads } from "../client/src/pavement";
-import { A01_GUARD, A01_POLY, Terrain } from "../client/src/terrain";
-import { withA01Access } from "../client/src/a01Access";
+import { adjustParkingLotsForSidewalks, connectParkingLotsToRoads, pathHalfWidth } from "../client/src/pavement";
+import { A01_GUARD, A01_POLY, A02_POLY, Terrain } from "../client/src/terrain";
+import { withA02Access, e5Point, e6Doors, e7Court } from "../client/src/a02Access";
+import { tprToEN } from "../client/src/transitPlaza";
+import { residences, withA01Access } from "../client/src/a01Access";
 import { buildScene } from "../client/src/world";
 import { FootprintCollider, type Obstacle } from "../client/src/collision";
 import { Player } from "../client/src/player";
@@ -113,7 +115,46 @@ function checkExplorer(world: WorldData, terrain: Terrain, obstacles: Obstacle[]
   const collider = new FootprintCollider(world.buildings, terrain, world.entrances);
   collider.addObstacles(obstacles);
   const player = new Player(new THREE.PerspectiveCamera(), collider, terrain, new THREE.Scene());
-  const guide = new WalkGuide(player, new Walkways(world.paths, terrain, collider), () => {});
+  const walks = new Walkways(world.paths, terrain, collider);
+  const guide = new WalkGuide(player, walks, () => {});
+  const landing = e5Point(12.8, 0);
+  const west = e6Doors[0].pos;
+  for (const [e, n, x, y] of [
+    [202.87, 232.1, ...landing], [250.2, 201.17, ...landing],
+    [313.47, 294.05, west[0] - 1.15, west[1] - 0.60],
+    [377.6, 319.41, 350.8, 304.02], [256.08, 378.88, 280, 388.6],
+  ]) {
+    const end = walks.route(e, n, x, y)?.at(-1);
+    assert(end && Math.hypot(end.e - x, end.n - y) < 0.1, `A02: disconnected approach at ${x},${y}`);
+    assert(!collider.hit(x, y, 0.56, terrain.surfaceHeightAt(x, y)), `A02: blocked landing at ${x},${y}`);
+  }
+  for (const [e, n] of [[432.9, 198.81], [390.4, 181.1], [306, 282.7]]) {
+    assert(!collider.hit(e, n, 0.35, terrain.surfaceHeightAt(e, n)), `Blocked arcade or bridge at ${e},${n}`);
+  }
+  assert(collider.hit(274.2, 380.8, 0.35, terrain.surfaceHeightAt(274.2, 380.8)), "Missing test hut");
+  assert(!collider.hit(274.2, 384.41, 0.87, terrain.surfaceHeightAt(274.2, 384.41)), "Lab walk obstructed");
+  const toe = e5Point(-2, 0);
+  player.teleport(...toe, -Math.atan2(landing[0] - toe[0], landing[1] - toe[1]));
+  for (let i = 0; i < 240; i++) player.update(1 / 60, { forward: 1, sprint: true });
+  const top = terrain.surfaceHeightAt(...landing);
+  assert(Math.abs(top - terrain.surfaceHeightAt(...e5Point(-0.02, 0)) - 4.18) < 0.01, "Incorrect E5 stair rise");
+  assert(Math.abs(player.position.y - top) < 0.05 &&
+    Math.hypot(player.position.x - landing[0], -player.position.z - landing[1]) < 1.3, "E5 stair climb failed");
+  console.log("A02: E5 stairs, Engineering and lab approaches, bridge and plaza clearance passed.");
+  // A route may normally finish up to 32 m from a marker. For the UWP
+  // approaches it must reach the landing from the CMH sidewalk.
+  for (const [name, entry] of Object.entries(residences)) {
+    const [e, n] = entry.centre;
+    const route = walks.route(611.16, -42.99, e, n);
+    const last = route?.[route.length - 1];
+    assert(last && Math.hypot(last.e - e, last.n - n) < 0.1, `${name}: disconnected landing`);
+    assert(!collider.hit(e, n, 0.56, terrain.surfaceHeightAt(e, n)), `${name}: blocked landing`);
+    assert(collider.hit(...entry.door, 0.15, terrain.surfaceHeightAt(...entry.door)), `${name}: missing wall`);
+    const halfWidth = entry.depth ? 1.42 : 2.85;
+    const sill = [-1, -0.5, 0, 0.5, 1].map(t => terrain.surfaceHeightAt(...entry.point(t * halfWidth, 0.14)));
+    assert(Math.max(...sill) - Math.min(...sill) < 0.05, `${name}: uneven threshold`);
+  }
+  console.log("UWP residence routes, collision and thresholds passed.");
   const pos = player.position;
   const dt = 1 / 24;
   const start = destinations[0];
@@ -148,12 +189,169 @@ function checkExplorer(world: WorldData, terrain: Terrain, obstacles: Obstacle[]
   console.log(`Explorer: ${destinations.length} walks, jump and bike collision passed.`);
 }
 
+function checkTransport(scene: THREE.Scene, terrain: Terrain) {
+  const rail = scene.getObjectByName("rail-steel-tops") as THREE.Mesh;
+  const pavement = scene.getObjectByName("paths-surfaces") as THREE.Mesh;
+  const lot = scene.getObjectByName("plaza-asphalt") as THREE.Mesh;
+  assert(rail && pavement && lot, "Missing transport surfaces");
+  const ray = new THREE.Raycaster();
+  const hits = (mesh: THREE.Mesh, e: number, n: number) => {
+    ray.set(new THREE.Vector3(e, 50, -n), new THREE.Vector3(0, -1, 0));
+    return ray.intersectObject(mesh, false);
+  };
+  const positions = rail.geometry.getAttribute("position");
+  let grade = 0, low = Infinity, high = -Infinity;
+  for (let i = 0; i < positions.count; i += 3) {
+    // Skip the short edges across each head when measuring running grade.
+    const pts = [0, 1, 2].map(j => new THREE.Vector3().fromBufferAttribute(positions, i + j));
+    for (const [j, p] of pts.entries()) {
+      const q = pts[(j + 1) % 3];
+      const run = Math.hypot(q.x - p.x, q.z - p.z);
+      if (run > 0.2) grade = Math.max(grade, Math.abs(q.y - p.y) / run);
+      if (p.x > 132 && p.x < 178 && -p.z > 274 && -p.z < 312) {
+        low = Math.min(low, p.y);
+        high = Math.max(high, p.y);
+      }
+    }
+  }
+  assert(grade < 0.021 && high >= low && high - low < 0.02, "Uneven rail or platform grade");
+  // Scan across the south crossing. A duplicate freight survey adds a second
+  // pair here. A dropped rail or an elevated panel breaks the height check.
+  let bars = 0, onRail = false;
+  for (let i = -60; i <= 60; i++) {
+    const x = 168.8 + i * 0.016, n = 267.29 + i * 0.012;
+    const hit = hits(rail, x, n)[0];
+    if (hit) {
+      const gap = hit.point.y - terrain.surfaceHeightAt(x, n);
+      assert(gap >= 0 && gap < 0.02, "Station rail is buried or floating");
+      if (!onRail) bars++;
+    }
+    onRail = !!hit;
+  }
+  assert.equal(bars, 2, "Station crossing must have exactly one pair of rails");
+
+  const level = terrain.heightAt(...e7Court[0]);
+  for (const p of e7Court) assert(Math.abs(terrain.heightAt(...p) - level) < 0.001, "Uneven E7 forecourt");
+  const check = (e: number, n: number, hex: number) => {
+    const hit = hits(pavement, e, n)[0];
+    assert(hit?.face && Math.abs(hit.point.y - terrain.surfaceHeightAt(e, n)) < 0.005, `Surface mismatch at ${e},${n}`);
+    const colors = pavement.geometry.getAttribute("color");
+    const actual = new THREE.Color().fromBufferAttribute(colors, hit.face.a).getHex();
+    assert.equal(actual, hex, `Wrong paving at ${e},${n}`);
+  };
+  check(338.36, 248.8, 0x5c6168); // E6 loading door
+  check(257.3, 185.1, 0x5c6168); // E3 trail junction
+  check(322, 220.4, 0x5c6168); // E7 parallel trail
+  check(303, 221, 0xd9d5cb);
+  const markings = scene.getObjectByName("paths-markings") as THREE.Mesh;
+  const engineering = scene.getObjectByName("eng-asphalt") as THREE.Mesh;
+  const checkParking = (asphalt: THREE.Mesh, e: number, n: number) => {
+    const hit = hits(asphalt, e, n)[0];
+    assert(hit && Math.abs(hit.point.y - terrain.surfaceHeightAt(e, n)) < 0.005, `Missing lot at ${e},${n}`);
+    assert(!hits(pavement, e, n).length && !hits(markings, e, n).length, `Walk or stripe in lot at ${e},${n}`);
+  };
+  checkParking(lot, 405.1, 172.65);
+  checkParking(lot, 364.8, 237.95);
+  checkParking(lot, 377.67, 208.06);
+  checkParking(engineering, 380.4, 272.02);
+  checkParking(engineering, 373.13, 285.42);
+  check(381.2, 199.33, 0xd9d5cb);
+  assert(!hits(lot, 381.2, 199.33).length, "Lot cuts into the shop sidewalk");
+  const roof = scene.getObjectByName("terminus-roof") as THREE.Mesh;
+  check(...tprToEN(19.5, -15.8), 0x5c6168);
+  for (const u of [14, 19.5, 46, 76, 125, 144, 180, 205]) {
+    for (const v of [-13.5, -12.25, -11]) {
+      const point = tprToEN(u, v);
+      check(...point, 0x5d666c);
+      assert(!hits(roof, ...point).length, `Bus shelter over the cycleway at ${u},${v}`);
+    }
+  }
+  check(...e5Point(11.65, 17), 0xbcb9ae);
+  check(...e5Point(3.2, -3.65), 0xbcb9ae);
+  const curb = scene.getObjectByName("paths-curbs") as THREE.Mesh;
+  assert(!hits(curb, ...e5Point(11.55, 17)).length, "Stray curb below E5 ramp");
+  console.log(`Rail grade at most ${(100 * grade).toFixed(2)}%, station crossing and A02 material checks passed.`);
+}
+
+// Probe the finished triangles, including seams between separately batched
+// lots and roads. An elevation check alone misses a missing triangle entirely.
+function districtProbes(world: WorldData, terrain: Terrain) {
+  type Probe = { e: number; n: number; h: number; top: number; a02: boolean; cmhWalk: boolean; eastWalk: boolean };
+  // The last few metres of three sidewalks reach the centre of a drive or lot.
+  const mouths = [[264.4, 363.34], [266.14, 347.35], [415.07, 135.96]];
+  const buckets = new Map<number, Probe[]>();
+  const key = (x: number, z: number) => x * 1000 + z;
+  for (const p of world.paths) {
+    if (p.bridge) continue;
+    const offset = (p.kind === "crossing" ? 1 : pathHalfWidth(p)) * 0.75;
+    for (let i = 1; i < p.points.length; i++) {
+      const [x, y] = p.points[i - 1], [u, v] = p.points[i];
+      const length = Math.hypot(u - x, v - y);
+      if (length < 0.08) continue;
+      const count = Math.ceil(length);
+      for (let j = 0; j < count; j++) {
+        const t = (j + 0.5) / count;
+        for (const d of [-offset, 0, offset]) {
+          const e = x + (u - x) * t - (v - y) * d / length;
+          const n = y + (v - y) * t + (u - x) * d / length;
+          const a02 = ptInPoly(e, n, A02_POLY);
+          if (!a02 && !ptInPoly(e, n, A01_POLY)) continue;
+          const k = key(Math.floor(e), Math.floor(n));
+          if (!buckets.has(k)) buckets.set(k, []);
+          // The receiving court and its sidewalks are flush. A height-only
+          // test would pass even if asphalt covered both rows of slab joints.
+          const cmhWalk = p.kind === "sidewalk" && e > 596 && e < 617 && n > -69 && n < -43;
+          const eastWalk = a02 && p.kind === "sidewalk" &&
+            !mouths.some(([x, y]) => Math.hypot(x - e, y - n) < 4);
+          buckets.get(k)!.push({ e, n, h: terrain.surfaceHeightAt(e, n), top: -Infinity, a02, cmhWalk, eastWalk });
+        }
+      }
+    }
+  }
+  const triangle = (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, concrete: boolean) => {
+    if (a.x < 75 || a.x > 950 || a.z < -510 || a.z > 200) return;
+    const x1 = b.x - a.x, y1 = a.z - b.z, x2 = c.x - a.x, y2 = a.z - c.z;
+    const det = x1 * y2 - x2 * y1;
+    if (det <= 1e-9) return;
+    for (let x = Math.floor(Math.min(a.x, b.x, c.x)); x <= Math.max(a.x, b.x, c.x); x++) {
+      for (let y = Math.floor(-Math.max(a.z, b.z, c.z)); y <= -Math.min(a.z, b.z, c.z); y++) {
+        const probes = buckets.get(key(x, y));
+        if (!probes) continue;
+        for (const q of probes) {
+          const s = ((q.e - a.x) * y2 - (q.n + a.z) * x2) / det;
+          const t = ((q.n + a.z) * x1 - (q.e - a.x) * y1) / det;
+          if (s < -1e-5 || t < -1e-5 || s + t > 1.00001) continue;
+          const h = a.y + s * (b.y - a.y) + t * (c.y - a.y);
+          if (q.cmhWalk) assert(concrete, `CMH sidewalk covered by asphalt at (${q.e}, ${q.n})`);
+          if (q.eastWalk) assert(concrete, `A02 sidewalk covered by asphalt at (${q.e}, ${q.n})`);
+          q.top = Math.max(q.top, h);
+        }
+      }
+    }
+  };
+  return { triangle, check() {
+    const probes = [...buckets.values()].flat();
+    const missed = probes.filter(q => Math.abs(q.top - q.h) >= 0.005);
+    assert(!missed.length, `${missed.length} A01/A02 pavement gaps or height mismatches: ` +
+      missed.slice(0, 10).map(q => `(${q.e.toFixed(2)}, ${q.n.toFixed(2)})`).join(", "));
+    const cmh = probes.filter(q => q.cmhWalk);
+    assert(cmh.length > 100, "Missing CMH sidewalk approaches");
+    console.log(`CMH: ${cmh.length} sidewalk samples on concrete.`);
+    const east = probes.filter(q => q.a02).length;
+    assert(probes.filter(q => q.eastWalk).length > 1100, "Missing A02 concrete sidewalk samples");
+    assert(east > 18000, "Missing A02 pavement samples");
+    console.log(`A01: ${probes.length - east} and A02: ${east} pavement samples match walking height within 5 mm.`);
+  } };
+}
+
 async function main() {
-  const world = withA01Access(JSON.parse(fs.readFileSync(path.join(pubDir, "data/world.json"), "utf-8")) as WorldData);
+  const world = withA02Access(withA01Access(JSON.parse(fs.readFileSync(path.join(pubDir, "data/world.json"), "utf-8")) as WorldData));
   const terrain = await Terrain.load("/data/terrain.json");
   const scene = new THREE.Scene();
   const obstacles = buildScene(scene, world, terrain, 1);
   checkExplorer(world, terrain, obstacles);
+  checkTransport(scene, terrain);
+  const probes = districtProbes(world, terrain);
 
   let totalMeshes = 0;
   let totalVerts = 0;
@@ -231,6 +429,7 @@ async function main() {
     // 3. Below-terrain check & steep/torn sidewalk check
     if (!isPavementMesh(obj.name)) return;
     const idx = geo.getIndex();
+    const colors = geo.getAttribute("color");
     const triCount = idx ? idx.count / 3 : count / 3;
     let below = 0;
     let worstMm = 0;
@@ -251,6 +450,10 @@ async function main() {
       const ny = Math.abs(norm.y / len);
       if (ny < 0.7) continue;
 
+      if (obj.name === "paths-surfaces" || obj.name === "campus-parking-lots" || obj.name.endsWith("-asphalt")) {
+        // Light concrete and dark asphalt share the paths-surfaces batch.
+        probes.triangle(vA, vB, vC, obj.name === "paths-surfaces" && colors.getX(i0) > 0.5);
+      }
       if (obj.name === "paths-surfaces" && ny < Math.cos((35 * Math.PI) / 180)) {
         steepPathTris++;
         if (ptInPoly((vA.x + vB.x + vC.x) / 3, -(vA.z + vB.z + vC.z) / 3, A01_POLY)) steepA01++;
@@ -340,6 +543,7 @@ async function main() {
     }
   }
 
+  probes.check();
   // 5. Global cross-district car overlaps
   let crossOverlaps = 0;
   for (let i = 0; i < allCarsGlobal.length; i++) {
@@ -377,6 +581,7 @@ async function main() {
     }
     if (bestLift > 1.5 && bestPt) {
       if (ptInPoly(...bestPt, A01_POLY)) a01Elevated.push(b.name ?? b.id);
+      if (ptInPoly(...bestPt, A02_POLY)) console.log(`A02: ${b.name ?? b.id} +${bestLift.toFixed(2)}m at ${bestPt}`);
       splitLevelAdvisories.push(
         `${b.id} (${b.name ?? "unnamed"}) entrance +${bestLift.toFixed(2)}m above minY at E=${bestPt[0].toFixed(1)},N=${bestPt[1].toFixed(1)}`,
       );

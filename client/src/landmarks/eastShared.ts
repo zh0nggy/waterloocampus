@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import type { Building, ParkingLot, Path, Vec2, WorldData } from "@wc/shared";
 import { forEachCurbRun, isAnyRoad, MASK_ALL_PATHS, MASK_ANY_ROAD, type PavementIndex } from "../pavement";
+import { districtLot } from "../districtPaving";
 import { Terrain } from "../terrain";
 import { forEachConformalTri } from "../conformal";
 
@@ -966,6 +967,7 @@ export function buildEastParkingLots(
     const lotTerrain = terrain.parkingSurface(lot.id);
     addDrapedCap(buckets.asphalt, ring, lotTerrain, terrain.parkingLift, asphaltCol, 1.8);
 
+    const merged = districtLot(lot);
     const outer = offsetRing(ring, 0.22);
     const inner = offsetRing(ring, 0.0);
     const nPts = ring.length;
@@ -982,7 +984,7 @@ export function buildEastParkingLots(
       const j = (i + 1) % nPts;
       const blocked = (_t: number, e: number, n: number) =>
         pavement.inParking(e, n, lot.id) || pavement.inPathMask(e, n, MASK_ANY_ROAD, 0.05);
-      forEachCurbRun(inner[i], outer[i], inner[j], outer[j], len, lotTerrain === terrain ? 2.1 : 0.7, blocked, (t0, t1) => {
+      if (!merged) forEachCurbRun(inner[i], outer[i], inner[j], outer[j], len, lotTerrain === terrain ? 2.1 : 0.7, blocked, (t0, t1) => {
         const i0E = inner[i][0] + (inner[j][0] - inner[i][0]) * t0;
         const i0N = inner[i][1] + (inner[j][1] - inner[i][1]) * t0;
         const i1E = inner[i][0] + (inner[j][0] - inner[i][0]) * t1;
@@ -1137,6 +1139,9 @@ export function buildDistrictEntrances(
     const placedOnBldg: Vec2[] = [];
 
     for (const [cx, cy] of candidates) {
+      // The path junction below the E3 overpass touches its plan outline,
+      // but the glazing and landing are a storey above the walk.
+      if (b.id === "w43250605" && cx === 250.2 && cy === 201.17) continue;
       // Find closest wall edge on this building
       let bestDist = Infinity;
       let bestEdge = -1;
@@ -1147,7 +1152,10 @@ export function buildDistrictEntrances(
         const dx = ptB[0] - a[0], dy = ptB[1] - a[1];
         const l2 = dx * dx + dy * dy;
         if (l2 < 1.8 * 1.8) continue;
-        const t = Math.max(0.08, Math.min(0.92, ((cx - a[0]) * dx + (cy - a[1]) * dy) / l2));
+        // ECH's mapped entrances split otherwise straight walls. A percentage
+        // inset from those vertices moves the frame off the path on long runs.
+        const inset = b.id === "w43250646" ? 0 : 0.08;
+        const t = Math.max(inset, Math.min(1 - inset, ((cx - a[0]) * dx + (cy - a[1]) * dy) / l2));
         const px = a[0] + dx * t, py = a[1] + dy * t;
         const d = Math.hypot(px - cx, py - cy);
         if (d < bestDist) {

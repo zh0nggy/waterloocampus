@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { clipPolylineToBounds, computeMapBounds } from "./bounds";
 import type { Railway, Vec2, WorldData } from "@wc/shared";
 import { MASK_ANY_ROAD, MASK_MAIN_ROAD, MASK_WALKWAY, type PavementIndex } from "./pavement";
 import type { Terrain } from "./terrain";
@@ -6,7 +7,6 @@ import type { Terrain } from "./terrain";
 const RAIL_GAUGE_HALF = 0.7175; // Standard 1.435 m gauge (ION LRT & CN Waterloo Spur)
 const BALLAST_TOP_HALF = 1.45;
 const BALLAST_BOT_HALF = 2.25;
-const CROSSING_HALF_W = 1.15;
 const TIE_SPACING = 0.68;
 const MAST_SPACING = 44.0;
 
@@ -347,17 +347,37 @@ function createCatenaryMast(
   return g;
 }
 
+/** Grade and draw the same running lines, including in the full-scene
+ * verifier where the input ways extend beyond the playable surface. */
+export function campusTracks(world: WorldData, terrain: Terrain): Railway[] {
+  const bounds = computeMapBounds(world, terrain);
+  const ways = (world.railways ?? []).flatMap(r =>
+    clipPolylineToBounds(r.points, bounds).map(points => ({ ...r, points })));
+  const matches = (p: Vec2, q: Vec2) => Math.hypot(p[0] - q[0], p[1] - q[1]) < 0.1;
+  // Freight and light rail share the same track between the switches.
+  // The surveys can run in opposite directions with different node counts.
+  return ways.filter(({ kind, points }) => {
+    if (kind !== "rail") return true;
+    const a = points[0], b = points[points.length - 1];
+    return !ways.some(other => {
+      if (other.kind !== "light_rail") return false;
+      const c = other.points[0], d = other.points[other.points.length - 1];
+      return (matches(a, c) && matches(b, d)) || (matches(a, d) && matches(b, c));
+    });
+  });
+}
+
 /**
  * Build 3D train tracks (ION LRT & CN Waterloo Spur):
  * - Crushed-granite gravel ballast beds with sloped shoulders
  * - Instanced weathered ties (sleepers)
- * - Precast concrete grade-crossing panels flush across roads & sidewalks
+ * - Continuous running rails embedded in the road or walk at crossings
  * - Twin standard-gauge 3D steel rails with bright metallic running tops
  * - ION overhead galvanized catenary masts, cantilever arms, and contact/messenger wires
  * - Road level-crossing signal masts & crossbucks
  */
 export function buildRailways(
-  world: WorldData,
+  railways: Railway[],
   pavement: PavementIndex,
   terrain: Terrain,
   maxAnisotropy = 8,
@@ -365,38 +385,16 @@ export function buildRailways(
   const group = new THREE.Group();
   group.name = "campus-railways";
 
-  const railways = world.railways ?? [];
-  if (railways.length === 0) return group;
-
-  const m = terrain.meta;
-  const clipMinE = m.minE - 240;
-  const clipMaxE = m.maxE + 240;
-  const clipMinN = m.minN - 240;
-  const clipMaxN = m.maxN + 240;
-
-  // Clip each railway polyline to the active campus + near-horizon box.
-  const clippedTracks: { rw: Railway; pts: Vec2[] }[] = [];
   const allSegs: TrackSeg[] = [];
-
-  for (let ti = 0; ti < railways.length; ti++) {
-    const rw = railways[ti];
+  const clippedTracks = railways.map(rw => {
     const pts: Vec2[] = [];
     for (const pt of rw.points) {
-      if (pt[0] < clipMinE || pt[0] > clipMaxE || pt[1] < clipMinN || pt[1] > clipMaxN) {
-        if (pts.length >= 2) {
-          clippedTracks.push({ rw, pts: [...pts] });
-        }
-        pts.length = 0;
-        continue;
-      }
-      if (pts.length === 0 || Math.hypot(pt[0] - pts[pts.length - 1][0], pt[1] - pts[pts.length - 1][1]) >= 0.12) {
-        pts.push(pt);
-      }
+      const prev = pts[pts.length - 1];
+      if (!prev || Math.hypot(pt[0] - prev[0], pt[1] - prev[1]) >= 0.12) pts.push(pt);
     }
-    if (pts.length >= 2) {
-      clippedTracks.push({ rw, pts });
-    }
-  }
+    return { rw, pts };
+  }).filter(t => t.pts.length >= 2);
+  if (!clippedTracks.length) return group;
 
   for (let ci = 0; ci < clippedTracks.length; ci++) {
     const pts = clippedTracks[ci].pts;
@@ -410,7 +408,6 @@ export function buildRailways(
   }
 
   const ballastAcc = new RailMeshBuilder(16384);
-  const panelAcc = new RailMeshBuilder(4096);
   const railSideAcc = new RailMeshBuilder(32768);
   const railTopAcc = new RailMeshBuilder(16384);
   const wireAcc = new RailMeshBuilder(8192);
@@ -418,15 +415,17 @@ export function buildRailways(
   const ballastTopCol = new THREE.Color(0x9a9da1);
   const ballastSlopeCol = new THREE.Color(0x74777b);
   const bridgeSteelCol = new THREE.Color(0x4c525a);
-  const concretePanelCol = new THREE.Color(0xd7d1c5);
   const flangeGrooveCol = new THREE.Color(0x2a2d32);
   const railSideCol = new THREE.Color(0x524036);
   const railTopCol = new THREE.Color(0xb6bbc2);
   const wireCol = new THREE.Color(0x2d3238);
 
   const baseLift = terrain.isFlat ? 0 : 0.11;
-  const ballastTopOff = baseLift + 0.085;
-  const ballastBotOff = terrain.isFlat ? -0.02 : -0.35;
+  // The walk itself fills the track bed up to the rail heads. Ballast
+  // and ties stay continuous below it, including at skewed crossings.
+  const railHead = terrain.parkingLift + 0.014;
+  const ballastTopOff = railHead - 0.13;
+  const ballastBotOff = -0.06;
 
   const tieMatrices: THREE.Matrix4[] = [];
   const tieColors: THREE.Color[] = [];
@@ -442,24 +441,27 @@ export function buildRailways(
   const isInCrossing = (x: number, y: number): boolean =>
     pavement.inParking(x, y) || pavement.inPathMask(x, y, MASK_ANY_ROAD | MASK_WALKWAY, 0.35);
 
-  const crossingSurfaceY = (x: number, y: number): number => {
-    const base = terrain.heightAt(x, y) + baseLift;
-    // Sit cleanly above road asphalt (0.042 + center lift), markings, and sidewalk slabs (0.068) with zero z-fighting.
-    return base + 0.095;
-  };
-
   /** Emit one 3D rail bar (top + left + right faces) between two centerline-offset rail endpoints. */
   const pushRailBar = (
     x0: number, n0: number, yBot0: number, yTop0: number,
     x1: number, n1: number, yBot1: number, yTop1: number,
-    px: number, pn: number,
+    [px, pn]: Vec2, [qx, qn]: Vec2, side: number,
   ) => {
     const rw = 0.048; // half-width of rail head (~9.6 cm wide for crisp visibility)
     const lx0 = x0 + px * rw, ln0 = n0 + pn * rw;
     const rx0 = x0 - px * rw, rn0 = n0 - pn * rw;
-    const lx1 = x1 + px * rw, ln1 = n1 + pn * rw;
-    const rx1 = x1 - px * rw, rn1 = n1 - pn * rw;
+    const lx1 = x1 + qx * rw, ln1 = n1 + qn * rw;
+    const rx1 = x1 - qx * rw, rn1 = n1 - qn * rw;
 
+    // Dark inner lip of the rail. Only the head and flangeway remain
+    // visible where a paved surface covers the web and sleepers.
+    const lo = side > 0 ? -0.105 : 0.047, hi = side > 0 ? -0.047 : 0.105;
+    railTopAcc.pushQuad(
+      x0 + px * hi, yTop0 - 0.008, -(n0 + pn * hi),
+      x0 + px * lo, yTop0 - 0.008, -(n0 + pn * lo),
+      x1 + qx * lo, yTop1 - 0.008, -(n1 + qn * lo),
+      x1 + qx * hi, yTop1 - 0.008, -(n1 + qn * hi), flangeGrooveCol,
+    );
     // Bright metallic top running face (+Y)
     railTopAcc.pushQuad(
       lx0, yTop0, -ln0,
@@ -545,7 +547,6 @@ export function buildRailways(
         const ma = lerp2(m0, m1, t0);
         const mb = lerp2(m0, m1, t1);
 
-        const inCross = !isBridge && isInCrossing(mx, mn);
         const inMainRd = !isBridge && pavement.inPathMask(mx, mn, MASK_MAIN_ROAD, 0.4);
 
         // Detect road crossing entry/exit for Waterloo level-crossing signal poles (placed on outer boulevard, never center median)
@@ -578,110 +579,63 @@ export function buildRailways(
         }
         prevInMainRoad = inMainRd;
 
-        const ga = terrain.heightAt(a[0], a[1]);
-        const gb = terrain.heightAt(b[0], b[1]);
+        const ga = terrain.railHeightAt(...a), gb = terrain.railHeightAt(...b);
+        const yTopA = ga + ballastTopOff, yTopB = gb + ballastTopOff;
 
-        let railBot0: number, railTop0: number, railBot1: number, railTop1: number;
+        const lt0: Vec2 = [a[0] + ma[0] * BALLAST_TOP_HALF, a[1] + ma[1] * BALLAST_TOP_HALF];
+        const rt0: Vec2 = [a[0] - ma[0] * BALLAST_TOP_HALF, a[1] - ma[1] * BALLAST_TOP_HALF];
+        const lt1: Vec2 = [b[0] + mb[0] * BALLAST_TOP_HALF, b[1] + mb[1] * BALLAST_TOP_HALF];
+        const rt1: Vec2 = [b[0] - mb[0] * BALLAST_TOP_HALF, b[1] - mb[1] * BALLAST_TOP_HALF];
 
-        if (inCross) {
-          // Flush precast concrete grade-crossing panel + dark flangeway strips
-          const ya = crossingSurfaceY(a[0], a[1]);
-          const yb = crossingSurfaceY(b[0], b[1]);
-          const pl0: Vec2 = [a[0] + ma[0] * CROSSING_HALF_W, a[1] + ma[1] * CROSSING_HALF_W];
-          const pr0: Vec2 = [a[0] - ma[0] * CROSSING_HALF_W, a[1] - ma[1] * CROSSING_HALF_W];
-          const pl1: Vec2 = [b[0] + mb[0] * CROSSING_HALF_W, b[1] + mb[1] * CROSSING_HALF_W];
-          const pr1: Vec2 = [b[0] - mb[0] * CROSSING_HALF_W, b[1] - mb[1] * CROSSING_HALF_W];
+        const lb0: Vec2 = [a[0] + ma[0] * BALLAST_BOT_HALF, a[1] + ma[1] * BALLAST_BOT_HALF];
+        const rb0: Vec2 = [a[0] - ma[0] * BALLAST_BOT_HALF, a[1] - ma[1] * BALLAST_BOT_HALF];
+        const lb1: Vec2 = [b[0] + mb[0] * BALLAST_BOT_HALF, b[1] + mb[1] * BALLAST_BOT_HALF];
+        const rb1: Vec2 = [b[0] - mb[0] * BALLAST_BOT_HALF, b[1] - mb[1] * BALLAST_BOT_HALF];
 
-          panelAcc.pushQuad(
-            pl0[0], ya, -pl0[1],
-            pr0[0], ya, -pr0[1],
-            pr1[0], yb, -pr1[1],
-            pl1[0], yb, -pl1[1],
-            concretePanelCol,
-          );
+        const topCol = isBridge ? bridgeSteelCol : ballastTopCol;
+        const sideCol = isBridge ? bridgeSteelCol : ballastSlopeCol;
 
-          // Dark flangeway grooves flanking each rail inside the crossing panel
+        // Ballast top deck (+Y)
+        ballastAcc.pushQuad(
+          lt0[0], yTopA, -lt0[1],
+          rt0[0], yTopA, -rt0[1],
+          rt1[0], yTopB, -rt1[1],
+          lt1[0], yTopB, -lt1[1],
+          topCol,
+          3.5,
+        );
+        // Left sloped shoulder
+        ballastAcc.pushQuad(
+          lb0[0], terrain.heightAt(lb0[0], lb0[1]) + ballastBotOff, -lb0[1],
+          lt0[0], yTopA, -lt0[1],
+          lt1[0], yTopB, -lt1[1],
+          lb1[0], terrain.heightAt(lb1[0], lb1[1]) + ballastBotOff, -lb1[1],
+          sideCol,
+          3.5,
+        );
+        // Right sloped shoulder
+        ballastAcc.pushQuad(
+          rt0[0], yTopA, -rt0[1],
+          rb0[0], terrain.heightAt(rb0[0], rb0[1]) + ballastBotOff, -rb0[1],
+          rb1[0], terrain.heightAt(rb1[0], rb1[1]) + ballastBotOff, -rb1[1],
+          rt1[0], yTopB, -rt1[1],
+          sideCol,
+          3.5,
+        );
+
+        // Steel side girders on railway bridges (e.g. Laurel Creek bridge in Waterloo Park)
+        if (isBridge) {
           for (const side of [-1, 1]) {
-            const gOff = side * (RAIL_GAUGE_HALF - 0.085);
-            const gw = 0.055;
-            panelAcc.pushQuad(
-              a[0] + ma[0] * (gOff + gw), ya + 0.004, -(a[1] + ma[1] * (gOff + gw)),
-              a[0] + ma[0] * (gOff - gw), ya + 0.004, -(a[1] + ma[1] * (gOff - gw)),
-              b[0] + mb[0] * (gOff - gw), yb + 0.004, -(b[1] + mb[1] * (gOff - gw)),
-              b[0] + mb[0] * (gOff + gw), yb + 0.004, -(b[1] + mb[1] * (gOff + gw)),
-              flangeGrooveCol,
+            const gx0 = a[0] + ma[0] * (side * 1.65), gn0 = a[1] + ma[1] * (side * 1.65);
+            const gx1 = b[0] + mb[0] * (side * 1.65), gn1 = b[1] + mb[1] * (side * 1.65);
+            railSideAcc.pushQuad(
+              gx0, yTopA - 0.1, -gn0,
+              gx0, yTopA + 0.85, -gn0,
+              gx1, yTopB + 0.85, -gn1,
+              gx1, yTopB - 0.1, -gn1,
+              bridgeSteelCol,
             );
           }
-
-          railBot0 = ya - 0.02;
-          railTop0 = ya + 0.024;
-          railBot1 = yb - 0.02;
-          railTop1 = yb + 0.024;
-        } else {
-          // Crushed-stone ballast prism (or steel bridge deck) with terrain-hugging shoulders
-          const lt0: Vec2 = [a[0] + ma[0] * BALLAST_TOP_HALF, a[1] + ma[1] * BALLAST_TOP_HALF];
-          const rt0: Vec2 = [a[0] - ma[0] * BALLAST_TOP_HALF, a[1] - ma[1] * BALLAST_TOP_HALF];
-          const lt1: Vec2 = [b[0] + mb[0] * BALLAST_TOP_HALF, b[1] + mb[1] * BALLAST_TOP_HALF];
-          const rt1: Vec2 = [b[0] - mb[0] * BALLAST_TOP_HALF, b[1] - mb[1] * BALLAST_TOP_HALF];
-
-          const lb0: Vec2 = [a[0] + ma[0] * BALLAST_BOT_HALF, a[1] + ma[1] * BALLAST_BOT_HALF];
-          const rb0: Vec2 = [a[0] - ma[0] * BALLAST_BOT_HALF, a[1] - ma[1] * BALLAST_BOT_HALF];
-          const lb1: Vec2 = [b[0] + mb[0] * BALLAST_BOT_HALF, b[1] + mb[1] * BALLAST_BOT_HALF];
-          const rb1: Vec2 = [b[0] - mb[0] * BALLAST_BOT_HALF, b[1] - mb[1] * BALLAST_BOT_HALF];
-
-          const yTopA = Math.max(ga, terrain.heightAt(lt0[0], lt0[1]), terrain.heightAt(rt0[0], rt0[1])) + ballastTopOff;
-          const yTopB = Math.max(gb, terrain.heightAt(lt1[0], lt1[1]), terrain.heightAt(rt1[0], rt1[1])) + ballastTopOff;
-
-          const topCol = isBridge ? bridgeSteelCol : ballastTopCol;
-          const sideCol = isBridge ? bridgeSteelCol : ballastSlopeCol;
-
-          // Ballast top deck (+Y)
-          ballastAcc.pushQuad(
-            lt0[0], yTopA, -lt0[1],
-            rt0[0], yTopA, -rt0[1],
-            rt1[0], yTopB, -rt1[1],
-            lt1[0], yTopB, -lt1[1],
-            topCol,
-            3.5,
-          );
-          // Left sloped shoulder
-          ballastAcc.pushQuad(
-            lb0[0], terrain.heightAt(lb0[0], lb0[1]) + ballastBotOff, -lb0[1],
-            lt0[0], yTopA, -lt0[1],
-            lt1[0], yTopB, -lt1[1],
-            lb1[0], terrain.heightAt(lb1[0], lb1[1]) + ballastBotOff, -lb1[1],
-            sideCol,
-            3.5,
-          );
-          // Right sloped shoulder
-          ballastAcc.pushQuad(
-            rt0[0], yTopA, -rt0[1],
-            rb0[0], terrain.heightAt(rb0[0], rb0[1]) + ballastBotOff, -rb0[1],
-            rb1[0], terrain.heightAt(rb1[0], rb1[1]) + ballastBotOff, -rb1[1],
-            rt1[0], yTopB, -rt1[1],
-            sideCol,
-            3.5,
-          );
-
-          // Steel side girders on railway bridges (e.g. Laurel Creek bridge in Waterloo Park)
-          if (isBridge) {
-            for (const side of [-1, 1]) {
-              const gx0 = a[0] + ma[0] * (side * 1.65), gn0 = a[1] + ma[1] * (side * 1.65);
-              const gx1 = b[0] + mb[0] * (side * 1.65), gn1 = b[1] + mb[1] * (side * 1.65);
-              railSideAcc.pushQuad(
-                gx0, yTopA - 0.1, -gn0,
-                gx0, yTopA + 0.85, -gn0,
-                gx1, yTopB + 0.85, -gn1,
-                gx1, yTopB - 0.1, -gn1,
-                bridgeSteelCol,
-              );
-            }
-          }
-
-          railBot0 = yTopA + 0.08;
-          railTop0 = yTopA + 0.21;
-          railBot1 = yTopB + 0.08;
-          railTop1 = yTopB + 0.21;
         }
 
         // Twin 3D standard-gauge steel rails (±0.7175 m)
@@ -690,7 +644,8 @@ export function buildRailways(
           const rn0 = a[1] + ma[1] * (side * RAIL_GAUGE_HALF);
           const rx1 = b[0] + mb[0] * (side * RAIL_GAUGE_HALF);
           const rn1 = b[1] + mb[1] * (side * RAIL_GAUGE_HALF);
-          pushRailBar(rx0, rn0, railBot0, railTop0, rx1, rn1, railBot1, railTop1, px, pn);
+          pushRailBar(rx0, rn0, yTopA + 0.045, ga + railHead,
+            rx1, rn1, yTopB + 0.045, gb + railHead, ma, mb, side);
         }
 
         // Smooth continuous overhead ION LRT contact & messenger wires (independent of crossing/ballast ground step)
@@ -705,26 +660,20 @@ export function buildRailways(
         const t = tieCursor / segLen;
         const te = p0[0] + dx * t;
         const tnPos = p0[1] + dn * t;
-        if (!isInCrossing(te, tnPos)) {
-          const hLeft = terrain.heightAt(te + px * BALLAST_TOP_HALF, tnPos + pn * BALLAST_TOP_HALF);
-          const hRight = terrain.heightAt(te - px * BALLAST_TOP_HALF, tnPos - pn * BALLAST_TOP_HALF);
-          const hMid = terrain.heightAt(te, tnPos);
-          const yTie = Math.max(hMid, hLeft, hRight) + ballastTopOff + 0.04;
+        const yTie = terrain.railHeightAt(te, tnPos) + ballastTopOff + 0.021;
+        const hAhead = terrain.railHeightAt(te + tx * 0.5, tnPos + tn * 0.5);
+        const hBehind = terrain.railHeightAt(te - tx * 0.5, tnPos - tn * 0.5);
+        const pitch = Math.atan2(hAhead - hBehind, 1.0);
 
-          const hAhead = terrain.heightAt(te + tx * 0.5, tnPos + tn * 0.5);
-          const hBehind = terrain.heightAt(te - tx * 0.5, tnPos - tn * 0.5);
-          const pitch = Math.atan2(hAhead - hBehind, 1.0);
+        dummyObj.position.set(te, yTie, -tnPos);
+        dummyObj.rotation.set(pitch, trackYaw, 0, "YXZ");
+        dummyObj.scale.set(1, 1, 1);
+        dummyObj.updateMatrix();
+        tieMatrices.push(dummyObj.matrix.clone());
 
-          dummyObj.position.set(te, yTie, -tnPos);
-          dummyObj.rotation.set(pitch, trackYaw, 0, "YXZ");
-          dummyObj.scale.set(1, 1, 1);
-          dummyObj.updateMatrix();
-          tieMatrices.push(dummyObj.matrix.clone());
-
-          const jitter = (((Math.sin(te * 12.7 + tnPos * 7.3) + 1) * 0.5) - 0.5) * 0.12;
-          const col = (isLightRailOnly ? concTieCol : baseTieCol).clone().offsetHSL(0, 0, jitter);
-          tieColors.push(col);
-        }
+        const jitter = (((Math.sin(te * 12.7 + tnPos * 7.3) + 1) * 0.5) - 0.5) * 0.12;
+        const col = (isLightRailOnly ? concTieCol : baseTieCol).clone().offsetHSL(0, 0, jitter);
+        tieColors.push(col);
         tieCursor += TIE_SPACING;
       }
       tieCursor -= segLen;
@@ -798,23 +747,6 @@ export function buildRailways(
     group.add(ballastMesh);
   }
 
-  const panelGeo = panelAcc.toGeometry();
-  if (panelGeo) {
-    const panelMesh = new THREE.Mesh(
-      panelGeo,
-      new THREE.MeshStandardMaterial({
-        vertexColors: true,
-        roughness: 0.92,
-        polygonOffset: true,
-        polygonOffsetFactor: -9,
-        polygonOffsetUnits: -9,
-      }),
-    );
-    panelMesh.name = "rail-crossing-panels";
-    panelMesh.receiveShadow = true;
-    group.add(panelMesh);
-  }
-
   const railSideGeo = railSideAcc.toGeometry();
   if (railSideGeo) {
     const railSideMesh = new THREE.Mesh(
@@ -866,7 +798,7 @@ export function buildRailways(
 
   // Instanced railroad ties (1 draw call for all ~5,000 campus ties)
   if (tieMatrices.length > 0) {
-    const tieGeo = new THREE.BoxGeometry(2.42, 0.10, 0.22);
+    const tieGeo = new THREE.BoxGeometry(2.42, 0.052, 0.22);
     const tieMat = new THREE.MeshStandardMaterial({ roughness: 0.92 });
     const tieInst = new THREE.InstancedMesh(tieGeo, tieMat, tieMatrices.length);
     tieInst.name = "rail-ties";

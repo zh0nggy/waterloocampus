@@ -76,6 +76,8 @@ export interface Path {
   kind: PathKind;
   /** Full paved width in metres when the surveyed approach differs from the default. */
   width?: number;
+  /** Low-speed service lane also used to connect pedestrian approaches. */
+  sharedWalk?: boolean;
   points: Vec2[];
   /** Optional street name (e.g. "University Avenue West", "Seagram Drive"). */
   name?: string;

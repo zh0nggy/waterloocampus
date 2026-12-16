@@ -1,3 +1,4 @@
+import { waterlooIsland } from "../a02Access";
 import { onA01Approach } from "./a01Frontages";
 import * as THREE from "three";
 import type { Building, ParkingLot, Path, Vec2, WorldData } from "@wc/shared";
@@ -224,9 +225,9 @@ const ION_LRT_STATIONS: IonStationSpec[] = [
   {
     name: "University of Waterloo Station",
     shortLabel: "U OF WATERLOO",
-    startE: 169.2, startN: 274.2,
-    endE: 141.6, endN: 312.6,
-    width: 4.1,
+    startE: waterlooIsland.south[0], startN: waterlooIsland.south[1],
+    endE: waterlooIsland.north[0], endN: waterlooIsland.north[1],
+    width: waterlooIsland.width,
     note: "Center island between ION rail[1] & rail[23], satellite 03_engineering_sat_overlay 2026",
   },
   {

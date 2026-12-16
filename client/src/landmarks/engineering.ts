@@ -1,6 +1,8 @@
+import { e5Point, e5HalfWidth, e5Rise, flights, e6Doors, e7Court } from "../a02Access";
+import { addLotSurface } from "./lotSurface";
 import * as THREE from "three";
 import type { Building, ParkingLot, Path, Vec2, WorldData } from "@wc/shared";
-import { forEachCurbRun, isAnyRoad, MASK_ALL_PATHS, MASK_ANY_ROAD, type PavementIndex } from "../pavement";
+import { isAnyRoad, MASK_ALL_PATHS, type PavementIndex } from "../pavement";
 import { Terrain } from "../terrain";
 
 // Engineering East District OSM building IDs (E5, E7 Pearl Sullivan, E6 + E5–E3 Overpass part)
@@ -713,67 +715,6 @@ function addWallBox(
   acc.box(e, (y0 + y1) * 0.5, -n, width, y1 - y0, depth, yaw, col, 4, 4);
 }
 
-/** Drape a triangulated polygon cleanly onto graded terrain (depth limit 12 so every triangle hits maxEdge). */
-function addDrapedCap(
-  acc: Accum,
-  ring: Vec2[],
-  terrain: Terrain,
-  yOff: number,
-  col: THREE.Color,
-  maxEdge = 2.6,
-): void {
-  const ccw = ensureCCW(ring);
-  if (terrain.isFlat) {
-    addFlatCap(acc, ccw, yOff, col, true, 8);
-    return;
-  }
-  const contour = ccw.map(([x, ny]) => new THREE.Vector2(x, ny));
-  const faces = THREE.ShapeUtils.triangulateShape(contour, []);
-
-  const emitTri = (a: Vec2, b: Vec2, c: Vec2, depth: number): void => {
-    const ab = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    const bc = Math.hypot(c[0] - b[0], c[1] - b[1]);
-    const ca = Math.hypot(a[0] - c[0], a[1] - c[1]);
-    if (depth < 12 && Math.max(ab, bc, ca) > maxEdge) {
-      if (ab >= bc && ab >= ca) {
-        const m: Vec2 = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
-        emitTri(a, m, c, depth + 1);
-        emitTri(m, b, c, depth + 1);
-      } else if (bc >= ab && bc >= ca) {
-        const m: Vec2 = [(b[0] + c[0]) * 0.5, (b[1] + c[1]) * 0.5];
-        emitTri(a, b, m, depth + 1);
-        emitTri(a, m, c, depth + 1);
-      } else {
-        const m: Vec2 = [(c[0] + a[0]) * 0.5, (c[1] + a[1]) * 0.5];
-        emitTri(a, b, m, depth + 1);
-        emitTri(m, b, c, depth + 1);
-      }
-      return;
-    }
-    const ya = terrain.heightAt(a[0], a[1]) + yOff;
-    const yb = terrain.heightAt(b[0], b[1]) + yOff;
-    const yc = terrain.heightAt(c[0], c[1]) + yOff;
-    const mx = (a[0] + b[0] + c[0]) / 3;
-    const my = (a[1] + b[1] + c[1]) / 3;
-    const ym = terrain.heightAt(mx, my) + yOff + 0.014;
-    const va: [number, number, number] = [a[0], ya, -a[1]];
-    const vb: [number, number, number] = [b[0], yb, -b[1]];
-    const vc: [number, number, number] = [c[0], yc, -c[1]];
-    if (ym > (ya + yb + yc) / 3 + 0.005) {
-      const vm: [number, number, number] = [mx, ym, -my];
-      acc.tri(va, vb, vm, col, [a[0] / 8, a[1] / 8], [b[0] / 8, b[1] / 8], [mx / 8, my / 8]);
-      acc.tri(vb, vc, vm, col, [b[0] / 8, b[1] / 8], [c[0] / 8, c[1] / 8], [mx / 8, my / 8]);
-      acc.tri(vc, va, vm, col, [c[0] / 8, c[1] / 8], [a[0] / 8, a[1] / 8], [mx / 8, my / 8]);
-    } else {
-      acc.tri(va, vb, vc, col, [a[0] / 8, a[1] / 8], [b[0] / 8, b[1] / 8], [c[0] / 8, c[1] / 8]);
-    }
-  };
-
-  for (const [ia, ib, ic] of faces) {
-    emitTri(ccw[ia], ccw[ib], ccw[ic], 0);
-  }
-}
-
 function addDrapedStripe(
   acc: Accum,
   e0: number, n0: number,
@@ -806,39 +747,101 @@ function addDrapedStripe(
   }
 }
 
+/** Glass entrance with a recessed pair of leaves, a transom and side lights.
+ * Widths refer to the finished opening, measured along the wall. */
+function entrance(b: Buckets, [e, n]: Vec2, [x, y]: Vec2, sill: number, width: number, service = false): void {
+  const frame = new THREE.Color(0x323c46);
+  const glass = new THREE.Color(service ? 0x505961 : 0x557888);
+  const silver = new THREE.Color(0xc2cbd0);
+  const panel = (offset: number, depth: number, bottom: number, top: number, w: number, d: number, col: THREE.Color) =>
+    addWallBox(b.trim, e + x * depth - y * offset, n + y * depth + x * offset, x, y, sill + bottom, sill + top, w, d, col);
+  const height = service ? 2.35 : 3.15;
+  panel(0, 0.16, -0.12, height, width, 0.32, frame);
+  panel(0, 0.33, 0.04, height - 0.12, width - 0.18, 0.06, glass);
+  if (service) {
+    panel(0.39, 0.4, 0.91, 1.02, 0.16, 0.08, silver);
+    panel(0, 0.28, height + 0.14, height + 0.25, 0.48, 0.22, silver);
+    return;
+  }
+  panel(0, 0.4, 2.28, 2.38, width, 0.1, frame);
+  for (const t of [-1, 0, 1]) panel(t * 1.02, 0.4, 0, height, 0.085, 0.11, frame);
+  for (const t of [-1, 1]) {
+    panel(t * 0.51, 0.39, 0.02, 0.16, 1, 0.1, silver);
+    panel(t * 0.14, 0.49, 0.84, 1.43, 0.05, 0.07, silver);
+  }
+  panel(0, 0.43, height, height + 0.17, width + 0.28, 1.02, frame);
+}
+
+function westStair(b: Buckets, terrain: Terrain): void {
+  const stairs = terrain.e5Stair;
+  if (!stairs) return;
+  const dark = new THREE.Color(0x35424b);
+  const trim = new THREE.Color(0xb5bfc4);
+  const normal: Vec2 = [-0.888, -0.459];
+  const wall = e5Point(14.2, 0);
+  entrance(b, wall, normal, stairs.top, 6.85);
+  addWallBox(b.trim, ...e5Point(13.15, 0), ...normal, stairs.top + 3.3, stairs.top + 3.55, 7.6, 2.6, trim);
+  // Glazed two-level reveal directly over the entrance at the fold in the west wall.
+  addWallBox(b.glass, ...e5Point(13.8, 0), ...normal, stairs.top + 4.4, stairs.top + 12.1, 7.45, 0.56, new THREE.Color(0x334d5d));
+  for (let i = -3; i <= 3; i++) {
+    addWallBox(b.trim, ...e5Point(13.48, i * 1.18), ...normal, stairs.top + 4.4, stairs.top + 12.1, 0.08, 0.14, trim);
+  }
+  for (const v of [-e5HalfWidth + 0.16, e5HalfWidth - 0.16]) {
+    for (const [i, [a, end]] of flights.entries()) {
+      const y = stairs.base + i * e5Rise / 2;
+      for (let k = 0; k <= 4; k++) {
+        const u = a + (end - a) * k / 4, h = y + e5Rise * k / 8;
+        b.trim.prism(...e5Point(u, v), h - 0.1, h + 1.03, 0.038, 0.038, 6, dark, true);
+      }
+      const rail = (u: number, h: number, w: number, z: number) => {
+        const pt = (d: number, t: number, r: number): [number, number, number] => {
+          const [e, n] = e5Point(d, v + t);
+          return [e, r, -n];
+        };
+        const corners = [[-0.04, 1], [0.04, 1], [0.04, 1.08], [-0.04, 1.08]];
+        for (const [j, [t, r]] of corners.entries()) {
+          const [t2, r2] = corners[(j + 1) % 4];
+          b.trim.quad(pt(u, t, h+r), pt(w, t, z+r), pt(w, t2, z+r2), pt(u, t2, h+r2), dark);
+        }
+      };
+      rail(a, y, end, y + e5Rise / 2);
+      if (i === 0) rail(end, y + e5Rise / 2, flights[1][0], y + e5Rise / 2);
+    }
+  }
+}
+
 // ---------- 1. Engineering 5 (E5) ----------
 
 function buildE5(b: Building, buckets: Buckets, terrain: Terrain): void {
-  // Clean median terrain height (~4.38 m), ignoring the 8.43 m LiDAR roof-bleed spike at [230.8, 246.5]
-  const baseY = ringMedianTerrainY(b.footprint, terrain);
+  const baseY = terrain.e5Stair?.base ?? ringMedianTerrainY(b.footprint, terrain);
+  westStair(buckets, terrain);
   const foundY = baseY - 2.4;
 
   const mainPart = b.parts?.[1] ?? { footprint: b.footprint, height: 23.8 };
   const nwPart = b.parts?.[0];
 
   const mainRing = ensureCCW(mainPart.footprint);
-  const topY = baseY + 23.8; // 6 storeys
-  const gfTop = baseY + 4.2;
+  const topY = baseY + 26.1; // 6 storeys
+  const gfTop = baseY + e5Rise;
 
   const whiteCol = new THREE.Color(0xffffff);
   const glassTint = new THREE.Color(0xdbe8f0);
   const darkMetal = new THREE.Color(0x3a4046);
   const copingCol = new THREE.Color(0xc4ccd2);
   const roofCol = new THREE.Color(0x6e7378);
-  const darkRecess = new THREE.Color(0x1f2830);
 
   // Main 6-storey volume: ground floor glass curtain wall + upper 5 storeys iconic diamond/chevron facade
   addRingWalls(buckets.curtain, mainRing, foundY, gfTop, glassTint, 6.0, 4.2);
-  addRingWalls(buckets.chevron, mainRing, gfTop, topY, whiteCol, 12.0, 3.92);
+  addRingWalls(buckets.chevron, mainRing, gfTop, topY, whiteCol, 12.0, 4.38);
   addFlatCap(buckets.roof, mainRing, topY, roofCol, true, 12);
   addRoofCoping(buckets.trim, mainRing, topY, 0.55, 0.45, copingCol);
 
   // Rooftop mechanical penthouse setback (dark charcoal ribbed metal, seen in 01, 04, 15)
   const pentRing = offsetRing(mainRing, -6.5);
   if (ringArea(pentRing) > 40) {
-    addRingWalls(buckets.ribbed, pentRing, topY, topY + 3.2, new THREE.Color(0xd8dde2), 4, 4);
-    addFlatCap(buckets.roof, pentRing, topY + 3.2, new THREE.Color(0x52575c), true, 10);
-    addRoofCoping(buckets.trim, pentRing, topY + 3.2, 0.25, 0.3, darkMetal);
+    addRingWalls(buckets.ribbed, pentRing, topY, topY + 6.05, new THREE.Color(0xd8dde2), 4, 4);
+    addFlatCap(buckets.roof, pentRing, topY + 6.05, new THREE.Color(0x52575c), true, 10);
+    addRoofCoping(buckets.trim, pentRing, topY + 6.05, 0.25, 0.3, darkMetal);
   }
 
   // Per-facade Street View details on E5 main ring
@@ -858,134 +861,6 @@ function buildE5(b: Building, buckets: Buckets, terrain: Terrain): void {
         // Slim silver top & bottom fascia rails on the 2nd-floor glass ribbon
         addWallBand(buckets.trim, a, c, 0.0, 1.0, baseY + 8.55, baseY + 8.85, 0.36, copingCol);
         addWallBand(buckets.trim, a, c, 0.0, 1.0, gfTop - 0.15, gfTop + 0.15, 0.36, copingCol);
-      }
-
-      // Iconic double-height recessed dark courtyard cutout right above West main entrance (230.8, 246.5)
-      if (isSouthWest) {
-        // Near the north end of the SW segment (right at 230.8, 246.5)
-        addWallBand(buckets.glass, a, c, 0.02, 0.24, baseY + 8.85, baseY + 16.4, 0.12, darkRecess, 4, 4);
-        // Dark steel reveal frame around the cutout
-        addWallBand(buckets.trim, a, c, 0.02, 0.24, baseY + 16.25, baseY + 16.55, 0.26, darkMetal);
-        addWallBand(buckets.trim, a, c, 0.02, 0.04, baseY + 8.85, baseY + 16.4, 0.26, darkMetal);
-        addWallBand(buckets.trim, a, c, 0.22, 0.24, baseY + 8.85, baseY + 16.4, 0.26, darkMetal);
-
-        // Main West Level-2 Entrance Doors + Monumental Concrete Grand Staircase (Oct 2026 Street View!)
-        // E5's west main entrance sits ONE FULL FLOOR UP at Level 2 (gfTop = baseY + 4.2 m, ~8.5 m)
-        // directly beneath the 2-storey recessed dark cutout, reached by a wide concrete staircase from the LRT crossing!
-        const mx = a[0] + dx * 0.13, my = a[1] + dy * 0.13;
-        const tx = dx / len, ty = dy / len;
-        const landingY = gfTop + 0.05; // Level-2 terrace flush with 2nd-floor glass band (~8.5 m)
-        const concreteCol = new THREE.Color(0xd2cfc6);
-        const cheekCol = new THREE.Color(0xb8b5ac);
-        const railCol = new THREE.Color(0x3a4046);
-        const doorFrameCol = new THREE.Color(0xb8c0c6);
-
-        // Triple silver-framed double glass doors at Level 2 + overhanging slim canopy
-        addWallBox(buckets.trim, mx + nx * 0.48, my + ny * 0.48, nx, ny, landingY + 2.85, landingY + 3.18, 7.6, 1.0, copingCol);
-        addWallBand(buckets.glass, a, c, 0.04, 0.22, landingY, landingY + 2.85, 0.36, new THREE.Color(0x2a3e4c), 2.5, 3);
-        for (const ds of [-3.4, -1.15, 1.15, 3.4]) {
-          addWallBox(buckets.trim, mx + tx * ds + nx * 0.40, my + ty * ds + ny * 0.40, nx, ny, landingY, landingY + 2.85, 0.14, 0.16, doorFrameCol);
-        }
-
-        // Level-2 concrete terrace landing projecting 3.4 m out from the wall (solid foundation down to foundY!)
-        const landDepth = 3.4;
-        const stairW = 8.4;
-        addWallBox(
-          buckets.trim,
-          mx + nx * (landDepth * 0.5),
-          my + ny * (landDepth * 0.5),
-          nx, ny,
-          foundY, landingY,
-          stairW + 0.9, landDepth,
-          concreteCol,
-        );
-
-        // Monumental 20-step concrete grand staircase descending outward from Level-2 landing to ION LRT crossing plaza!
-        const stairRun = 11.2;
-        const footDist = landDepth + stairRun;
-        const footE = mx + nx * footDist, footN = my + ny * footDist;
-        const footY = Math.min(landingY - 1.2, terrain.heightAt(footE, footN) + 0.06);
-        const nSteps = 20;
-        const stepRun = stairRun / nSteps;
-        const stepRise = (landingY - footY) / nSteps;
-
-        for (let s = 0; s < nSteps; s++) {
-          const d0 = landDepth + s * stepRun;
-          const dMid = d0 + stepRun * 0.5;
-          const yTop = landingY - (s + 1) * stepRise;
-          const yBot = Math.min(foundY, footY - 1.2);
-          addWallBox(
-            buckets.trim,
-            mx + nx * dMid,
-            my + ny * dMid,
-            nx, ny,
-            yBot, yTop,
-            stairW, stepRun + 0.06,
-            s % 2 === 0 ? concreteCol : new THREE.Color(0xc8c5bc),
-          );
-        }
-
-        // Solid sloped cheek / retaining walls flanking both sides of the grand stairs + 3 handrails (left, center, right)
-        for (const side of [-1, 1]) {
-          const lat = side * (stairW * 0.5 + 0.25);
-          for (let k = 0; k < 5; k++) {
-            const f0 = k / 5, f1 = (k + 1) / 5;
-            const dm = landDepth + ((f0 + f1) * 0.5) * stairRun;
-            const yTop = landingY - ((f0 + f1) * 0.5) * (landingY - footY) + 0.45;
-            addWallBox(
-              buckets.trim,
-              mx + tx * lat + nx * dm,
-              my + ty * lat + ny * dm,
-              nx, ny,
-              foundY, yTop,
-              0.48, (stairRun / 5) + 0.08,
-              cheekCol,
-            );
-          }
-        }
-        // Continuous sloped handrails + stanchion posts (left, center, right) — true sloped 3D rail beams!
-        const rHW = 0.032;
-        const rHH = 0.032;
-        for (const lat of [-stairW * 0.46, 0, stairW * 0.46]) {
-          for (let k = 0; k <= 4; k++) {
-            const f = k / 4;
-            const d = landDepth + f * stairRun;
-            const yBase = landingY - f * (landingY - footY);
-            const pe = mx + tx * lat + nx * d;
-            const pn = my + ty * lat + ny * d;
-            buckets.trim.prism(pe, pn, yBase, yBase + 0.96, 0.030, 0.030, 6, railCol, true);
-          }
-          // One continuous sloped 4-sided rail bar from top post (d = landDepth) to bottom post (d = footDist)
-          const tE = mx + tx * lat + nx * landDepth;
-          const tN = my + ty * lat + ny * landDepth;
-          const bE = mx + tx * lat + nx * footDist;
-          const bN = my + ty * lat + ny * footDist;
-          const tY = landingY + 0.95;
-          const bY = footY + 0.95;
-          const ox = tx * rHW, on = ty * rHW;
-          const pTLB: [number, number, number] = [tE - ox, tY - rHH, -(tN - on)];
-          const pTRB: [number, number, number] = [tE + ox, tY - rHH, -(tN + on)];
-          const pTLT: [number, number, number] = [tE - ox, tY + rHH, -(tN - on)];
-          const pTRT: [number, number, number] = [tE + ox, tY + rHH, -(tN + on)];
-          const pBLB: [number, number, number] = [bE - ox, bY - rHH, -(bN - on)];
-          const pBRB: [number, number, number] = [bE + ox, bY - rHH, -(bN + on)];
-          const pBLT: [number, number, number] = [bE - ox, bY + rHH, -(bN - on)];
-          const pBRT: [number, number, number] = [bE + ox, bY + rHH, -(bN + on)];
-          buckets.trim.quad(pTLT, pTRT, pBRT, pBLT, railCol); // top
-          buckets.trim.quad(pBRB, pTRB, pTLB, pBLB, railCol); // bottom
-          buckets.trim.quad(pTLB, pTLT, pBLT, pBLB, railCol); // left side
-          buckets.trim.quad(pTRT, pTRB, pBRB, pBRT, railCol); // right side
-        }
-        // Lower flat concrete landing apron seamlessly meeting the ION LRT crossing walkway
-        addWallBox(
-          buckets.trim,
-          mx + nx * (footDist + 1.4),
-          my + ny * (footDist + 1.4),
-          nx, ny,
-          footY - 0.6, footY + 0.04,
-          stairW + 0.6, 2.8,
-          concreteCol,
-        );
       }
     }
 
@@ -1007,8 +882,19 @@ function buildE5(b: Building, buckets: Buckets, terrain: Terrain): void {
   // NW 2-storey dark-charcoal vertical-ribbed Student Design Centre bay (part[0], seen in 10 & 14)
   if (nwPart) {
     const nwRing = ensureCCW(nwPart.footprint);
-    const nwTop = baseY + 8.6;
+    const nwTop = baseY + 9.4;
     addRingWalls(buckets.ribbed, nwRing, foundY, nwTop, new THREE.Color(0xd2d6da), 3.2, 4.0);
+    // Twin overhead doors face the lot on the short north end.
+    const gate = new THREE.Color(0x53585d);
+    for (const t of [0.26, 0.74]) {
+      const e = 226.47 - 13.55 * t, n = 315.4 - 7.11 * t;
+      const y = terrain.heightAt(e, n) + terrain.parkingLift;
+      addWallBox(buckets.trim, e, n, -0.465, 0.885, y - 0.1, y + 4.4, 5.55, 0.3, darkMetal);
+      addWallBox(buckets.trim, e - 0.07, n + 0.14, -0.465, 0.885, y, y + 4.1, 5.1, 0.1, gate);
+      for (let k = 1; k < 5; k++) {
+        addWallBox(buckets.trim, e - 0.11, n + 0.2, -0.465, 0.885, y + k * 0.82, y + k * 0.82 + 0.055, 5.1, 0.06, darkMetal);
+      }
+    }
     addFlatCap(buckets.roof, nwRing, nwTop, new THREE.Color(0x4a4f54), true, 8);
     addRoofCoping(buckets.trim, nwRing, nwTop, 0.35, 0.32, new THREE.Color(0x2c3035));
   }
@@ -1020,12 +906,9 @@ function buildE7(b: Building, buckets: Buckets, terrain: Terrain): void {
   const baseY = ringMedianTerrainY(b.footprint, terrain);
   const foundY = baseY - 2.4;
 
-  // Cleanly separate E7 main tower footprint from the protruding E7–E6 bridge peninsula
-  // (vertices with E > 300 && N > 275 belong to the skybridge peninsula in OSM)
-  const mainTowerRaw: Vec2[] = b.footprint.filter(([e, n]) => !(e > 299.5 && n > 275.5));
-  const mainRing = ensureCCW(mainTowerRaw);
+  const mainRing = ensureCCW(b.parts?.[0]?.footprint ?? b.footprint);
 
-  const parapetY = baseY + 28.0; // 7 full storeys
+  const parapetY = baseY + 30.15; // 7 full storeys
   const gfTop = baseY + 4.3;
 
   const whiteCol = new THREE.Color(0xffffff);
@@ -1043,17 +926,17 @@ function buildE7(b: Building, buckets: Buckets, terrain: Terrain): void {
     return false;
   };
   addRingWalls(buckets.curtain, mainRing, foundY, gfTop, glassTint, 6.0, 4.3);
-  addRingWalls(buckets.chevron, mainRing, gfTop, parapetY, whiteCol, 12.0, 3.95, (a, b) => !isAtriumFace(a, b));
-  addRingWalls(buckets.curtain, mainRing, gfTop, parapetY - 2.0, new THREE.Color(0xd0e6f4), 5.0, 4.0, (a, b) => isAtriumFace(a, b));
+  addRingWalls(buckets.chevron, mainRing, gfTop, parapetY, whiteCol, 12.0, 4.31, (a, b) => !isAtriumFace(a, b));
+  addRingWalls(buckets.curtain, mainRing, gfTop, parapetY, new THREE.Color(0xd0e6f4), 5.0, 4.0, (a, b) => isAtriumFace(a, b));
   addFlatCap(buckets.roof, mainRing, parapetY, roofCol, true, 12);
   addRoofCoping(buckets.trim, mainRing, parapetY, 0.55, 0.45, copingCol);
 
   // Rooftop mechanical penthouse setback (dark charcoal, seen in 04, 05, 08)
   const pentRing = offsetRing(mainRing, -6.0);
   if (ringArea(pentRing) > 40) {
-    addRingWalls(buckets.ribbed, pentRing, parapetY, parapetY + 3.4, new THREE.Color(0xd4d8dc), 4, 4);
-    addFlatCap(buckets.roof, pentRing, parapetY + 3.4, new THREE.Color(0x4e5358), true, 10);
-    addRoofCoping(buckets.trim, pentRing, parapetY + 3.4, 0.25, 0.3, darkMetal);
+    addRingWalls(buckets.ribbed, pentRing, parapetY, parapetY + 6.2, new THREE.Color(0xd4d8dc), 4, 4);
+    addFlatCap(buckets.roof, pentRing, parapetY + 6.2, new THREE.Color(0x4e5358), true, 10);
+    addRoofCoping(buckets.trim, pentRing, parapetY + 6.2, 0.25, 0.3, darkMetal);
   }
 
   // Per-facade Street View details on E7
@@ -1080,16 +963,6 @@ function buildE7(b: Building, buckets: Buckets, terrain: Terrain): void {
 
       // Recessed dark loading/service bay doors on SE corner (05)
       addWallBand(buckets.glass, a, c, 0.82, 0.94, baseY, baseY + 3.4, 0.10, new THREE.Color(0x25282c), 3, 3);
-
-      // Wide light-gray concrete south plaza extending toward service road + stainless bollards (04, 05)
-      const plazaDepth = 11.0;
-      const pRing: Vec2[] = [
-        [a[0] + nx * 0.2, a[1] + ny * 0.2],
-        [c[0] + nx * 0.2, c[1] + ny * 0.2],
-        [c[0] + nx * plazaDepth, c[1] + ny * plazaDepth],
-        [a[0] + nx * plazaDepth, a[1] + ny * plazaDepth],
-      ];
-      addDrapedCap(buckets.trim, pRing, terrain, 0.045, new THREE.Color(0xd2d5d8), 3.0);
 
       // Stainless steel bollards along south glass frontage (05)
       for (let k = 0; k < 5; k++) {
@@ -1125,17 +998,13 @@ function buildE7(b: Building, buckets: Buckets, terrain: Terrain): void {
     }
   }
 
-  // E5–E7 Connecting Full-Height Glass Atrium (seen in 04, 05, 14)
-  // Bridges E5 east wall [270.4, 232.9] -> [239.4, 291.0] and E7 west wall
-  const atrS1: Vec2 = [270.4, 232.9];
-  const atrS2: Vec2 = [282.8, 239.4];
-  const atrN2: Vec2 = [249.5, 302.5];
-  const atrN1: Vec2 = [239.4, 291.0];
-  const atrRing = ensureCCW([atrS1, atrS2, atrN2, atrN1]);
-  const atrTop = baseY + 23.2;
-  addRingWalls(buckets.curtain, atrRing, foundY, atrTop, new THREE.Color(0xd0e4ef), 5.0, 4.0);
-  addFlatCap(buckets.roof, atrRing, atrTop, new THREE.Color(0x5c666e), true, 10);
-  addRoofCoping(buckets.trim, atrRing, atrTop, 0.4, 0.35, darkMetal);
+  // The atrium is part of mainRing. A second shell cuts across the north entrance.
+  const atrS1: Vec2 = [270.41, 232.86];
+  const atrS2: Vec2 = [283.91, 239.86];
+  for (const pos of [[272.56, 233.98], [281.37, 238.52], [245.71, 294.28]] as Vec2[]) {
+    entrance(buckets, pos, pos[1] > 290 ? [-0.46, 0.888] : [0.46, -0.888],
+      terrain.heightAt(...pos) + terrain.parkingLift, 3.45);
+  }
 
   // South atrium entrance canopy & double glass doors (276.6, 236.2, seen in 04 & 05)
   const sAtrDx = atrS2[0] - atrS1[0], sAtrDy = atrS2[1] - atrS1[1];
@@ -1185,7 +1054,7 @@ function buildE7(b: Building, buckets: Buckets, terrain: Terrain): void {
   const bridgePart = b.parts?.[1];
   if (bridgePart) {
     const brRing = ensureCCW(bridgePart.footprint);
-    const brBot = baseY + 5.0; // Clears service drive cleanly
+    const brBot = baseY + 8.1; // Third-floor link between E7 and the E6 gallery
     const brSlabTop = brBot + 0.48;
     const brGlassTop = brSlabTop + 3.65;
     const brRoofTop = brGlassTop + 0.35;
@@ -1213,33 +1082,37 @@ function buildE6(b: Building, buckets: Buckets, terrain: Terrain): void {
   const foundY = baseY - 2.0;
   const ring = ensureCCW(b.footprint);
 
-  const parapetY = baseY + 21.6; // 5 full storeys (seen in 07, 08)
+  const parapetY = baseY + 22.2; // 5 full storeys (seen in 07, 08)
   const whiteCol = new THREE.Color(0xffffff);
   const copingCol = new THREE.Color(0x464e54);
   const roofCol = new THREE.Color(0x646a70);
 
   // Full 5-storey dark slate-zinc cladding with staggered vertical barcode windows
-  addRingWalls(buckets.e6zinc, ring, foundY, parapetY, whiteCol, 16.0, 12.8);
+  addRingWalls(buckets.trim, ring, foundY, baseY, copingCol, 6, 2);
+  addRingWalls(buckets.e6zinc, ring, baseY, parapetY, whiteCol, 16, 13.32);
   addFlatCap(buckets.roof, ring, parapetY, roofCol, true, 12);
   addRoofCoping(buckets.trim, ring, parapetY, 0.45, 0.38, copingCol);
 
   // Rooftop mechanical penthouse (lighter horizontally-louvered/ribbed gray screen, seen in 07, 08)
-  const pentRing = offsetRing(ring, -5.2);
+  // Inset the mechanical screen from the main rectangle, clear of the
+  // two short vestibules and the returns around the exhaust risers.
+  const pentRing: Vec2[] = [[331.4, 284.4], [348.8, 251.5], [368.1, 261.6], [350.8, 294.6]];
   if (ringArea(pentRing) > 30) {
-    addRingWalls(buckets.ribbed, pentRing, parapetY, parapetY + 3.4, new THREE.Color(0x9ca4aa), 3.6, 3.4);
-    addFlatCap(buckets.roof, pentRing, parapetY + 3.4, new THREE.Color(0x5c6268), true, 10);
-    addRoofCoping(buckets.trim, pentRing, parapetY + 3.4, 0.25, 0.25, new THREE.Color(0x6e767c));
+    addRingWalls(buckets.ribbed, pentRing, parapetY, parapetY + 5.6, new THREE.Color(0x9ca4aa), 3.6, 3.4);
+    addFlatCap(buckets.roof, pentRing, parapetY + 5.6, new THREE.Color(0x5c6268), true, 10);
+    addRoofCoping(buckets.trim, pentRing, parapetY + 5.6, 0.25, 0.25, new THREE.Color(0x6e767c));
     // Twin stainless steel exhaust stacks on roof (seen in 05 & 06)
     const [ce, cn] = ringCentroid(pentRing);
-    buckets.trim.prism(ce - 2.2, cn - 1.5, parapetY + 3.4, parapetY + 5.8, 0.36, 0.32, 10, new THREE.Color(0xc2c8cc), true);
-    buckets.trim.prism(ce + 0.6, cn - 2.2, parapetY + 3.4, parapetY + 5.6, 0.36, 0.32, 10, new THREE.Color(0xc2c8cc), true);
+    buckets.trim.prism(ce - 2.2, cn - 1.5, parapetY + 5.6, parapetY + 11.9, 0.36, 0.32, 10, new THREE.Color(0xc2c8cc), true);
+    buckets.trim.prism(ce + 0.6, cn - 2.2, parapetY + 5.6, parapetY + 11.9, 0.36, 0.32, 10, new THREE.Color(0xc2c8cc), true);
   }
 
-  // SW Corner Entrance (342.1, 250.4 — recessed dark doors, yellow bollards, steps & handrail, seen in 07)
-  const entE = 345.0, entN = 248.6;
-  const entY = terrain.heightAt(entE, entN);
+  for (const { pos, normal, service } of e6Doors) {
+    entrance(buckets, pos, normal, terrain.heightAt(...pos) + terrain.parkingLift, service ? 1.36 : 3.65, service);
+  }
+
   // Yellow safety bollards
-  for (const [be, bn] of [[341.2, 249.4], [343.6, 247.0], [347.8, 248.2]] as Vec2[]) {
+  for (const [be, bn] of [[340.4, 251.2], [343.6, 247.0], [347.8, 248.2]] as Vec2[]) {
     const by = terrain.heightAt(be, bn);
     buckets.paint.prism(be, bn, by, by + 0.95, 0.08, 0.08, 8, new THREE.Color(0xe6b822), true);
   }
@@ -1340,7 +1213,6 @@ function buildEngParkingLots(
   nearBuildings: Building[],
 ): void {
   const asphaltCol = new THREE.Color(0xc8ccd0); // Neutral multiplier so weathered asphalt texture matches road gray
-  const curbCol = new THREE.Color(0xc2c4c0);
   const stripeCol = new THREE.Color(0xe6e4dc);
   const carPalette = [
     new THREE.Color(0xd8dce0),
@@ -1355,13 +1227,10 @@ function buildEngParkingLots(
 
   for (const lot of lots) {
     const ring = ensureCCW(lot.footprint);
-    // Draped asphalt cap (depth 12 subdivision -> zero below-terrain sag!)
     const lotTerrain = terrain.parkingSurface(lot.id);
-    addDrapedCap(buckets.asphalt, ring, lotTerrain, terrain.parkingLift, asphaltCol, 2.6);
+    addLotSurface(buckets.asphalt, lot, lotTerrain, asphaltCol);
 
-    // Continuous mitered curb around the lot, opening ONLY for adjacent roads/service drives
-    const outer = offsetRing(ring, 0.22);
-    const inner = offsetRing(ring, 0.0);
+    // DistrictPaving borders the joined lot and approach footprint.
     const nPts = ring.length;
     for (let i = 0; i < nPts; i++) {
       const a = ring[i], b = ring[(i + 1) % nPts];
@@ -1369,32 +1238,6 @@ function buildEngParkingLots(
       const len = Math.hypot(dx, dy);
       if (len < 0.4) continue;
       const nx = dy / len, ny = -dx / len;
-
-      const j = (i + 1) % nPts;
-      const blocked = (_t: number, e: number, n: number) =>
-        pavement.inParking(e, n, lot.id) || pavement.inPathMask(e, n, MASK_ANY_ROAD, 0.05);
-      forEachCurbRun(inner[i], outer[i], inner[j], outer[j], len, lotTerrain === terrain ? 2.1 : 0.7, blocked, (t0, t1) => {
-        const i0E = inner[i][0] + (inner[j][0] - inner[i][0]) * t0;
-        const i0N = inner[i][1] + (inner[j][1] - inner[i][1]) * t0;
-        const i1E = inner[i][0] + (inner[j][0] - inner[i][0]) * t1;
-        const i1N = inner[i][1] + (inner[j][1] - inner[i][1]) * t1;
-        const o0E = outer[i][0] + (outer[j][0] - outer[i][0]) * t0;
-        const o0N = outer[i][1] + (outer[j][1] - outer[i][1]) * t0;
-        const o1E = outer[i][0] + (outer[j][0] - outer[i][0]) * t1;
-        const o1N = outer[i][1] + (outer[j][1] - outer[i][1]) * t1;
-
-        const y0 = lotTerrain.heightAt(i0E, i0N);
-        const y1 = lotTerrain.heightAt(i1E, i1N);
-        const top0 = y0 + terrain.parkingLift + 0.11, top1 = y1 + terrain.parkingLift + 0.11;
-        const bot0 = y0 - 0.15, bot1 = y1 - 0.15;
-
-        // Top face
-        buckets.trim.quad([i0E, top0, -i0N], [i1E, top1, -i1N], [o1E, top1, -o1N], [o0E, top0, -o0N], curbCol);
-        // Inner face
-        buckets.trim.quad([i1E, bot1, -i1N], [i0E, bot0, -i0N], [i0E, top0, -i0N], [i1E, top1, -i1N], curbCol);
-        // Outer face
-        buckets.trim.quad([o0E, bot0, -o0N], [o1E, bot1, -o1N], [o1E, top1, -o1N], [o0E, top0, -o0N], curbCol);
-      });
 
       // 90° perpendicular stall lines strictly inside curbed edges >= 14 m
       if (len >= 14) {
@@ -1542,6 +1385,7 @@ function buildEngTrees(
 ): void {
   const isClear = (e: number, n: number): boolean => {
     if (pavement.inPathMask(e, n, MASK_ALL_PATHS, 0.85)) return false;
+    if (pavement.concretePads.some(p => pointInRing(e, n, p))) return false;
     if (pavement.inParking(e, n)) return false;
     if (lots.some((l) => pointInRing(e, n, l.footprint) || distSqToRing(e, n, l.footprint) < 1.2)) return false;
     if (nearBuildings.some((b) => pointInRing(e, n, b.footprint) || distSqToRing(e, n, b.footprint) < 4.5)) return false;
@@ -1591,7 +1435,7 @@ function buildEngGrass(
       }
       return { ring, minX: minX - pad, maxX: maxX + pad, minY: minY - pad, maxY: maxY + pad };
     });
-  const lotBoxes = makeBoxes(lots.map((l) => l.footprint), Math.sqrt(0.35));
+  const lotBoxes = makeBoxes([...lots.map(l => l.footprint), ...pavement.concretePads], Math.sqrt(0.35));
   const bldgBoxes = makeBoxes(nearBuildings.map((b) => b.footprint), Math.sqrt(2.2));
 
   const blocked = (e: number, n: number): boolean => {
@@ -1719,8 +1563,21 @@ export function buildEngineeringLandmarks(
   const e6 = byId.get(ENG_IDS.e6);
   const e3 = byId.get(ENG_IDS.e3);
 
-  if (e5) buildE5(e5, buckets, terrain);
-  if (e7) buildE7(e7, buckets, terrain);
+  if (e5) {
+    buildE5(e5, buckets, terrain);
+    // The two Design Centre garage bays open directly onto the north lane.
+    pavement.concretePads.push([[212.92, 308.29], [226.47, 315.4], [223.93, 320.13], [210.38, 313.02]]);
+  }
+  if (e7) {
+    buildE7(e7, buckets, terrain);
+    // Fill the forecourts up to the south drive and the north bike shelter.
+    // The through walks cross the slabs, clear of the walls.
+    pavement.concretePads.push(
+      e7Court,
+      [[223.93, 320.13], [263.26, 341.33], [276.15, 318.29], [248.48, 303.94],
+        [251.87, 297.49], [239.45, 291.04]],
+    );
+  }
   if (e6) buildE6(e6, buckets, terrain);
   if (e3) buildE5E3Overpass(e3, buckets, terrain);
 
