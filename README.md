@@ -84,12 +84,14 @@ The sign uses Three.js's bundled Helvetiker Bold font, with the Magenta notice e
 
 The playable campus (`363.1 ha`, `744` buildings, `177` parking lots) is separated into **28 UWP-sized verification areas** (`100%` coverage, zero gaps, median `12.9 ha` vs. UWP's `11.0 ha` road-bounded footprint) for one-by-one verification against Google Maps and Street View.
 
+The [step-by-step Hanzpo verification guide](docs/hanzpo-verification.md) starts with a basic Street View model, then checks every facade and road against waterloo.hanzpo.com. It includes roads on the boundary and up to 8 m outside it, with repeat reviews after repairs.
+
 ![University of Waterloo Campus — 28 UWP-Sized Verification Areas](docs/campus_verification_areas.png)
 
 ### East of Railway — UWP, Plaza, Engineering & East Campus (`A01–A04`)
-- [ ] **A01 — UWP Residences (Benchmark)** (`11.0 ha`, 16 bldgs / 16 lots, `?pos=659,64`) — CMH, Eby, Beck, Grand Commons, Wilmot, Wellesley, Waterloo & Woolwich Courts, WCRI Hammar (`uwp.ts`, `streetscape.ts`)
-- [ ] **A02 — University Shops Plaza & E5/E6/E7** (`9.5 ha`, 32 bldgs / 6 lots, `?pos=341,271`) — University Shops Plaza, E5, E6, E7 (Pearl Sullivan), ECH, AVRI, UW ION Station (`plaza.ts`, `engineering.ts`, `streetscape.ts`)
-- [ ] **A03 — East Campus South & Bus Terminus** (`7.2 ha`, 9 bldgs / 8 lots, `?pos=181,530`) — GRT Bus Terminus, EC1–EC5, Transit Plaza Rd, Phillip/Columbia SW (`terminus.ts`, `eastCampus.ts`, `streetscape.ts`)
+- [x] **A01 — UWP Residences (Benchmark)** (`11.0 ha`, 16 bldgs / 16 lots, `?pos=659,64`) — CMH, Eby, Beck, Grand Commons, Wilmot, Wellesley, Waterloo & Woolwich Courts, WCRI Hammar (`uwp.ts`, `streetscape.ts`)
+- [x] **A02 — University Shops Plaza & E5/E6/E7** (`9.5 ha`, 32 bldgs / 6 lots, `?pos=341,271`) — University Shops Plaza, E5, E6, E7 (Pearl Sullivan), ECH, AVRI, UW ION Station (`plaza.ts`, `engineering.ts`, `streetscape.ts`)
+- [x] **A03 — East Campus South & Bus Terminus** (`7.2 ha`, 9 bldgs / 8 lots, `?pos=181,530`) — GRT Bus Terminus, EC1–EC5, Transit Plaza Rd, Phillip/Columbia SW (`terminus.ts`, `eastCampus.ts`, `streetscape.ts`)
 - [ ] **A04 — Columbia North-East (EC North & Tech)** (`11.2 ha`, 12 bldgs / 15 lots, `?pos=174,800`) — FleetComplete, Lakes Software, WIW, RIM 21 (Columbia Place), Batavia Pl (`eastCampus.ts`, `lesterColumbia.ts`, `streetscape.ts`)
 
 ### Phillip & Lester Student District (`A05–A08`)

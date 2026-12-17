@@ -4,7 +4,7 @@ import type { Terrain } from "./terrain";
 /**
  * Shared Terrain-Conformal Smooth-Normal Clipping Engine.
  *
- * Clips any 2D triangle against the exact `3 m × 3 m` terrain mesh cells and their SW->NE
+ * Clips any 2D triangle against the terrain mesh cells, including refined verges, and their SW->NE
  * diagonal (`fx >= fy` / `fx <= fy`, matching `Terrain.heightAt()` and `Terrain.buildGroundGroup()`).
  *
  * Every emitted sub-triangle is 100% coplanar with the single terrain triangle underneath it:
@@ -77,6 +77,8 @@ export function forEachConformalTri(
 
   // Fast O(1) path: entire triangle fits inside a single terrain cell AND on one side of its diagonal!
   if (c0 >= 0 && c0 < cols - 1 && r0 >= 0 && r0 < rows - 1 && c0 === c1 && r0 === r1 && c0Raw === c0 && c1Raw === c0 && r0Raw === r0 && r1Raw === r0) {
+    const patch = terrain.refinedCells.get(r0 * cols + c0);
+    if (patch) return forEachConformalTri(a, b, c, patch, onTri);
     const cx0 = minE + c0 * stepE;
     const cy0 = minN + r0 * stepN;
     const da = (a[0] - cx0) * stepN - (a[1] - cy0) * stepE;
@@ -116,6 +118,13 @@ export function forEachConformalTri(
 
       if (r < 0 || r >= rows - 1 || colIdx < 0 || colIdx >= cols - 1) {
         fan(cellClip);
+        continue;
+      }
+      const patch = terrain.refinedCells.get(r * cols + colIdx);
+      if (patch) {
+        for (let k = 1; k + 1 < cellClip.length; k++) {
+          forEachConformalTri(cellClip[0], cellClip[k], cellClip[k + 1], patch, onTri);
+        }
         continue;
       }
 

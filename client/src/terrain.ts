@@ -1,4 +1,5 @@
-import { enToTpr, platformBays, platformEdge, tprToEN, TPR_UN, TPR_UX } from "./transitPlaza";
+import { campusDoors } from "./a03Access";
+import { enToTpr, platformBays, tprToEN, TPR_UN, TPR_UX } from "./transitPlaza";
 import { e7Court, type E5Stair, type IslandAccess } from "./a02Access";
 import { LESTER_RAMP, residences } from "./a01Access";
 import * as THREE from "three";
@@ -30,6 +31,9 @@ export interface WaterTerrainInfo {
 }
 
 const TARGET_MESH_SPACING_M = 3.0;
+// A narrow verge may separate two independently graded surfaces. Subdivide
+// only conflicting cells so a parking pad cannot dictate the opposite curb.
+const VERGE_DIVISIONS = 5;
 
 /** Biweight kernel radius (m) for local linear plane fits on A01 parking lots (mirrors A01 road smoothing). */
 const A01_LOT_FIT_RADIUS = 24.0;
@@ -61,6 +65,11 @@ export const A01_GUARD: Vec2[] = [
 export const A02_POLY: Vec2[] = [
   [116.3311, 344.5190], [370.6189, 488.4415], [536.9128, 184.9366],
   [403.4303, 46.9799], [257.2707, 167.0395], [175.2424, 258.7621],
+];
+
+// East Campus between the rail line, Columbia, Phillip and Transit Plaza.
+export const A03_POLY: Vec2[] = [
+  [5.22, 596.5697], [228.1879, 707.6808], [370.6189, 488.4415], [116.3311, 344.5190],
 ];
 
 function pointInRing(x: number, y: number, ring: Vec2[]): boolean {
@@ -155,6 +164,7 @@ export class Terrain {
   readonly stepN: number;
 
   private readonly heights: Float32Array;
+  readonly refinedCells = new Map<number, Terrain>();
   private waterBedMask: Float32Array | null = null;
   private parkingLockedMask: Uint8Array | null = null;
   private lidarHeights: Float32Array | null = null;
@@ -384,6 +394,10 @@ export class Terrain {
 
     const c0 = Math.min(this.cols - 2, Math.max(0, Math.floor(u)));
     const r0 = Math.min(this.rows - 2, Math.max(0, Math.floor(v)));
+    if (h === this.heights && this.refinedCells.size) {
+      const patch = this.refinedCells.get(r0 * this.cols + c0);
+      if (patch) return patch.heightAt(east, north);
+    }
     const fx = u - c0;
     const fy = v - r0;
 
@@ -790,6 +804,17 @@ export class Terrain {
       }
       clusterC0.set(root, c0);
       for (const li of idxs) lotHeights.set(lots[li].id, c0);
+    }
+
+    // The west pedestrian link has less than a metre of verge between
+    // the EC2 lot and the cycleway. Carry the boarding grade into that
+    // cluster instead of putting the entire rise in the last paving cell.
+    const north = lotHeights.get("r2089802"), south = lotHeights.get("w175811073");
+    const westLot = lots.findIndex(lot => lot.id === "w1020484621");
+    if (westLot >= 0 && north !== undefined && south !== undefined) {
+      const root = find(westLot), level = (north + south) / 2;
+      clusterC0.set(root, level);
+      for (const i of clusters.get(root)!) lotHeights.set(lots[i].id, level);
     }
 
     const lockedVal = new Float64Array(vertCount);
@@ -1870,11 +1895,12 @@ export class Terrain {
     const grid = this.heights.slice();
     const weights = new Map<number, number>();
     const road = mode === "road";
-    const radius = road ? 20 : 12;
+    const radius = road ? 28 : 18;
     const diagonal = Math.hypot(stepE, stepN);
     for (const p of paths) {
       if (p.bridge || !(road ? isAnyRoad(p.kind) : isPavedWalk(p))) continue;
-      const half = pathHalfWidth(p) + (road ? 0.3 : 0.15);
+      const through = road || p.kind === "cycleway";
+      const half = pathHalfWidth(p) + (through ? 0.3 : 0.15);
       const reach = half + diagonal;
       for (let i = 1; i < p.points.length; i++) {
         const [x, y] = p.points[i - 1], [ex, ey] = p.points[i];
@@ -1909,10 +1935,10 @@ export class Terrain {
           }
           if (w <= 1e-8) continue;
           const slope = (w * sxy - sx * sy) / Math.max(1e-8, w * sxx - sx * sx);
-          const grade = road ? Math.max(-0.08, Math.min(0.08, slope)) : slope;
+          const grade = through ? Math.max(-0.08, Math.min(0.08, slope)) : slope;
           const target = (sy - grade * sx) / w;
           // Through roads and sidewalks take priority over short connecting approaches.
-          const priority = p.kind === "sidewalk" || p.kind === "arterial" ? 4 : 1;
+          const priority = p.kind === "cycleway" ? 8 : p.kind === "sidewalk" || p.kind === "arterial" ? 4 : 1;
           const weight = priority * Math.min(1, len / 6) / (1 + distance ** 2 + end ** 2);
           const idx = r * cols + c;
           const total = (weights.get(idx) ?? 0) + weight;
@@ -1965,6 +1991,7 @@ export class Terrain {
       return this;
     }
     const { grid, weights } = this.fitPavementGrade(paths, "walk");
+    const shoulders = this.finishCorridors(paths, pavement, grid, weights);
     // Level the triangles supporting each UWP sill across the whole door.
     // Ease back to the fitted grade on the sides and down the ramp.
     for (const { door: [e, n], normal: [u, v], depth } of Object.values(residences)) {
@@ -1981,6 +2008,8 @@ export class Terrain {
           const distance = Math.hypot(Math.max(0, side), dx * u + dy * v);
           const blend = Math.max(0, Math.min(1, (6 - distance) / 3));
           grid[idx] += (level - grid[idx]) * blend;
+          // Keep the sill level even when a road's support band reaches it.
+          if (!this.parkingLockedMask?.[idx]) this.heights[idx] += (level - this.heights[idx]) * blend;
         }
       }
     }
@@ -1992,36 +2021,193 @@ export class Terrain {
     }
     this.joinDistrictGrades(grid, weights, pavement);
     if (pavement.inPathMask(321.3, 224.37, MASK_ANY_ROAD)) this.gradeForecourt(grid);
+    if (pavement.inPathMask(175.96, 502.51, MASK_ANY_ROAD)) this.gradeEastCampus(grid, shoulders);
     this.gradeTracks(grid);
-    if (pavement.inPathMask(...tprToEN(100, 0), MASK_ANY_ROAD)) this.gradeBusStation(grid, pavement);
+    if (pavement.inPathMask(...tprToEN(100, 0), MASK_ANY_ROAD)) this.gradeBusStation(grid, shoulders);
     const surface = new Terrain(this.meta, this.cols, this.rows, grid);
+    this.fitVergeCells(shoulders, surface, pavement);
     this.walks = { surface, ...offsets };
     return surface;
   }
 
-  // The road, all four bays and the intermediate crossings share a level
-  // bench. Adjacent parking pads have different elevations on each side.
-  private gradeBusStation(grid: Float32Array, pavement: PavementIndex): void {
+  // The small courts are surrounded by level parking rows. Ease the ground
+  // between their locked edges, keeping each doorway level across its width.
+  private gradeEastCampus(grid: Float32Array, shoulders: Map<number, number>): void {
+    const { heights, cols } = this;
+    const free: number[] = [];
+    const next: number[] = [];
+    this.visitGrade(5, 344, 371, 708, 8, (k, e, n) => {
+      if (enToTpr(e, n)[1] < 18) return;
+      // Include the far side of the Phillip trail where the survey edge
+      // runs through the curb instead of through the centre of the road.
+      if (!pointInRing(e, n, A03_POLY) && distSqToRing(e, n, A03_POLY) > 8 ** 2) return;
+      shoulders.delete(k);
+      if (this.parkingLockedMask?.[k]) return;
+      free.push(k);
+    }, true);
+    // Symmetric averaging preserves a constant grade on the approaches to
+    // Columbia and Phillip. Keep the platform bench and tracks independent.
+    for (let pass = 0; pass < 24; pass++) {
+      for (let i = 0; i < free.length; i++) {
+        const k = free[i];
+        const mean = (heights[k - 1] + heights[k + 1] + heights[k - cols] + heights[k + cols]) / 4;
+        next[i] = heights[k] + 0.72 * (mean - heights[k]);
+      }
+      for (let i = 0; i < free.length; i++) heights[free[i]] = next[i];
+    }
+    for (const { pos: [x, y] } of campusDoors) {
+      // Where a locked cell reaches a jamb, extend its level across
+      // the opening instead of drawing the free end down to the lawn.
+      let level = this.heightAt(x, y);
+      this.visitGrade(x, y, x, y, 5, (k, e, n) => {
+        if (this.parkingLockedMask?.[k] && Math.hypot(x - e, y - n) < 5) level = heights[k];
+      }, true);
+      this.visitGrade(x, y, x, y, 8, (k, e, n) => {
+        const w = 1 - smoothstep((Math.hypot(x - e, y - n) - 5) / 3);
+        heights[k] += w * (level - heights[k]);
+      });
+    }
+    for (const k of free) grid[k] = heights[k];
+  }
+
+  // Fit the whole paved width after building and water edits. Filter the
+  // residual bends at joins between short mapped segments, preserving a
+  // steady incline by averaging only symmetric pairs on the same corridor.
+  private finishCorridors(paths: Path[], pavement: PavementIndex, grid: Float32Array, walks: Map<number, number>) {
+    const bed = this.fitPavementGrade(paths, "road");
+    const { heights, cols, rows } = this;
+    const shoulders = new Map<number, number>();
+    const smoothJoins = (h: Float32Array, weights: Map<number, number>) => {
+      const next = h.slice();
+      const interior = [...weights.keys()].filter(k => k % cols !== 0 && k % cols !== cols - 1 &&
+        weights.has(k - 1) && weights.has(k + 1) && weights.has(k - cols) && weights.has(k + cols));
+      for (let pass = 0; pass < 5; pass++) {
+        for (const k of interior) {
+          next[k] = h[k] * 0.4 + (h[k - 1] + h[k + 1] + h[k - cols] + h[k + cols]) * 0.15;
+        }
+        h.set(next);
+      }
+    };
+    smoothJoins(bed.grid, bed.weights);
+    smoothJoins(grid, walks);
+    for (const k of new Set([...bed.weights.keys(), ...walks.keys()])) {
+      const c = k % cols, r = Math.floor(k / cols);
+      if (!c || !r || c === cols - 1 || r === rows - 1 || this.waterBedMask?.[k]) continue;
+      const e = this.meta.minE + c * this.stepE, n = this.meta.minN + r * this.stepN;
+      if (this.isUnderRoadBridge(e, n)) continue;
+      const road = bed.weights.has(k);
+      const target = road ? bed.grid[k] : grid[k];
+      const change = Math.max(-0.25, Math.min(0.25, target - heights[k]));
+      if (!this.parkingLockedMask?.[k]) {
+        heights[k] += change;
+        continue;
+      }
+      // Only split where there is space for a separate verge. At a lot
+      // entrance the road must meet the parking plane instead.
+      if (Math.abs(change) < (road ? 0.035 : 0.07) || pavement.inParkingDeep(e, n, 1.5)) continue;
+      const near = pavement.nearestPathMask(e, n, road ? MASK_ANY_ROAD : MASK_WALKWAY, 12);
+      if (!near || near.dist > near.halfW + 4.3) continue;
+      if (!pavement.nearestParkingEdge(near.cx, near.cy, near.halfW + 1.6)) {
+        shoulders.set(k, change);
+        grid[k] = heights[k];
+      }
+    }
+    return shoulders;
+  }
+
+  // A full grid square is locked wherever it touches a flat lot. Recover the
+  // road-side part of that square with a finer, matching SW-NE triangulation.
+  // The correction is zero along the outside of the affected cells.
+  private fitVergeCells(shoulders: Map<number, number>, surface: Terrain, pavement: PavementIndex): void {
+    if (!shoulders.size) return;
+    const { cols, stepE, stepN } = this;
+    const delta = new Float32Array(this.heights.length);
+    const cells = new Set<number>();
+    for (const [k, change] of shoulders) {
+      if (k < cols || k >= delta.length - cols || k % cols === 0 || k % cols === cols - 1) continue;
+      delta[k] = change;
+      cells.add(k); cells.add(k - 1); cells.add(k - cols); cells.add(k - cols - 1);
+    }
+    const div = VERGE_DIVISIONS, size = div + 1;
+    const diagonal = Math.hypot(stepE, stepN) / div;
+    // Keep the original coarse grids until every correction has been sampled.
+    const groundNodes = this.heights.slice(), walkNodes = surface.heights.slice();
+    for (const k of cells) {
+      const minE = this.meta.minE + k % cols * stepE;
+      const minN = this.meta.minN + Math.floor(k / cols) * stepN;
+      const meta = { ...this.meta, minE, minN, maxE: minE + stepE, maxN: minN + stepN, cols: size, rows: size };
+      const ground = new Float32Array(size * size), walk = new Float32Array(size * size);
+      let cut = false, adjusted = false;
+      for (let j = 0; j <= div; j++) for (let i = 0; i <= div; i++) {
+        const e = minE + stepE * i / div, n = minN + stepN * j / div;
+        const edge = pavement.nearestParkingEdge(e, n, diagonal + 1, true);
+        let weight = 1;
+        if (edge) {
+          if (edge.inside || edge.dist < 1e-6) weight = 0;
+          else {
+            // Project the three incident edge directions onto the verge
+            // normal. A full diagonal overestimates the reach on a skew road.
+            const dx = (edge.cx - e) * stepE, dy = (edge.cy - n) * stepN;
+            const reach = Math.max(Math.abs(dx), Math.abs(dy), Math.abs(dx + dy)) / (div * edge.dist);
+            const bike = pavement.nearestPathMask(e, n, PATH_KIND_BIT.cycleway, 4);
+            const gap = bike ? bike.dist - bike.halfW - 0.1 + edge.dist : Infinity;
+            const run = Math.max(0.15, Math.min(1, gap - 2 * reach));
+            weight = Math.min(1, Math.max(0, (edge.dist - reach) / run));
+          }
+        }
+        const target = this.sampleHeights(delta, e, n);
+        const change = weight * target;
+        if (Math.abs(target - change) > 1e-6) cut = true;
+        if (Math.abs(change) > 1e-6) adjusted = true;
+        ground[j * size + i] = this.sampleHeights(groundNodes, e, n) + change;
+        walk[j * size + i] = this.sampleHeights(walkNodes, e, n) + change;
+        if ((i === 0 || i === div) && (j === 0 || j === div)) {
+          const node = k + (j * cols + i) / div;
+          this.heights[node] = ground[j * size + i];
+          surface.heights[node] = walk[j * size + i];
+        }
+      }
+      // A constant weight across a cell leaves the original triangulation
+      // exact. Keep the finer mesh only where the transition bends it.
+      if (!cut || !adjusted) continue;
+      this.refinedCells.set(k, new Terrain(meta, size, size, ground));
+      surface.refinedCells.set(k, new Terrain(meta, size, size, walk));
+    }
+  }
+
+  // Hold both cycleways on the same level as the bays. End the transition
+  // in the grass between the outer path borders and the adjacent flat lots.
+  private gradeBusStation(grid: Float32Array, shoulders: Map<number, number>): void {
     const start = Math.min(...platformBays.map(b => b.u0));
     const end = Math.max(...platformBays.map(b => b.u1));
     const level = (this.heightAt(...tprToEN(180, -20)) + this.heightAt(...tprToEN(180, 20))) / 2;
-    // The grid diagonal runs SW to NE. Across the road the two projections
-    // have opposite signs, so the reach of one triangle is the larger leg.
     const across = Math.max(TPR_UN * this.stepE, TPR_UX * this.stepN);
     const along = TPR_UX * this.stepE + TPR_UN * this.stepN;
-    const [x, y] = tprToEN(start, 0), [a, b] = tprToEN(end, 0);
+    // Ease into the uphill approach to Phillip. A direct blend into the
+    // lower south lot would send the path downhill first, then sharply up.
+    const junction = 255;
+    const uphill = this.heightAt(...tprToEN(junction, 0));
+    const [x, y] = tprToEN(start, 0), [a, b] = tprToEN(junction, 0);
     this.visitGrade(x, y, a, b, 35, (idx, e, n) => {
       const [u, v] = enToTpr(e, n);
-      const outside = Math.max(start - u, u - end) - along;
-      const side = Math.abs(v) - platformEdge - across;
-      const weight = (1 - smoothstep(outside / (u < start ? 6 : 12))) * (1 - smoothstep(side / 5));
+      const east = u - end - along;
+      // Ease down to the ION crossing across both tracks' approaches.
+      // Leave the track bed in control west of the shoulder.
+      const west = start - along - u;
+      const target = west > 0 ? level + (this.railHeightAt(e, n) - level) * smoothstep(west / 11)
+        : level + (uphill - level) * smoothstep(east / (junction - end - along));
+      const side = Math.abs(v) - 14 - across;
+      const weight = (1 - smoothstep((west - 9) / 2)) * (1 - smoothstep(side / 10))
+        * (1 - smoothstep((u - junction + 12) / 12));
       if (!weight) return;
-      // Lot locking covers whole grid squares. Only reclaim the outer
-      // margin when its triangles cannot reach the parallel parking edge.
-      if (this.parkingLockedMask?.[idx] &&
-          (side > 0 || outside > 0 || pavement.nearestParkingEdge(e, n, across + 0.1))) return;
-      this.heights[idx] += weight * (level - this.heights[idx]);
-      grid[idx] += weight * (level - grid[idx]);
+      if (this.parkingLockedMask?.[idx]) {
+        grid[idx] = this.heights[idx];
+        const change = shoulders.get(idx) ?? 0;
+        shoulders.set(idx, change + weight * (target - this.heights[idx] - change));
+      } else {
+        this.heights[idx] += weight * (target - this.heights[idx]);
+        grid[idx] += weight * (target - grid[idx]);
+      }
     }, true);
   }
 
@@ -2135,13 +2321,13 @@ export class Terrain {
       const x = idx % cols;
       if (!x || x === cols - 1) continue;
       const e = this.meta.minE + x * stepE, n = this.meta.minN + Math.floor(idx / cols) * stepN;
-      if (!this.a01LotMask?.[idx] && !pointInRing(e, n, A01_GUARD) && !pointInRing(e, n, A02_POLY)) continue;
+      if (!this.a01LotMask?.[idx] && !pointInRing(e, n, A01_GUARD) && !pointInRing(e, n, A02_POLY) && !pointInRing(e, n, A03_POLY)) continue;
       shared.push(idx);
       // Flat lots also lock supporting vertices just beyond their ring.
       // A sidewalk fit must never lift one corner of the lot.
       if (weights.has(idx) && (!this.parkingLockedMask?.[idx] || this.a01LotMask?.[idx])) {
         const road = pavement.nearestPathMask(e, n, MASK_ANY_ROAD, 10);
-        const w = road ? smoothstep((road.dist - road.halfW) / 4) : 1;
+        const w = road ? smoothstep((road.dist - road.halfW - 2.5) / 3) : 1;
         if (!pavement.inParking(e, n)) heights[idx] += w * (grid[idx] - heights[idx]);
       }
       if (this.a01LotMask?.[idx] && !pavement.inParkingDeep(e, n, 3)) edge.set(idx, heights[idx]);
@@ -2165,7 +2351,7 @@ export class Terrain {
       const walk = pavement.nearestPathMask(e, n, MASK_CONCRETE_WALK | MASK_ASPHALT_WALK | PATH_KIND_BIT.cycleway, 2);
       if (walk) {
         const lift = pavement.inPathMask(walk.cx, walk.cy, MASK_ASPHALT_WALK) ? lifts.asphalt : lifts[walk.kind];
-        return { surface, lift: pointInRing(e, n, A01_GUARD) || pointInRing(e, n, A02_POLY) ? this.parkingLift : lift, halfWidth: walk.halfW };
+        return { surface, lift: pointInRing(e, n, A01_GUARD) || pointInRing(e, n, A02_POLY) || pointInRing(e, n, A03_POLY) ? this.parkingLift : lift, halfWidth: walk.halfW };
       }
       const lot = pavement.parkingIdAt(e, n);
       if (lot) return { surface: this.parkingSurface(lot), lift: this.parkingLift, halfWidth: Infinity };
@@ -2182,7 +2368,7 @@ export class Terrain {
       const { pavement, surface, lifts } = this.walks;
       const lotId = pavement.parkingIdAt(east, north);
       const rise = pavement.districtRiseAt?.(east, north);
-      if (rise !== undefined || (pavement.districtRiseAt && (pointInRing(east, north, A01_GUARD) || pointInRing(east, north, A02_POLY)))) {
+      if (rise !== undefined || (pavement.districtRiseAt && (pointInRing(east, north, A01_GUARD) || pointInRing(east, north, A02_POLY) || pointInRing(east, north, A03_POLY)))) {
         // Beyond a squared-off end, the old round centreline mask can still
         // report pavement on the lawn. Trust the finished footprint here.
         if (rise !== undefined) y += this.parkingLift + rise;
@@ -2239,7 +2425,8 @@ export class Terrain {
 
     const cols = this.cols;
     const rows = this.rows;
-    const vertCount = cols * rows;
+    const div = VERGE_DIVISIONS;
+    const vertCount = cols * rows + this.refinedCells.size * (div + 1) ** 2;
 
     const positions = new Float32Array(vertCount * 3);
     const normals = new Float32Array(vertCount * 3);
@@ -2337,25 +2524,46 @@ export class Terrain {
       }
     }
 
-    const triCount = (cols - 1) * (rows - 1) * 2;
+    const triCount = ((cols - 1) * (rows - 1) + this.refinedCells.size * (div * div - 1)) * 2;
+    let vertex = cols * rows;
     const indices = new Uint32Array(triCount * 3);
     let ptr = 0;
     for (let r = 0; r < rows - 1; r++) {
       const row0 = r * cols;
-      const row1 = row0 + cols;
       for (let c = 0; c < cols - 1; c++) {
         const sw = row0 + c;
-        const se = sw + 1;
-        const nw = row1 + c;
-        const ne = nw + 1;
-        // SW -> SE -> NE and SW -> NE -> NW (matches heightAt() diagonal split & faces +Y)
-        indices[ptr++] = sw;
-        indices[ptr++] = se;
-        indices[ptr++] = ne;
-        indices[ptr++] = sw;
-        indices[ptr++] = ne;
-        indices[ptr++] = nw;
+        const patch = this.refinedCells.get(sw);
+        if (!patch) {
+          quad(sw, cols);
+          continue;
+        }
+        const base = vertex;
+        for (let j = 0; j <= div; j++) for (let i = 0; i <= div; i++) {
+          const e = patch.meta.minE + i * patch.stepE, n = patch.meta.minN + j * patch.stepN;
+          const p = vertex++ * 3;
+          positions[p] = e;
+          positions[p + 1] = patch.heights[j * (div + 1) + i];
+          positions[p + 2] = -n;
+          const normal = this.normalAt(e, n);
+          normals[p] = normal.x;
+          normals[p + 1] = normal.y;
+          normals[p + 2] = normal.z;
+          for (let channel = 0; channel < 3; channel++) {
+            const a = 3 * sw + channel, b = a + 3 * cols;
+            colors[p + channel] = ((colors[a] * (div - i) + colors[a + 3] * i) * (div - j) +
+              (colors[b] * (div - i) + colors[b + 3] * i) * j) / (div * div);
+          }
+          if (i < div && j < div) quad(base + j * (div + 1) + i, div + 1);
+        }
       }
+    }
+    function quad(sw: number, stride: number) {
+      indices[ptr++] = sw;
+      indices[ptr++] = sw + 1;
+      indices[ptr++] = sw + stride + 1;
+      indices[ptr++] = sw;
+      indices[ptr++] = sw + stride + 1;
+      indices[ptr++] = sw + stride;
     }
 
     const geo = new THREE.BufferGeometry();

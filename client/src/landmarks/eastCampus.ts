@@ -1,8 +1,10 @@
+import { campusDoors, eastPlans, ec2Point, ec4Point, ec5Point, ec5Arc } from "../a03Access";
 import * as THREE from "three";
 import type { Building, ParkingLot, Vec2, WorldData } from "@wc/shared";
 import type { PavementIndex } from "../pavement";
 import { Terrain } from "../terrain";
 import {
+  addDrapedStripe,
   addFlatCap,
   addRingWalls,
   addRoofCoping,
@@ -135,91 +137,156 @@ function buildECH(b: Building, buckets: EastBuckets, terrain: Terrain): void {
   }
 }
 
-/** EC1 & EC4 — 2-storey warm-beige precast piers alternating with dark bronze ribbed spandrel bands & ribbon windows. */
-function buildEC1orEC4(b: Building, buckets: EastBuckets, terrain: Terrain): void {
-  const ccw = ensureCCW(b.footprint);
-  const { minY, maxY } = ringTerrainRange(ccw, terrain);
-  const baseY = maxY + 0.04;
-  const foundY = minY - 2.4;
-  const roofY = baseY + 8.6;
-
-  const bronzeSiding = new THREE.Color(0x4f463d);
-  const precastCol = new THREE.Color(0xc2b7a0);
-  const glassCol = new THREE.Color(0x30383e);
-  const roofCol = new THREE.Color(0x6c6e72);
-
-  addRingWalls(buckets.siding, ccw, foundY, roofY, bronzeSiding, 3.5, 3.5);
-  addFlatCap(buckets.roof, ccw, roofY, roofCol, b.holes ?? [], true, 10);
-  addRoofCoping(buckets.trim, ccw, roofY, 0.35, 0.28, new THREE.Color(0x3a3734));
-
-  // Signature heavy warm-beige precast concrete corner piers at every major vertex
-  for (let i = 0; i < ccw.length; i++) {
-    const p = ccw[i];
-    const prev = ccw[(i - 1 + ccw.length) % ccw.length];
-    const next = ccw[(i + 1) % ccw.length];
-    const l0 = Math.hypot(p[0] - prev[0], p[1] - prev[1]);
-    const l1 = Math.hypot(next[0] - p[0], next[1] - p[1]);
-    if (l0 < 4 && l1 < 4) continue;
-    buckets.panel.box(p[0], (foundY + roofY + 0.45) * 0.5, -p[1], 2.5, roofY + 0.45 - foundY, 2.5, 0, precastCol, 4, 4);
+// The plans run clockwise so each edge number follows its entrance schedule.
+// Reverse each span when handing it to the outward-facing wall helpers.
+function buildEastOffice(id: keyof typeof eastPlans, buckets: EastBuckets, terrain: Terrain): void {
+  const { base, upper, height } = eastPlans[id];
+  const doors = campusDoors.filter(d => d.id === id);
+  const entry = doors.find(d => d.main)!;
+  const datum = terrain.heightAt(...entry.pos) + terrain.parkingLift;
+  const low = ringTerrainRange(base, terrain).minY - 1.2;
+  const roof = datum + height;
+  const ec1 = id === EC_IDS.ec1, ec2 = id === EC_IDS.ec2, ec4 = id === EC_IDS.ec4;
+  const step = ec1 ? 4.125 : ec2 ? 4.05 : ec4 ? 4.02 : 4.56;
+  const stone = new THREE.Color(ec2 ? 0xe2ddd0 : ec4 ? 0xb9a98f : ec1 ? 0xd1c6ad : 0xcebea8);
+  const bronze = new THREE.Color(ec4 ? 0x897462 : 0x594f47);
+  const glass = new THREE.Color(ec4 ? 0x635951 : ec2 ? 0x566275 : 0x517080);
+  const frame = new THREE.Color(0x353c43), zinc = new THREE.Color(0x747980);
+  const lobby = new THREE.Color(0x678695);
+  addRingWalls(buckets.panel, base, low, datum + step, stone);
+  addRingWalls(buckets.panel, upper, datum + step, roof, stone);
+  if (base !== upper) {
+    addFlatCap(buckets.roof, base, datum + step, zinc);
+    addFlatCap(buckets.panel, upper, datum + step, stone, [], false);
   }
+  addFlatCap(buckets.roof, upper, roof, zinc);
+  addRoofCoping(buckets.trim, upper, roof, 0.18, 0.19, ec1 || ec4 ? frame : stone);
 
-  // Two continuous dark ribbon window bands + intermediate precast piers on long walls
-  for (let i = 0; i < ccw.length; i++) {
-    const a = ccw[i], ptB = ccw[(i + 1) % ccw.length];
-    const dx = ptB[0] - a[0], dy = ptB[1] - a[1];
-    const len = Math.hypot(dx, dy);
-    if (len < 6) continue;
-    const nx = dy / len, ny = -dx / len;
-    const pad = Math.min(1.5 / len, 0.14);
-    // Floor 1 & Floor 2 dark ribbon glazing
-    addWallBand(buckets.glass, a, ptB, pad, 1 - pad, baseY + 0.85, baseY + 2.75, 0.06, glassCol, 4.0, 2.2);
-    addWallBand(buckets.glass, a, ptB, pad, 1 - pad, baseY + 4.75, baseY + 6.65, 0.06, glassCol, 4.0, 2.2);
-    // Mid-wall precast pier if edge >= 22 m
-    if (len >= 22) {
-      const nPiers = Math.floor(len / 14);
-      for (let k = 1; k < nPiers; k++) {
-        const t = k / nPiers;
-        addWallBox(buckets.panel, a[0] + dx * t + nx * 0.4, a[1] + dy * t + ny * 0.4, nx, ny, foundY, roofY + 0.4, 2.2, 1.1, precastCol);
+  for (let floor = 0; floor < (ec1 || ec4 ? 2 : 4); floor++) {
+    const ring = floor ? upper : base;
+    const y = datum + floor * step;
+    for (let i = 0; i < ring.length; i++) {
+      const a = ring[(i + 1) % ring.length], b = ring[i];
+      const dx = b[0] - a[0], dn = b[1] - a[1], len = Math.hypot(dx, dn);
+      const nx = dn / len, ny = -dx / len;
+      const band = (start: number, end: number, bottom: number, top: number, color: THREE.Color, offset = 0.045) =>
+        addWallBand(buckets.trim, a, b, start / len, end / len, y + bottom, y + top, offset, color);
+      const ribbon = (start: number, end: number, panes: number, sill: number, top: number, color = glass) => {
+        if (end - start < 0.3) return;
+        band(start, end, sill - 0.065, top + 0.065, frame, 0.069);
+        addWallBand(buckets.glass, a, b, start / len, end / len, y + sill, y + top, 0.084, color, 2.2, 3);
+        for (let j = 0; j <= panes; j++) {
+          const t = (start + (end - start) * j / panes) / len;
+          addWallBox(buckets.trim, a[0] + dx * t + nx * 0.1, a[1] + dn * t + ny * 0.1,
+            nx, ny, y + sill - 0.07, y + top + 0.07, 0.075, 0.075, frame);
+        }
+      };
+      if (ec1) {
+        if (i === 10 || i === 24) {
+          ribbon(0.15, 4.05, 4, floor ? 0.22 : 0.08, 3.12, lobby);
+          ribbon(len - 4.05, len - 0.15, 4, 0.22, 3.12, lobby);
+          band(0, len, 3.18, step, frame);
+        } else if ([0, 1, 5, 6, 7, 13, 14, 15, 19, 20, 21, 27].includes(i)) {
+          const pad = len > 30 ? 2.5 : len > 17 ? 3 : 1.4;
+          band(pad, len - pad, 0.65, step, bronze);
+          ribbon(pad, len - pad, Math.round((len - 2 * pad) / 1.47), 0.83, 2.87);
+        }
+      } else if (ec2) {
+        if (i >= 6 && i <= 14) {
+          if (floor) {
+            ribbon(0, len, 1, 0.08, step - 0.08, lobby);
+            band(0, len, 1.93, 2.01, frame, 0.105);
+          } else if (i !== 10 && i !== 6 && i !== 14) ribbon(0.18, len - 0.18, 1, 0.68, 2.87);
+        } else if (len > 12) {
+          // The two long service elevations lose a bay at grade.
+          const cut = !floor && (i === 23 || i === 31);
+          const left = 0.32;
+          const right = len - (cut ? 6.7 : 0.32);
+          ribbon(left, right, Math.round((right - left) / 1.48), 1.08, 2.89);
+        } else if (len > 6.4) ribbon(len / 2 - 1.4, len / 2 + 1.4, 3, 1.08, 2.89);
+      } else if (ec4) {
+        if (i === 6) {
+          ribbon(0, len, 6, 0.05, step - 0.08, lobby);
+          band(0, len, 1.97, 2.05, frame, 0.104);
+        } else if (len > 8) {
+          const inset = len > 15 && len < 18 ? 2.55 : 0.24;
+          band(inset, len - inset, 0.92, step, bronze);
+          ribbon(inset, len - inset, Math.round((len - 2 * inset) / 1.44), 1.01, 2.91);
+        }
+      } else {
+        // EC5's continuous bronze bands turn only around the terminal
+        // frontage. The two straight wings have grouped punched openings.
+        const curved = i >= 15 && i < (floor ? 31 : 30);
+        if (curved) {
+          if (floor && i !== 23 && i !== 24) {
+            band(0, len, 0, step, frame);
+            ribbon(0, len, 2, 0.86, 3.21);
+          } else if (!floor && i === 22) {
+            ribbon(0.2, len - 0.2, 8, 0.3, 3.14, lobby);
+          } else if (!floor && len > 2.3) ribbon(0.15, len - 0.15, 2, 0.92, 3.04);
+          if (!floor || floor === 3) {
+            addWallBox(buckets.panel, (a[0] + b[0]) / 2 + nx * 0.31, (a[1] + b[1]) / 2 + ny * 0.31,
+              nx, ny, y + 3.52, floor ? roof : y + step, len + 0.1, 0.76, stone);
+          }
+        } else if (len > 5.5 && (floor || ![1, 7, 9].includes(i))) {
+          const groups = Math.ceil(len / 10);
+          for (let g = 0; g < groups; g++) {
+            const start = g * len / groups + 0.64, end = (g + 1) * len / groups - 0.64;
+            const high = !floor && (i === 0 || i === 11 || i === 33);
+            ribbon(start, end, Math.ceil((end - start) / 1.65), high ? 2.26 : 0.93, 3.15);
+          }
+        }
       }
     }
   }
-}
 
-/** EC5 — 4-storey curved-front warm-cream precast piers & fascia + dark bronze spandrel bands & ribbon glazing. */
-function buildEC5(b: Building, buckets: EastBuckets, terrain: Terrain): void {
-  const ccw = ensureCCW(b.footprint);
-  const { minY, maxY } = ringTerrainRange(ccw, terrain);
-  const baseY = maxY + 0.04;
-  const foundY = minY - 2.4;
-  const totalH = 16.0;
-  const roofY = baseY + totalH;
+  // Low rooftop housings sit above the stair cores. Keep the two EC1
+  // wings distinct and the taller EC4 block behind the glazed lobby.
+  const plant = (point: Vec2, width: number, depth: number, h: number) => {
+    const [e, n] = point;
+    addWallBox(buckets.panel, e, n, -0.4472, 0.8944, roof, roof + h, width, depth, stone);
+    addWallBox(buckets.trim, e, n, -0.4472, 0.8944, roof + h, roof + h + 0.16, width + 0.32, depth + 0.32, zinc);
+  };
+  if (ec1) {
+    plant([181, 632], 9, 7, 1.87);
+    plant([248, 608], 7, 9, 1.87);
+  } else if (ec2) {
+    for (let k = 0; k < 4; k++) plant(ec2Point(-8 + k * 4, 16), 2.3, 4.4, 1.04);
+  } else if (ec4) {
+    plant(ec4Point(38.8, 9), 6.4, 9, 2.65);
+    for (const u of [18, 59]) for (const v of [14, 21]) plant(ec4Point(u, v), 5.8, 2, 1.56);
+  } else {
+    plant(ec5Point(20, 7), 10, 9, 3.82);
+    plant(ec5Point(20, 26), 10, 11, 3.82);
+    plant(ec5Point(50, 37), 10, 8, 3.82);
+  }
 
-  const creamCol = new THREE.Color(0xe4dfd3);
-  const bronzeCol = new THREE.Color(0x5c4d41);
-  const glassCol = new THREE.Color(0x3a4854);
-  const roofCol = new THREE.Color(0x707378);
+  if (ec1) {
+    const [a, b] = [base[10], base[11]];
+    const [nx, ny] = entry.normal;
+    const span = (d: number, h: number, depth: number, color: THREE.Color) =>
+      addWallBox(buckets.trim, (a[0] + b[0]) / 2 + nx * d, (a[1] + b[1]) / 2 + ny * d, nx, ny,
+        datum + h, datum + h + 0.16, 10.82, depth, color);
+    span(2.7, 6.9, 5.5, lobby);
+    for (const d of [0.2, 2.7, 5.3]) span(d, 6.74, 0.14, frame);
+    span(0.19, 3.08, 0.45, frame);
+  }
 
-  addRingWalls(buckets.panel, ccw, foundY, roofY, bronzeCol, 5, 4);
-  addFlatCap(buckets.roof, ccw, roofY, roofCol, b.holes ?? [], true, 10);
-  addRoofCoping(buckets.panel, ccw, roofY, 1.15, 0.35, creamCol);
-
-  for (let i = 0; i < ccw.length; i++) {
-    const a = ccw[i], ptB = ccw[(i + 1) % ccw.length];
-    const dx = ptB[0] - a[0], dy = ptB[1] - a[1];
-    const len = Math.hypot(dx, dy);
-    if (len < 3.5) continue;
-    const nx = dy / len, ny = -dx / len;
-    // White ground-floor base fascia & top cornice band
-    addWallBand(buckets.panel, a, ptB, 0, 1, baseY + 2.8, baseY + 4.0, 0.14, creamCol, 6, 2);
-    addWallBand(buckets.panel, a, ptB, 0, 1, roofY - 1.1, roofY + 0.1, 0.14, creamCol, 6, 2);
-    // 4 floors of continuous ribbon windows
-    for (let f = 0; f < 4; f++) {
-      const fy0 = baseY + f * 3.9;
-      addWallBand(buckets.glass, a, ptB, 0.03, 0.97, fy0 + (f === 0 ? 0.3 : 1.5), fy0 + (f === 0 ? 2.75 : 3.2), 0.07, glassCol, 4.0, 2.0);
-    }
-    // Vertical cream precast piers every ~14 m
-    if (len >= 12) {
-      addWallBox(buckets.panel, a[0] + nx * 0.25, a[1] + ny * 0.25, nx, ny, foundY, roofY + 0.2, 2.0, 0.7, creamCol);
+  for (const { pos: [e, n], normal: [nx, ny], width, main } of doors) {
+    const y = terrain.heightAt(e, n) + terrain.parkingLift;
+    const box = (offset: number, w: number, depth: number, lo: number, hi: number, color: THREE.Color) =>
+      addWallBox(buckets.trim, e + nx * offset, n + ny * offset, nx, ny, y + lo, y + hi, w, depth, color);
+    box(0.13, width + 0.25, 0.16, -0.14, 2.67, frame);
+    box(0.19, width, 0.1, -0.03, 2.52, main ? lobby : glass);
+    if (width > 1.5) box(0.25, 0.07, 0.07, 0, 2.56, frame);
+    box(0.25, width, 0.07, 2.16, 2.24, frame);
+    if (main && ec4) box(0.88, 6.35, 1.9, 2.83, 3.05, frame);
+    if (main && !ec1) {
+      const side = width / 2 + 0.72;
+      addWallBox(buckets.trim, e - ny * side + nx * 0.24, n + nx * side + ny * 0.24,
+        nx, ny, y + 1.25, y + 2.36, 0.78, 0.1, frame);
+      addWallBox(buckets.trim, e - ny * side + nx * 0.31, n + nx * side + ny * 0.31,
+        nx, ny, y + 1.47, y + 1.54, 0.63, 0.05, new THREE.Color(0xe7b548));
     }
   }
 }
@@ -256,29 +323,25 @@ export function buildEastCampusLandmarks(
     ]);
   }
 
-  const ec1 = bldgMap.get(EC_IDS.ec1);
-  if (ec1) buildEC1orEC4(ec1, buckets, terrain);
+  for (const id of [EC_IDS.ec1, EC_IDS.ec2, EC_IDS.ec4, EC_IDS.ec5]) {
+    if (bldgMap.has(id)) buildEastOffice(id, buckets, terrain);
+  }
 
-  const ec4 = bldgMap.get(EC_IDS.ec4);
-  if (ec4) buildEC1orEC4(ec4, buckets, terrain);
+  // Join the two glazed entrance bays across the full recessed terrace.
+  const atrium = eastPlans.w43325856.base;
+  if (bldgMap.has(EC_IDS.ec1)) {
+    pavement.concretePads.push([atrium[10], atrium[11], atrium[12], atrium[9]]);
+  }
 
-  const ec5 = bldgMap.get(EC_IDS.ec5);
-  if (ec5) buildEC5(ec5, buckets, terrain);
-
-  const ec2 = bldgMap.get(EC_IDS.ec2);
-  if (ec2) {
-    buildStyledBuilding(ec2.footprint, ec2.holes ?? [], {
-      wallBucket: "panel",
-      wallColor: 0xc2b89f,
-      accentColor: 0xb0a68e,
-      trimColor: 0xa89f88,
-      glassColor: 0x32383e,
-      roofColor: 0x6e7075,
-      floors: 4,
-      height: 15.2,
-      windowStyle: "ribbon",
-      penthouse: true,
-    }, buckets, terrain);
+  if (bldgMap.has(EC_IDS.ec4)) {
+    const p = ec4Point;
+    pavement.concretePads.push([p(32.7, 0), p(35.7, 3.17), p(41.9, 3.17), p(44.9, 0), p(44.9, -1.6), p(32.7, -1.6)],
+      [p(30, 33.2), p(36.45, 33.2), p(36.45, 37.1), p(34.1, 37.1), p(34.1, 40), p(30, 40)]);
+  }
+  if (bldgMap.has(EC_IDS.ec5)) {
+    const p = ec5Point;
+    pavement.concretePads.push([p(0.15, 0.15), p(28.35, 0.15), p(28.35, -1.3), p(0.15, -1.3)],
+      [p(7.2, 42), p(14.5, 49.1), p(14.6, 50.9), p(12.8, 54.9), p(7, 51.1), p(3, 47.4), p(5.9, 42.5)]);
   }
 
   const ec3 = bldgMap.get(EC_IDS.ec3);
@@ -293,7 +356,6 @@ export function buildEastCampusLandmarks(
       floors: 2,
       height: 8.6,
       windowStyle: "ribbon",
-      canopyDir: [0, 1],
     }, buckets, terrain);
   }
 
@@ -347,7 +409,7 @@ export function buildEastCampusLandmarks(
   }
 
   // Verified OSM entrances & walkway-terminating doorways (flush terrain-seated)
-  const ecBuildings = [...bldgMap.values()];
+  const ecBuildings = [...bldgMap.values()].filter(b => !(b.id in eastPlans));
   const nearBuildings = world.buildings.filter((b) =>
     b.footprint.some(([e, n]) => e >= EC_MIN_E - 20 && e <= EC_MAX_E + 20 && n >= EC_MIN_N - 20 && n <= EC_MAX_N + 20),
   );
@@ -356,6 +418,24 @@ export function buildEastCampusLandmarks(
   // Parking lots + curbs + perpendicular stalls + parked cars
   const ecLots = parking.filter((l) => handledParkingIds.has(l.id));
   buildEastParkingLots(ecLots, buckets, pavement, terrain, nearBuildings, 610201, 0.36);
+
+  // The inner EC4 row faces the lobby across the parking aisle. Keep the
+  // centre open for the entrance and the eastern end open for the walk.
+  const white = new THREE.Color(0xeeeadd), yellow = new THREE.Color(0xedc351);
+  const stripe = (a: Vec2, b: Vec2, color: THREE.Color) =>
+    addDrapedStripe(buckets.paint, ...a, ...b, 0.05, terrain, terrain.parkingLift + 0.014, color);
+  if (ecLots.some(l => l.id === "r2089802")) {
+    for (const start of [3, 44]) for (let i = 0; i <= 10; i++) {
+      const u = start + 2.8 * i;
+      stripe(ec4Point(u, -1.8), ec4Point(u, -6.65), white);
+    }
+  }
+  // Short edges around the curve cannot be populated by the straight-row
+  // generator. Four radial bays flank a hatched aisle at the terminal walk.
+  if (ecLots.some(l => l.id === "w155739099")) {
+    for (const a of [0.1, 0.19, 0.28, 0.34, 0.43, 0.52]) stripe(ec5Arc(a, 32), ec5Arc(a, 36.9), yellow);
+    for (let i = 0; i < 5; i++) stripe(ec5Arc(0.28, 32.1 + i), ec5Arc(0.34, 32.8 + i), yellow);
+  }
 
   // Lampposts along Phillip St west verge & East Campus internal drives
   const lampSpots: Vec2[] = [

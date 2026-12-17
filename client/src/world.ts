@@ -1,6 +1,7 @@
 import { E5Stair, e5Point, IslandAccess, withA02Access } from "./a02Access";
 import { CMH_PLAZA, SERVICE_APRONS } from "./landmarks/uwp";
 import { DistrictPaving, inDistrict } from "./districtPaving";
+import { withA03Access } from "./a03Access";
 import { withA01Access } from "./a01Access";
 import * as THREE from "three";
 import type { Building, BuildingPart, Entrance, ParkingLot, Path, PathKind, RoofShape, Vec2, WorldData } from "@wc/shared";
@@ -73,7 +74,7 @@ export async function loadWorld(
   if (!onProgress || !res.body) {
     const data = (await res.json()) as WorldData;
     onProgress?.(1, 1);
-    return withA02Access(withA01Access(data));
+    return withA03Access(withA02Access(withA01Access(data)));
   }
   const totalHeader = Number(res.headers.get("content-length") ?? 0);
   const reader = res.body.getReader();
@@ -93,7 +94,7 @@ export async function loadWorld(
     offset += c.byteLength;
   }
   const text = new TextDecoder().decode(merged);
-  return withA02Access(withA01Access(JSON.parse(text) as WorldData));
+  return withA03Access(withA02Access(withA01Access(JSON.parse(text) as WorldData)));
 }
 
 /** Deterministic hash in [0, 1). */
@@ -982,15 +983,35 @@ function pushPavementWall(
     // The height field changes slope only on cell boundaries and SW-NE diagonals.
     const u0 = (a[0] - terrain.meta.minE) / terrain.stepE, u1 = (b[0] - terrain.meta.minE) / terrain.stepE;
     const v0 = (a[1] - terrain.meta.minN) / terrain.stepN, v1 = (b[1] - terrain.meta.minN) / terrain.stepN;
-    const split = (start: number, end: number) => {
-      for (let k = Math.floor(Math.min(start, end)) + 1; k < Math.max(start, end); k++) {
-        cuts.push((k - start) / (end - start));
+    const split = (start: number, end: number, div = 1, lo = 0, hi = 1) => {
+      const s = (start + lo * (end - start)) * div, t = (start + hi * (end - start)) * div;
+      for (let k = Math.floor(Math.min(s, t)) + 1; k < Math.max(s, t); k++) {
+        cuts.push((k / div - start) / (end - start));
       }
     };
     split(u0, u1);
     split(v0, v1);
     split(u0 - v0, u1 - v1);
     cuts.sort((x, y) => x - y);
+    // Each run now lies in a single coarse triangle. Subdivide its wall
+    // on the same fine grid as the curb top where the verge is narrow.
+    if (terrain.refinedCells.size) {
+      let lo = 0;
+      const count = cuts.length;
+      for (let i = 0; i < count; i++) {
+        const hi = cuts[i], mid = (lo + hi) / 2;
+        const c = Math.floor(u0 + (u1 - u0) * mid), r = Math.floor(v0 + (v1 - v0) * mid);
+        const patch = terrain.refinedCells.get(r * terrain.cols + c);
+        if (patch) {
+          const div = patch.cols - 1;
+          split(u0, u1, div, lo, hi);
+          split(v0, v1, div, lo, hi);
+          split(u0 - v0, u1 - v1, div, lo, hi);
+        }
+        lo = hi;
+      }
+      if (cuts.length > count) cuts.sort((x, y) => x - y);
+    }
   }
   let prev = a, h = terrain.heightAt(...a);
   for (const t of cuts) {

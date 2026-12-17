@@ -20,11 +20,12 @@ import path from "node:path";
 import * as THREE from "three";
 import type { Vec2, WorldData } from "@wc/shared";
 import { adjustParkingLotsForSidewalks, connectParkingLotsToRoads, pathHalfWidth, PavementIndex, PATH_KIND_BIT } from "../client/src/pavement";
-import { A01_GUARD, A01_POLY, A02_POLY, Terrain } from "../client/src/terrain";
-import { withA02Access, e5Point, e6Doors, e7Court } from "../client/src/a02Access";
+import { A01_GUARD, A01_POLY, A02_POLY, A03_POLY, Terrain } from "../client/src/terrain";
+import { campusDoors } from "../client/src/a03Access";
+import { e5Point, e6Doors, e7Court } from "../client/src/a02Access";
 import { platformBays, platformEdge, tprToEN } from "../client/src/transitPlaza";
-import { residences, withA01Access } from "../client/src/a01Access";
-import { buildScene } from "../client/src/world";
+import { residences } from "../client/src/a01Access";
+import { buildScene, loadWorld } from "../client/src/world";
 import { FootprintCollider, type Obstacle } from "../client/src/collision";
 import { Player } from "../client/src/player";
 import { WalkGuide } from "../client/src/guide";
@@ -117,6 +118,18 @@ function checkExplorer(world: WorldData, terrain: Terrain, obstacles: Obstacle[]
   const player = new Player(new THREE.PerspectiveCamera(), collider, terrain, new THREE.Scene());
   const walks = new Walkways(world.paths, terrain, collider);
   const guide = new WalkGuide(player, walks, () => {});
+  assert.equal(campusDoors.length, 25, "Missing East Campus exits");
+  for (const { id, pos: [x, y], normal: [u, v], width, approach: [, [e, n]] } of campusDoors) {
+    const end = walks.route(212.24, 418.5, e, n)?.at(-1);
+    assert(end && Math.hypot(end.e - e, end.n - n) < 0.1, `${id}: no walk from Transit Plaza to ${e},${n}`);
+    assert(!collider.hit(e, n, 0.56, terrain.surfaceHeightAt(e, n)), `${id}: blocked landing`);
+    const sill = terrain.heightAt(x, y) + terrain.parkingLift;
+    for (const t of [-width / 2, 0, width / 2]) {
+      const h = terrain.surfaceHeightAt(x + 0.25 * u - t * v, y + 0.25 * v + t * u);
+      assert(Math.abs(h - sill) < 0.005, `${id}: sill mismatch of ${h - sill} m at ${x},${y}`);
+    }
+  }
+  console.log("A03: East Campus entrance routes, clear landings and jamb heights passed.");
   const landing = e5Point(12.8, 0);
   const west = e6Doors[0].pos;
   for (const [e, n, x, y] of [
@@ -250,6 +263,13 @@ function checkTransport(scene: THREE.Scene, terrain: Terrain) {
     assert(hit && Math.abs(hit.point.y - terrain.surfaceHeightAt(e, n)) < 0.005, `Missing lot at ${e},${n}`);
     assert(!hits(pavement, e, n).length && !hits(markings, e, n).length, `Walk or stripe in lot at ${e},${n}`);
   };
+  const eastCampus = scene.getObjectByName("east-campus-asphalt") as THREE.Mesh;
+  checkParking(eastCampus, 247.8, 505);
+  assert(!hits(eastCampus, 252, 497).length, "EC4 lobby island covered by parking");
+  check(252, 497, 0xd9d5cb);
+  check(27.4, 595.25, 0xd9d5cb); // Columbia sidewalk at the divided road
+  check(177.64, 507.69, 0xd9d5cb); // EC5 crossing
+  check(355.91, 495.78, 0x5d666c); // north cycleway meets the Phillip trail
   checkParking(lot, 405.1, 172.65);
   checkParking(lot, 364.8, 237.95);
   checkParking(lot, 377.67, 208.06);
@@ -273,6 +293,37 @@ function checkTransport(scene: THREE.Scene, terrain: Terrain) {
   }
   assert(spread < 0.005, `Uneven boarding deck by ${spread} m`);
   console.log(`Transit Plaza: four decks within ${(1000 * spread).toFixed(2)} mm of road level.`);
+  // A matching player and mesh height alone cannot detect a wavy surface.
+  // Include both flush borders and stagger the samples against the 3 m grid.
+  let bikeSpread = 0;
+  for (const { u0, u1, side } of platformBays) {
+    for (let u = u0; u <= u1; u += 0.25) {
+      const centre = side < 0 ? -12.24 : u < 100 ? 12.60 - (u + 6.81) * 0.05 / 89.83
+        : 12.08 - (u - 115.29) * 0.53 / (235 - 115.29);
+      for (const offset of [-1.48, 0, 1.48]) {
+        const y = terrain.heightAt(...tprToEN(u, centre + offset)) + terrain.parkingLift;
+        bikeSpread = Math.max(bikeSpread, Math.abs(y - station));
+      }
+    }
+  }
+  assert(bikeSpread < 0.005, `Uneven station bike path by ${bikeSpread} m`);
+  // West lot to bike path. A short verge used to carry a 14 cm step.
+  for (let n = 374.3; n < 384.6; n += 0.25) {
+    for (const e of [123.4, 124.77, 126.14]) {
+      assert(Math.abs(terrain.surfaceHeightAt(e, n) - station) < 0.005, `A03: west lot step at ${e},${n}`);
+    }
+  }
+  // The AVRIL driveway has a real incline. Compare each sample with the
+  // chord through its neighbours to detect local dips without penalising it.
+  let ripple = 0;
+  for (const offset of [-2.8, -2.6, 0, 2.6, 2.8]) {
+    const height = (s: number) => terrain.heightAt(...tprToEN(104.21 + s * 1.02 / 28.16 + offset, -23.67 - s));
+    for (let s = 3; s <= 25; s += 0.25) {
+      ripple = Math.max(ripple, Math.abs(height(s) - (height(s - 1) + height(s + 1)) / 2));
+    }
+  }
+  assert(ripple < 0.012, `AVRIL road or curb ripple of ${ripple} m`);
+  console.log(`Bike path level error ${(1000 * bikeSpread).toFixed(2)} mm, AVRIL chord error ${(1000 * ripple).toFixed(2)} mm.`);
   // T junctions, through sidewalks and the approaches to the service road.
   for (const [u, v] of [[87.94, -11.85], [110.96, -11.97], [87.55, 12.55], [110.51, 12.06],
                          [96, -12.12], [96.8, 12.36]]) {
@@ -299,11 +350,26 @@ function checkTransport(scene: THREE.Scene, terrain: Terrain) {
 // lots and roads. An elevation check alone misses a missing triangle entirely.
 function districtProbes(world: WorldData, terrain: Terrain) {
   const cycles = new PavementIndex(world.paths.filter(p => p.kind === "cycleway" && !p.bridge), []);
-  type Probe = { bike: boolean; e: number; n: number; h: number; top: number; a02: boolean; cmhWalk: boolean; eastWalk: boolean };
+  type Probe = { bike: boolean; e: number; n: number; h: number; top: number; a02: boolean; a03: boolean; cmhWalk: boolean; eastWalk: boolean };
   // The last few metres of three sidewalks reach the centre of a drive or lot.
   const mouths = [[264.4, 363.34], [266.14, 347.35], [415.07, 135.96]];
   const buckets = new Map<number, Probe[]>();
   const key = (x: number, z: number) => x * 1000 + z;
+  // Include the opposite sidewalk on Phillip and both halves of the
+  // Columbia trail fork. Their centrelines leave the survey polygon.
+  const eastSeams: Vec2[] = [[377.9, 491.844], [242.263, 699.866], [243.021, 699.708]];
+  // The centreline probes alone miss grass at the jambs of a wide door.
+  for (const { pos: [x, y], normal: [u, v], width } of campusDoors) {
+    for (const t of [-width / 2, 0, width / 2]) {
+      eastSeams.push([x + 0.28 * u - t * v, y + 0.28 * v + t * u]);
+    }
+  }
+  for (const [e, n] of eastSeams) {
+    const k = key(Math.floor(e), Math.floor(n));
+    if (!buckets.has(k)) buckets.set(k, []);
+    buckets.get(k)!.push({ e, n, h: terrain.surfaceHeightAt(e, n), top: -Infinity,
+      a03: true, a02: false, bike: false, cmhWalk: false, eastWalk: false });
+  }
   for (const p of world.paths) {
     if (p.bridge) continue;
     const offset = (p.kind === "crossing" ? 1 : pathHalfWidth(p)) * 0.75;
@@ -318,7 +384,8 @@ function districtProbes(world: WorldData, terrain: Terrain) {
           const e = x + (u - x) * t - (v - y) * d / length;
           const n = y + (v - y) * t + (u - x) * d / length;
           const a02 = ptInPoly(e, n, A02_POLY);
-          if (!a02 && !ptInPoly(e, n, A01_POLY)) continue;
+          const a03 = ptInPoly(e, n, A03_POLY);
+          if (!a02 && !a03 && !ptInPoly(e, n, A01_POLY)) continue;
           const k = key(Math.floor(e), Math.floor(n));
           if (!buckets.has(k)) buckets.set(k, []);
           // The receiving court and its sidewalks are flush. A height-only
@@ -327,13 +394,13 @@ function districtProbes(world: WorldData, terrain: Terrain) {
           const eastWalk = a02 && p.kind === "sidewalk" &&
             !mouths.some(([x, y]) => Math.hypot(x - e, y - n) < 4);
           const bike = eastWalk && cycles.inPathMask(e, n, PATH_KIND_BIT.cycleway);
-          buckets.get(k)!.push({ bike, e, n, h: terrain.surfaceHeightAt(e, n), top: -Infinity, a02, cmhWalk, eastWalk });
+          buckets.get(k)!.push({ bike, e, n, h: terrain.surfaceHeightAt(e, n), top: -Infinity, a02, a03, cmhWalk, eastWalk });
         }
       }
     }
   }
   const triangle = (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, concrete: boolean, bike: boolean) => {
-    if (a.x < 75 || a.x > 950 || a.z < -510 || a.z > 200) return;
+    if (a.x < -20 || a.x > 950 || a.z < -730 || a.z > 200) return;
     const x1 = b.x - a.x, y1 = a.z - b.z, x2 = c.x - a.x, y2 = a.z - c.z;
     const det = x1 * y2 - x2 * y1;
     if (det <= 1e-9) return;
@@ -357,7 +424,7 @@ function districtProbes(world: WorldData, terrain: Terrain) {
   return { triangle, check() {
     const probes = [...buckets.values()].flat();
     const missed = probes.filter(q => Math.abs(q.top - q.h) >= 0.005);
-    assert(!missed.length, `${missed.length} A01/A02 pavement gaps or height mismatches: ` +
+    assert(!missed.length, `${missed.length} A01/A02/A03 pavement gaps or height mismatches: ` +
       missed.slice(0, 10).map(q => `(${q.e.toFixed(2)}, ${q.n.toFixed(2)})`).join(", "));
     const cmh = probes.filter(q => q.cmhWalk);
     assert(cmh.length > 100, "Missing CMH sidewalk approaches");
@@ -365,12 +432,14 @@ function districtProbes(world: WorldData, terrain: Terrain) {
     const east = probes.filter(q => q.a02).length;
     assert(probes.filter(q => q.eastWalk).length > 1100, "Missing A02 concrete sidewalk samples");
     assert(east > 18000, "Missing A02 pavement samples");
-    console.log(`A01: ${probes.length - east} and A02: ${east} pavement samples match walking height within 5 mm.`);
+    const campus = probes.filter(q => q.a03).length;
+    assert(campus > 14500, "Missing A03 pavement samples");
+    console.log(`A01: ${probes.length - east - campus}, A02: ${east} and A03: ${campus} pavement samples match walking height within 5 mm.`);
   } };
 }
 
 async function main() {
-  const world = withA02Access(withA01Access(JSON.parse(fs.readFileSync(path.join(pubDir, "data/world.json"), "utf-8")) as WorldData));
+  const world = await loadWorld("/data/world.json");
   const terrain = await Terrain.load("/data/terrain.json");
   const scene = new THREE.Scene();
   const obstacles = buildScene(scene, world, terrain, 1);
@@ -608,6 +677,7 @@ async function main() {
     }
     if (bestLift > 1.5 && bestPt) {
       if (ptInPoly(...bestPt, A01_POLY)) a01Elevated.push(b.name ?? b.id);
+      if (ptInPoly(...bestPt, A03_POLY)) console.log(`A03: ${b.name ?? b.id} +${bestLift.toFixed(2)}m at ${bestPt}`);
       if (ptInPoly(...bestPt, A02_POLY)) console.log(`A02: ${b.name ?? b.id} +${bestLift.toFixed(2)}m at ${bestPt}`);
       splitLevelAdvisories.push(
         `${b.id} (${b.name ?? "unnamed"}) entrance +${bestLift.toFixed(2)}m above minY at E=${bestPt[0].toFixed(1)},N=${bestPt[1].toFixed(1)}`,

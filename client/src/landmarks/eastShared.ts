@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import type { Building, ParkingLot, Path, Vec2, WorldData } from "@wc/shared";
 import { forEachCurbRun, isAnyRoad, MASK_ALL_PATHS, MASK_ANY_ROAD, type PavementIndex } from "../pavement";
+import { addLotSurface } from "./lotSurface";
 import { districtLot } from "../districtPaving";
 import { Terrain } from "../terrain";
 import { forEachConformalTri } from "../conformal";
@@ -965,9 +966,9 @@ export function buildEastParkingLots(
   for (const lot of lots) {
     const ring = ensureCCW(lot.footprint);
     const lotTerrain = terrain.parkingSurface(lot.id);
-    addDrapedCap(buckets.asphalt, ring, lotTerrain, terrain.parkingLift, asphaltCol, 1.8);
-
     const merged = districtLot(lot);
+    if (merged) addLotSurface(buckets.asphalt, lot, terrain, asphaltCol, 1.8);
+    else addDrapedCap(buckets.asphalt, ring, lotTerrain, terrain.parkingLift, asphaltCol, 1.8);
     const outer = offsetRing(ring, 0.22);
     const inner = offsetRing(ring, 0.0);
     const nPts = ring.length;
@@ -1039,6 +1040,7 @@ export function buildEastParkingLots(
           const candBox: PlacedCar = { e: ce, n: cn, cos: inNx, sin: inNy };
 
           const ok =
+            !lot.holes?.some(h => pointInRing(ce, cn, h) || distSqToRing(ce, cn, h) < 9) &&
             pointInRing(p0E, p0N, ring) &&
             pointInRing(p1E, p1N, ring) &&
             pointInRing(ce, cn, ring) &&
@@ -1154,7 +1156,7 @@ export function buildDistrictEntrances(
         if (l2 < 1.8 * 1.8) continue;
         // ECH's mapped entrances split otherwise straight walls. A percentage
         // inset from those vertices moves the frame off the path on long runs.
-        const inset = b.id === "w43250646" ? 0 : 0.08;
+        const inset = b.id === "w43250646" || b.id === "w43325857" ? 0 : 0.08;
         const t = Math.max(inset, Math.min(1 - inset, ((cx - a[0]) * dx + (cy - a[1]) * dy) / l2));
         const px = a[0] + dx * t, py = a[1] + dy * t;
         const d = Math.hypot(px - cx, py - cy);

@@ -1,7 +1,7 @@
 import { stationBounds } from "./transitPlaza";
 import C from "clipper-lib";
 import type { ParkingLot, Railway, Vec2 } from "@wc/shared";
-import { A01_GUARD, A02_POLY } from "./terrain";
+import { A01_GUARD, A02_POLY, A03_POLY } from "./terrain";
 
 // Boolean operations use integer coordinates. The same rounded vertices go to
 // both sides of each joint, including the opening through a raised curb.
@@ -33,11 +33,15 @@ function expand(paths: C.Paths, width: number): C.Paths {
   return result;
 }
 
+// The sidewalk and trail at Columbia and Phillip bend up to 11 m beyond
+// A03. Keep both sides of their fork on the same paving and walking surface.
+const eastMargin = 12;
+
 // The survey rings are convex and clockwise. Include through segments with both
 // endpoints outside, stopping on the original miter at the next map node.
 export function inDistrict([x, y]: Vec2, [u, v]: Vec2 = [x, y]): boolean {
   return intersects(A01_GUARD, 12, x, y, u, v) || intersects(A02_POLY, 8, x, y, u, v) ||
-    intersects(stationBounds, 0, x, y, u, v);
+    intersects(A03_POLY, eastMargin, x, y, u, v) || intersects(stationBounds, 0, x, y, u, v);
 }
 
 function intersects(ring: Vec2[], buffer: number, x: number, y: number, u: number, v: number): boolean {
@@ -135,7 +139,8 @@ export class DistrictPaving {
   segment(a: Vec2, b: Vec2, corners: Vec2[], color: number, road: boolean, half: number, sidewalk = false): void {
     // Short legs and acute turns can fold a miter back on itself. Include
     // both full cross-sections in the union and bevel their outside corners.
-    if (!road && (intersects(A02_POLY, 8, ...a, ...b) || intersects(stationBounds, 0, ...a, ...b))) {
+    if (!road && (intersects(A02_POLY, 8, ...a, ...b) || intersects(A03_POLY, eastMargin, ...a, ...b) ||
+        intersects(stationBounds, 0, ...a, ...b))) {
       const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
       const section = ([x, y]: Vec2, sign: number): Vec2 =>
         [x - sign * half * dy / len, y + sign * half * dx / len];
@@ -152,7 +157,8 @@ export class DistrictPaving {
   }
 
   joint(corners: Vec2[]): void {
-    const target = intersects(A02_POLY, 8, ...corners[0], ...corners[2]) ? this.eastJoints : this.joints;
+    const target = intersects(A02_POLY, 8, ...corners[0], ...corners[2]) ||
+      intersects(A03_POLY, eastMargin, ...corners[0], ...corners[2]) ? this.eastJoints : this.joints;
     target.push(contour(corners));
   }
 
@@ -198,7 +204,7 @@ export class DistrictPaving {
     }
     // Clip complete markings to the material that was actually triangulated.
     emit(clip(this.joints, concrete, C.ClipType.ctIntersection), options.joint, 0.005, "joint");
-    // Leave 1 cm clear of the asphalt cut at oblique edges in A02.
+    // Leave 1 cm clear of the asphalt cut at oblique edges in East Campus and Engineering.
     emit(clip(this.eastJoints, expand(concrete, -0.01), C.ClipType.ctIntersection), options.joint, 0.005, "joint");
     layer(aprons, options.service);
 

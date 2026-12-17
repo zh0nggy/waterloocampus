@@ -471,6 +471,7 @@ export class PavementIndex {
     x: number,
     y: number,
     maxDist: number,
+    includeIslands = false,
   ): { inside: boolean; dist: number; cx: number; cy: number } | null {
     const minCx = this.cell(x - maxDist), maxCx = this.cell(x + maxDist);
     const minCy = this.cell(y - maxDist), maxCy = this.cell(y + maxDist);
@@ -493,7 +494,7 @@ export class PavementIndex {
           const inside =
             x >= lot.box.minX && x <= lot.box.maxX && y >= lot.box.minY && y <= lot.box.maxY &&
             pointInRing(x, y, lot.footprint) &&
-            (lot.holes.length === 0 || !lot.holes.some((h) => pointInRing(x, y, h)));
+            (includeIslands || lot.holes.length === 0 || !lot.holes.some((h) => pointInRing(x, y, h)));
           const ring = lot.footprint;
           for (let k = 0; k < ring.length; k++) {
             const a = ring[k], b = ring[(k + 1) % ring.length];

@@ -139,6 +139,10 @@ export function withA02Access(world: WorldData): WorldData {
         tprToEN(11, -11.4), bike(13.78), bikeJoin, bike(82.74), ...p.points.slice(13)] });
     } else if (p.kind === "cycleway" && a[0] === 234 && a[1] === 402.54) {
       paths.push({ ...p, points: [...p.points.slice(0, 3), bike(121), bike(209), ...p.points.slice(3)] });
+    } else if (p.kind === "cycleway" && a[0] === 222.95 && a[1] === 423.83) {
+      // Hold a straight run clear of the north lot until its east corner.
+      // The verge needs room to meet the uphill grade towards Phillip.
+      paths.push({ ...p, points: [...p.points.slice(0, 3), tprToEN(235, 11.55), ...p.points.slice(3)] });
     } else if (a[0] === 153.6 && a[1] === 363.83) {
       // Meet the west lot at a right angle instead of ending in the grass.
       paths.push({ ...p, points: [bikeJoin, tprToEN(19.5, -16.5)] });
