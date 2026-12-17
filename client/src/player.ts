@@ -31,7 +31,7 @@ export class Player {
   hitBoundary = false;
   riding = false;
   speed = 0;
-  zoom = 3.8;
+  zoom = 3.41;
   private vy = 0;
   private velocity = new THREE.Vector2();
   private camDist = this.zoom;
@@ -58,6 +58,7 @@ export class Player {
     const p = this.position;
     if (!this.grounded || (!this.riding && this.collider.hit(p.x, -p.z, BIKE_RADIUS, p.y))) return false;
     this.riding = !this.riding;
+    if (this.riding) this.facing = this.yaw;
     this.velocity.set(0, 0);
     this.slope = this.turn = this.speed = 0;
     return true;
@@ -117,6 +118,9 @@ export class Player {
     if (magnitude > 0) {
       const direction = bike ? this.yaw : this.yaw + Math.atan2(-side, forward);
       this.facing += angleDelta(direction, this.facing) * (1 - Math.exp(-dt * (bike ? 9 : 16)));
+    } else if (this.character.waving && !bike && !this.firstPerson && this.speed < 0.15) {
+      // At rest greet the camera. Movement always takes precedence.
+      this.facing += angleDelta(this.yaw + Math.PI, this.facing) * (1 - Math.exp(-dt * 8));
     }
     const yaw = bike ? this.facing : this.yaw;
     const mx = (-Math.sin(yaw) * forward + Math.cos(yaw) * side) * speed;
@@ -147,11 +151,13 @@ export class Player {
     }
     if (this.grounded) { p.y = ground; this.vy = 0; }
 
-    if (bike) {
-      const e = Math.sin(this.facing) * 0.54, n = Math.cos(this.facing) * 0.54;
+    if (this.grounded) {
+      const span = bike ? 0.54 : 0.32;
+      const e = Math.sin(this.facing) * span, n = Math.cos(this.facing) * span;
       const rise = this.terrain.surfaceHeightAt(p.x - e, -p.z + n) - this.terrain.surfaceHeightAt(p.x + e, -p.z - n);
-      this.slope = damp(this.slope, clamp(Math.atan2(rise, 1.08), -0.37, 0.37), 14, dt);
-    }
+      const angle = clamp(Math.atan2(rise, span * 2), -0.37, 0.37);
+      this.slope = dt ? damp(this.slope, angle, 14, dt) : angle;
+    } else this.slope = 0;
     const c = this.character.root;
     c.position.copy(p);
     c.rotation.y = this.facing;

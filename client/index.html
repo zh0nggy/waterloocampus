@@ -42,6 +42,10 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 3a3.5 3.5 0 0 0 7 0L22 6l-2.2 5-2.3-.9V21h-11V10.1L4.2 11 2 6Z"/></svg>
             <span>Outfit</span><kbd>C</kbd>
           </button>
+          <button data-action="wave" aria-keyshortcuts="G">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.3 12.3 5.4 6.9A1.4 1.4 0 0 1 8 5.6l2.8 5M10.8 10.6 7.6 4.5a1.4 1.4 0 0 1 2.5-1.3l3.2 6M13.3 9.2l-2.2-4.5a1.4 1.4 0 0 1 2.5-1.3l3.9 7.6.5-2.8a1.5 1.5 0 0 1 3 .4l-.6 5.4c-.6 7-10.6 10-14.1 3.6L3 11.5a1.4 1.4 0 0 1 2.5-1.4l2.8 5.2M2 17.8q.8 2.9 4.2 4M17.5 2a5.4 5.4 0 0 1 3.9 2.8"/></svg>
+            <span>Wave</span><kbd>G</kbd>
+          </button>
           <button data-action="view" aria-label="Switch first or third person" aria-pressed="false" aria-keyshortcuts="V">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3.2"/></svg>
             <span>View</span><kbd>V</kbd>
@@ -81,18 +85,32 @@
       <div class="closet">
         <div class="mirror">
           <canvas id="model" aria-label="Drag to turn your explorer"></canvas>
-          <button data-spin>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8c-4 1-5 2-5 4 0 3 5 5 10 5s10-2 10-5c0-2-2-4-7-4m3-3-3 3 3 3"/></svg>
-            Turn around
-          </button>
+          <div class="poses">
+            <button data-spin aria-label="Turn around">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8c-4 1-5 2-5 4 0 3 5 5 10 5s10-2 10-5c0-2-2-4-7-4m3-3-3 3 3 3"/></svg>
+              Turn
+            </button>
+            <button data-zoom aria-pressed="false">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6M7 10h6M10 7v6"/></svg>
+              Close-up
+            </button>
+            <button data-stride aria-pressed="false">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="14" cy="4" r="2"/><path d="m7 22 4-7 4 2 1 5M5 12l2-4 5-1 4 5 3 1M12 7l-1 8"/></svg>
+              Walk
+            </button>
+          </div>
         </div>
         <div class="choices">
           <fieldset><legend>Style</legend><div data-options="style"></div></fieldset>
           <fieldset><legend>Hair</legend><div data-options="hair"></div></fieldset>
           <fieldset><legend>Skin tone</legend><div data-options="skin"></div></fieldset>
-          <fieldset><legend>Hoodie</legend><div data-options="jacket"></div></fieldset>
+          <fieldset><legend>Outfit</legend><div data-options="top"></div></fieldset>
+          <fieldset><legend>Colour</legend><div data-options="jacket"></div></fieldset>
           <fieldset><legend>Backpack &amp; cap</legend><div data-options="bag"></div></fieldset>
-          <label><input id="glasses" type="checkbox"/> Glasses</label>
+          <div class="extras">
+            <label><input id="glasses" type="checkbox"/> Glasses</label>
+            <label><input id="backpack" type="checkbox"/> Backpack</label>
+          </div>
         </div>
       </div>
       <footer><button class="btn" data-reset>Reset</button><button class="btn solid" data-done>Save outfit</button></footer>
@@ -109,6 +127,7 @@
         <dt>First / third person</dt><dd>V</dd>
         <dt>Ride / dismount</dt><dd>B · steer with A / D</dd>
         <dt>Change outfit</dt><dd>C</dd>
+        <dt>Wave</dt><dd>G · stand still to face the camera</dd>
         <dt>Map</dt><dd>M · walk or teleport</dd>
         <dt>Walk to next stop</dt><dd>T · move to take over</dd>
       </dl>

@@ -175,6 +175,7 @@ async function start(): Promise<void> {
 
   const button = (key: string) => document.querySelector<HTMLButtonElement>(`[data-action="${key}"]`)!;
   const bike = button("bike"), view = button("view"), tour = button("tour");
+  const wave = button("wave");
   const jump = document.querySelector<HTMLButtonElement>("#jump")!;
   const setPressed = (el: HTMLButtonElement, active: boolean) => el.setAttribute("aria-pressed", String(active));
   function updateHud(): void {
@@ -198,6 +199,7 @@ async function start(): Promise<void> {
     tour.querySelector("span")!.textContent = guide.active ? "Stop walk" : "Auto walk";
     bike.querySelector("span")!.textContent = player.riding ? "Dismount" : "Bike";
     jump.disabled = player.riding;
+    wave.disabled = player.riding || player.firstPerson;
     setPressed(tour, guide.active);
     setPressed(bike, player.riding);
     setPressed(view, player.firstPerson);
@@ -214,6 +216,7 @@ async function start(): Promise<void> {
     if (!player.toggleBike()) notify("Find some open ground to switch");
     updateHud();
   };
+  wave.onclick = () => player.character.wave();
   view.onclick = () => {
     player.firstPerson = !player.firstPerson;
     notify(player.firstPerson ? "First person" : "Third person");
@@ -251,6 +254,7 @@ async function start(): Promise<void> {
   draw(0);
   setProgress(100);
   document.body.classList.remove("loading");
+  if (params.get("outfit") === "1") wardrobe.open();
   if (import.meta.env.DEV) Object.assign(window, {
     __game: { camera, player, scene, map, terrain, bounds, guide, loadTimeMs: performance.now() - loadStart },
   });

@@ -3,7 +3,7 @@ import type { Motion, Player } from "./player";
 
 const keys = new Set(["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "ShiftLeft", "ShiftRight"]);
 const shortcuts: Record<string, string> = {
-  KeyV: "view", KeyB: "bike", KeyC: "outfit", KeyT: "tour", Slash: "help",
+  KeyV: "view", KeyB: "bike", KeyC: "outfit", KeyG: "wave", KeyT: "tour", Slash: "help",
 };
 
 /** Keyboard and drag-to-look are always available; capture is an optional mouse shortcut. */

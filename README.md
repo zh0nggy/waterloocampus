@@ -4,7 +4,7 @@ A walkable, stylised University of Waterloo campus in the browser. Three.js + Ty
 
 Inspired by [Stanford Simulator](https://stanfordsimulator.com).
 
-![A student in a gold hoodie walking past the Waterloo sign in the Arts Quad](docs/campus-explorer.jpg)
+![Waterloo explorers waving, walking, running and cycling beside the Arts Quad](docs/campus-explorer.jpg)
 
 ```
 client/   Vite + Three.js game (runs in the browser)
@@ -29,6 +29,10 @@ with the dev server running. Press **T** to walk to the next stop. The circuit l
 Physics, the MC Egg, Student Life Centre, Davis Centre and Engineering 7. Nearby simulated
 students follow the same campus paths.
 
+[Customize the explorer](http://localhost:5173/?outfit=1) to try six hairstyles and hats, a hoodie
+or varsity jacket, glasses and an optional backpack. Drag the preview to turn, zoom in for a
+close-up or try a walk before saving. Outfits are stored locally in the browser.
+
 | Action | Controls |
 | --- | --- |
 | Walk or take over from Auto walk | WASD or arrow keys |
@@ -36,6 +40,7 @@ students follow the same campus paths.
 | Look around / zoom | Drag or click to capture the mouse (Esc to release) / scroll |
 | Switch between third and first person | V |
 | Ride or dismount | B, then W to pedal and A/D to steer |
+| Wave while on foot | G (stand still in third person to face the camera) |
 | Change and save your outfit on this device | C |
 | Choose a destination or drop a pin, then walk or teleport | M |
 | Show controls | / |

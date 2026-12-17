@@ -34,7 +34,8 @@ export class Pedestrians {
     const student = new Character({
       jacket: colors.jacket[(i + 1) % colors.jacket.length],
       skin: colors.skin[i % colors.skin.length], hair: colors.hair[(i * 5) % colors.hair.length],
-      style: headwear[(i * 3) % headwear.length], glasses: false, bag: colors.bag[i % colors.bag.length],
+      style: headwear[(i * 5) % headwear.length], glasses: false, bag: colors.bag[i % colors.bag.length],
+      top: i % 2 ? "Hoodie" : "Varsity", backpack: i % 3 !== 1,
     }, true);
     student.root.scale.setScalar(0.88 + Math.random() * 0.11);
     this.scene.add(student.root);
