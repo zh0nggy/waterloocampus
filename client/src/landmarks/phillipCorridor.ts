@@ -6,16 +6,19 @@ import { Terrain } from "../terrain";
 import { buildA01Frontage, onA01Approach } from "./a01Frontages";
 import {
   buildA05Streetscape,
-  buildCampusCourtUnit,
-  buildLesterWestBuilding,
   buildRezOneCourtyard,
-  buildRezOneTowerV2,
   buildWcriCourtyard,
-  buildWcriHouse,
-  isLesterWestBuilding,
+  entrancePad,
   onRezOneCourt,
   onWcriBoardwalk,
 } from "./a05Buildings";
+import { buildClayfieldShelters, buildLesterHome, buildWcriRow, isLesterHome } from "./a05Homes";
+import { buildPlaza, PLAZA_UNITS } from "./a05Plaza";
+import { buildA05Forecourt } from "./a05Forecourt";
+import { buildA05Streets } from "./a05Street";
+import { LESTER_LOTS } from "../a05Site";
+import { A05_MARKED_LOTS, buildA05Lots } from "./a05Lots";
+import { buildRezOneTower } from "./a05Towers";
 import {
   addWallBox,
   buildDistrictEntrances,
@@ -71,13 +74,6 @@ const WCRI_STUCCO_BLOCKS = new Set<string>([
   "w133945830", "w133945831", "w133945832", // Kershaw, Clayfield, Carver
 ]);
 
-const EAST_PLAZA_RETAIL = new Set<string>([
-  "w147349533", "w553610427", "w553610428", "w553610429", "w553610430",
-  "w553610431", "w553610432", "w553610433", "w553610434", "w553610435",
-  "w555850418", "w555850419", "w555850420", "w555850421", "w555850422",
-  "w555850423", "w555850424", "w800167150", "w1286020911", "w1286020912",
-]);
-
 const PC_MIN_E = 265, PC_MAX_E = 715, PC_MIN_N = 190, PC_MAX_N = 720;
 
 /** Street-View-surveyed trees along Phillip St, WCRI, Lester St, and Society 145. */
@@ -90,28 +86,21 @@ const PHILLIP_TREES: SurveyedTree[] = [
   { e: 392.0, n: 444.0, kind: "broad", h: 9.2, note: "tsXAp4fR5bYCZcwZWHLaWg 2025-05" },
   { e: 416.0, n: 422.0, kind: "spruce", h: 11.4, note: "tsXAp4fR5bYCZcwZWHLaWg 2025-05" },
   { e: 432.0, n: 398.0, kind: "broad", h: 8.6, note: "tsXAp4fR5bYCZcwZWHLaWg 2025-05" },
-  { e: 432.0, n: 417.0, kind: "broad", h: 10.2, note: "Hanzpo WCRI courtyard west" },
-  { e: 448.0, n: 424.0, kind: "broad", h: 11.0, note: "Hanzpo WCRI courtyard west-mid" },
-  { e: 462.0, n: 429.0, kind: "broad", h: 10.5, note: "Hanzpo WCRI courtyard center" },
-  { e: 478.0, n: 436.0, kind: "broad", h: 10.8, note: "Hanzpo WCRI courtyard east-mid" },
-  { e: 492.0, n: 444.0, kind: "broad", h: 9.8, note: "Hanzpo WCRI courtyard east" },
+  { e: 421.7, n: 434.1, kind: "broad", h: 12.5, note: "WCRI court, Hanzpo residence planting" },
+  { e: 430.6, n: 420.4, kind: "broad", h: 10.4, note: "WCRI court, Hanzpo residence planting" },
+  { e: 439.8, n: 412.6, kind: "broad", h: 7, note: "WCRI court, Hanzpo residence planting" },
+  { e: 455.0, n: 432.1, kind: "spruce", h: 8, note: "WCRI court, Hanzpo residence planting" },
+  { e: 473.4, n: 441.1, kind: "broad", h: 9.6, note: "WCRI court, Hanzpo residence planting" },
+  { e: 492.6, n: 448.7, kind: "broad", h: 6.6, note: "WCRI court, Hanzpo residence planting" },
+  { e: 504.1, n: 455.9, kind: "broad", h: 9.8, note: "WCRI court, Hanzpo residence planting" },
+  { e: 504.7, n: 446.7, kind: "spruce", h: 7.8, note: "WCRI court, Hanzpo residence planting" },
+  { e: 467.2, n: 426.7, kind: "broad", h: 7.6, note: "WCRI court, Hanzpo residence planting" },
+  { e: 480.8, n: 433.5, kind: "spruce", h: 7.8, note: "WCRI court, Hanzpo residence planting" },
+  { e: 498.8, n: 453.5, kind: "spruce", h: 7.8, note: "WCRI court, Hanzpo residence planting" },
   // A3/A4 Phillip St frontage (pano Xq5N6JsLc8isdIOyKH1QuA 2017-07)
   { e: 348.0, n: 536.0, kind: "pine", h: 10.2, note: "Xq5N6JsLc8isdIOyKH1QuA 2017-07" },
   { e: 365.0, n: 512.0, kind: "broad", h: 9.4, note: "Xq5N6JsLc8isdIOyKH1QuA 2017-07" },
-  // Rez-One courtyard & perimeter shade trees (matching Hanzpo Image 9)
-  { e: 516.0, n: 312.0, kind: "broad", h: 9.8, note: "Hanzpo Rez-One SW courtyard tree" },
-  { e: 552.0, n: 325.0, kind: "broad", h: 10.2, note: "Hanzpo Rez-One SE courtyard tree" },
-  { e: 515.0, n: 360.0, kind: "broad", h: 10.5, note: "Hanzpo Rez-One NW courtyard tree" },
-  { e: 560.0, n: 362.0, kind: "broad", h: 9.6, note: "Hanzpo Rez-One NE courtyard tree" },
-  { e: 500.0, n: 328.0, kind: "broad", h: 8.8, note: "Hanzpo Rez-One west lawn tree" },
-  { e: 566.0, n: 356.0, kind: "broad", h: 9.2, note: "Hanzpo Rez-One east lawn tree" },
-  // Campus Court & University Arcade shade trees along University Ave W & courtyard
-  { e: 562.0, n: 194.5, kind: "broad", h: 8.6, note: "Campus Court University Ave tree W" },
-  { e: 584.0, n: 206.0, kind: "broad", h: 8.8, note: "Campus Court University Ave tree M" },
-  { e: 632.0, n: 230.0, kind: "broad", h: 9.0, note: "Campus Court University Ave tree E" },
-  { e: 668.0, n: 247.0, kind: "broad", h: 9.2, note: "University Arcade front tree W" },
-  { e: 696.0, n: 261.0, kind: "broad", h: 9.4, note: "University Arcade front tree E" },
-  { e: 572.0, n: 244.0, kind: "broad", h: 9.5, note: "Campus Court courtyard tree" },
+  // University's verge carries poles and no trees (May 2025).
   // Lester St west-side street & front-lawn shade trees (south -> north across all 11 properties!)
   { e: 691.5, n: 299.0, kind: "broad", h: 9.2, note: "Lester St 257 front tree" },
   { e: 676.0, n: 329.5, kind: "broad", h: 10.4, note: "Lester St 265 front tree" },
@@ -199,7 +188,7 @@ export function buildPhillipCorridorLandmarks(
   const group = new THREE.Group();
   group.name = "phillip-corridor-landmarks";
   const handledIds = new Set<string>(PHILLIP_BLDG_IDS);
-  const handledParkingIds = new Set<string>(PHILLIP_PARKING_IDS);
+  const handledParkingIds = new Set<string>([...PHILLIP_PARKING_IDS, ...Object.keys(LESTER_LOTS)]);
   const buckets = makeEastBuckets();
   const firstEntryPad = pavement.concretePads.length;
 
@@ -208,6 +197,7 @@ export function buildPhillipCorridorLandmarks(
   );
   const neighborRings = nearBuildings.map((b) => b.footprint);
   const districtBuildings: Building[] = [];
+  const obstacles: Obstacle[] = [];
 
   for (const b of world.buildings) {
     if (!handledIds.has(b.id)) continue;
@@ -237,7 +227,7 @@ export function buildPhillipCorridorLandmarks(
     }
 
     if (REZONE_TOWERS.has(b.id)) {
-      buildRezOneTowerV2(b, buckets, terrain);
+      buildRezOneTower(b, buckets, terrain);
       continue;
     }
 
@@ -316,17 +306,30 @@ export function buildPhillipCorridorLandmarks(
     }
 
     if (WCRI_STUCCO_BLOCKS.has(b.id)) {
-      buildWcriHouse(b, buckets, terrain, pavement);
+      obstacles.push(...buildWcriRow(b, buckets, terrain));
       continue;
     }
 
-    if (EAST_PLAZA_RETAIL.has(b.id)) {
-      buildCampusCourtUnit(b, buckets, terrain, neighborRings, pavement);
+    if (PLAZA_UNITS.has(b.id)) continue;
+
+    if (isLesterHome(b.id)) {
+      buildLesterHome(b, buckets, terrain);
       continue;
     }
 
-    if (isLesterWestBuilding(b.id)) {
-      buildLesterWestBuilding(b, buckets, terrain);
+    if (b.id === "w421349146") {
+      // 301 Lester: four brick storeys on the A01 side of the boundary.
+      buildStyledBuilding(b.footprint, b.holes ?? [], {
+        wallBucket: "brick",
+        wallColor: 0xa85642,
+        trimColor: 0xeeeae0,
+        glassColor: 0x6c8ea6,
+        roofColor: 0x585c60,
+        floors: 4,
+        height: 13.6,
+        windowStyle: "residential",
+        balconies: true,
+      }, buckets, terrain);
       continue;
     }
 
@@ -379,19 +382,28 @@ export function buildPhillipCorridorLandmarks(
   }
 
   // Rez-One full-size fenced basketball court (REZBB), WCRI courtyard boardwalk/lamps, and A05 green-space streetscape
-  const obstacles = buildRezOneCourtyard(buckets, terrain, group);
+  obstacles.push(...buildRezOneCourtyard(buckets, terrain, group));
   buildWcriCourtyard(buckets, terrain);
-  buildA05Streetscape(buckets, pavement, terrain, nearBuildings);
+  obstacles.push(...buildClayfieldShelters(buckets, terrain));
+  buildPlaza(districtBuildings, buckets, terrain, pavement);
+  // Join the foot of each apartment stair to the nearest walk or drive.
+  for (const { origin: [e, n], dir: [u, v], half, length } of terrain.a05Steps?.flights.slice(5) ?? []) {
+    if (e < 560 && n > 380) entrancePad(pavement, e + length * u, n + length * v, u, v, half);
+  }
+  buildA05Streetscape(buckets, pavement, terrain);
+  buildA05Streets(buckets, world, terrain);
+  obstacles.push(...buildA05Forecourt(buckets, terrain));
 
   // Verified OSM entrances & walkway-terminating doorways (skip open Esso canopy)
   buildDistrictEntrances(districtBuildings.filter(b =>
-    b.id !== "w143670688" && !isLesterWestBuilding(b.id) && !REZONE_TOWERS.has(b.id) &&
-    !WCRI_STUCCO_BLOCKS.has(b.id) && !EAST_PLAZA_RETAIL.has(b.id)), world, buckets, terrain, neighborRings);
+    b.id !== "w143670688" && !isLesterHome(b.id) && !REZONE_TOWERS.has(b.id) &&
+    !WCRI_STUCCO_BLOCKS.has(b.id) && !PLAZA_UNITS.has(b.id)), world, buckets, terrain, neighborRings);
 
   // Reserve the full width of the new approaches in the parking rows.
   const pcLots = parking.filter((l) => handledParkingIds.has(l.id));
   buildEastParkingLots(pcLots, buckets, pavement, terrain, nearBuildings, 620307, 0.72,
-    pavement.concretePads.slice(firstEntryPad));
+    pavement.concretePads.slice(firstEntryPad), A05_MARKED_LOTS);
+  obstacles.push(...buildA05Lots(buckets, pavement, terrain, nearBuildings));
 
   // Lampposts along Phillip St east verge, Lester St, and University Ave W
   const lampSpots: Vec2[] = [

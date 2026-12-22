@@ -113,7 +113,7 @@ export function forEachCurbRun(
   }
 }
 
-function pointInRing(x: number, y: number, ring: Vec2[]): boolean {
+export function pointInRing(x: number, y: number, ring: Vec2[]): boolean {
   let inside = false;
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
     const [xi, yi] = ring[i], [xj, yj] = ring[j];

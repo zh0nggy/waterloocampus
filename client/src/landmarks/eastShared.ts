@@ -963,8 +963,10 @@ export function buildEastParkingLots(
   seed: number,
   carDensity = 0.38,
   entrancePads: Vec2[][] = [],
+  markedLots?: Set<string>, // bays drawn by the district itself
 ): void {
   const asphaltCol = new THREE.Color(0xc8ccd0);
+  const driveCol = asphaltCol.clone().multiplyScalar(1.9);
   const curbCol = new THREE.Color(0xc2c4c0);
   const stripeCol = new THREE.Color(0xe6e4dc);
   const carPalette = [
@@ -983,7 +985,8 @@ export function buildEastParkingLots(
     const ring = ensureCCW(lot.footprint);
     const lotTerrain = terrain.parkingSurface(lot.id);
     const merged = districtLot(lot);
-    if (merged) addLotSurface(buckets.asphalt, lot, terrain, asphaltCol, 1.8);
+    // District lots share the tone of the drives that open onto them.
+    if (merged) addLotSurface(buckets.asphalt, lot, terrain, markedLots?.has(lot.id) ? driveCol : asphaltCol, 1.8);
     else addDrapedCap(buckets.asphalt, ring, lotTerrain, terrain.parkingLift, asphaltCol, 1.8);
     const outer = offsetRing(ring, 0.22);
     const inner = offsetRing(ring, 0.0);
@@ -1047,6 +1050,7 @@ export function buildEastParkingLots(
       });
 
       // 90° perpendicular stalls: compact/narrow lots strictly align stalls along their long axis!
+      if (markedLots?.has(lot.id)) continue;
       const ux = dx / len, uy = dy / len;
       const alignedWithLongAxis = Math.abs(ux * mainUx + uy * mainUy) > 0.85;
       if (len >= 8.5 && (!isCompactLot || alignedWithLongAxis) && (!isSingleRowLot || !singleRowPlaced)) {

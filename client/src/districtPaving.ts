@@ -177,8 +177,8 @@ export class DistrictPaving {
     if (sidewalk) {
       const strip = contour(corners);
       this.sidewalks.push(strip);
-      // The short driveway aprons carry the through sidewalk. The longer
-      // accesses east of Lester and the Campus Court aisle stay asphalt.
+      // The short driveway aprons carry the through sidewalk. The
+      // Campus Court aisle stays asphalt.
       if (apronNodes.some(([x, y]) => (a[0] === x && a[1] === y) || (b[0] === x && b[1] === y))) {
         this.continuousWalks.push(strip);
       }

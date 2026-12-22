@@ -86,6 +86,8 @@ The playable campus (`363.1 ha`, `744` buildings, `177` parking lots) is separat
 
 The [step-by-step Hanzpo verification guide](docs/hanzpo-verification.md) starts with a basic Street View model, then checks every facade and road against waterloo.hanzpo.com. It includes roads on the boundary and up to 8 m outside it, with repeat reviews after repairs.
 
+Run `npm run export:area -- A05 --out <new-directory>` to export an area's built geometry as a GLB with its survey ledger, cameras and grade profiles. The [Blender inspection guide](docs/campus-area-inspection.md) covers rendering elevations, measuring geometry through MCP and replaying before and after views.
+
 ![University of Waterloo Campus — 28 UWP-Sized Verification Areas](docs/campus_verification_areas.png)
 
 ### East of Railway — UWP, Plaza, Engineering & East Campus (`A01–A04`)
@@ -95,7 +97,7 @@ The [step-by-step Hanzpo verification guide](docs/hanzpo-verification.md) starts
 - [ ] **A04 — Columbia North-East (EC North & Tech)** (`11.2 ha`, 12 bldgs / 15 lots, `?pos=174,800`) — FleetComplete, Lakes Software, WIW, RIM 21 (Columbia Place), Batavia Pl (`eastCampus.ts`, `lesterColumbia.ts`, `streetscape.ts`)
 
 ### Phillip & Lester Student District (`A05–A08`)
-- [ ] **A05 — Phillip–Lester South** (`6.2 ha`, 37 bldgs / 17 lots, `?pos=557,357`) — Blair, Elora, Fergus & Hespeler Houses, WCRI Kershaw/Carver/Clayfield, University Ave shops (`phillipCorridor.ts`, `lesterColumbia.ts`, `streetscape.ts`)
+- [x] **A05 — Phillip–Lester South** (`6.2 ha`, 37 bldgs / 17 lots, `?pos=557,357`) — Blair, Elora, Fergus & Hespeler Houses, WCRI Kershaw/Carver/Clayfield, University Ave shops (`phillipCorridor.ts`, `lesterColumbia.ts`, `streetscape.ts`)
 - [ ] **A06 — Phillip–Lester North** (`6.6 ha`, 26 bldgs / 5 lots, `?pos=411,627`) — ICON, Society 145, WCRI Fenwick, A1–A4, U-Haul, Phillip/Columbia SE (`phillipCorridor.ts`, `lesterColumbia.ts`, `streetscape.ts`)
 - [ ] **A07 — Lester–Albert South** (`17.7 ha`, 70 bldgs / 19 lots, `?pos=821,440`) — Sunview St, V.I.P. Student Housing, Sage 5 & Sage 6, Ivytowns, Chabad, Waterloo College Hall, Beckett School (`lesterColumbia.ts`, `seagramSouth.ts`, `streetscape.ts`)
 - [ ] **A08 — Lester–Albert North** (`10.8 ha`, 51 bldgs / 5 lots, `?pos=699,778`) — Hickory St W (north side), Hemlock St, Albert St north, Lester/Columbia NE (`lesterColumbia.ts`, `streetscape.ts`)

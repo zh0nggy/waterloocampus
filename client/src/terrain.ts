@@ -1,4 +1,6 @@
-import { a05Entries, rezCourt } from "./a05Access";
+import { a05Entries } from "./a05Access";
+import type { GradeZone } from "./a05Grade";
+import { A05_LOT_LEVELS, A05_SLOPED_LOTS, a05LotLevel, a05PadLevel, LESTER_LOTS, type SiteSteps, site, toSite } from "./a05Site";
 import { campusDoors } from "./a03Access";
 import { enToTpr, platformBays, tprToEN, TPR_UN, TPR_UX } from "./transitPlaza";
 import { e7Court, type E5Stair, type IslandAccess } from "./a02Access";
@@ -83,6 +85,14 @@ export const A05_POLY: Vec2[] = [
   [724.8322, 267.7107],
   [536.9128, 184.9366],
 ];
+
+// Next to a wall the average of both sides would shade the level pad as a
+// slope. Designed ground takes the gentler side there instead.
+function centralSlope(before: number, h: number, after: number, step: number, crisp: boolean): number {
+  if (!crisp) return (after - before) / (2 * step);
+  const a = (h - before) / step, b = (after - h) / step;
+  return a * b <= 0 ? 0 : Math.abs(a) < Math.abs(b) ? a : b;
+}
 
 function inA05Grade(e: number, n: number): boolean {
   return pointInRing(e, n, A05_POLY) || distSqToRing(e, n, A05_POLY) <= 12 * 12;
@@ -184,10 +194,13 @@ export class Terrain {
   private waterBedMask: Float32Array | null = null;
   private parkingLockedMask: Uint8Array | null = null;
   private a05BuildingLock: Uint8Array | null = null;
+  /** Nodes with a designed grade, where shading stays crisp beside walls. */
+  private designed: Uint8Array | null = null;
   private lidarHeights: Float32Array | null = null;
   private a01LotMask: Uint8Array | null = null;
   private lotSurfaces = new Map<string, Terrain>();
   e5Stair?: E5Stair;
+  a05Steps?: SiteSteps;
   island?: IslandAccess;
   private tracks: Railway[] = [];
   get railways(): Railway[] { return this.tracks; }
@@ -445,8 +458,9 @@ export class Terrain {
   normalAt(east: number, north: number, out = new THREE.Vector3()): THREE.Vector3 {
     if (this.isFlat) return out.set(0, 1, 0);
     const eps = Math.max(this.stepE, this.stepN);
-    const dhde = (this.heightAt(east + eps, north) - this.heightAt(east - eps, north)) / (2 * eps);
-    const dhdn = (this.heightAt(east, north + eps) - this.heightAt(east, north - eps)) / (2 * eps);
+    const h = this.heightAt(east, north), crisp = this.isDesigned(east, north);
+    const dhde = centralSlope(this.heightAt(east - eps, north), h, this.heightAt(east + eps, north), eps, crisp);
+    const dhdn = centralSlope(this.heightAt(east, north - eps), h, this.heightAt(east, north + eps), eps, crisp);
     return out.set(-dhde, 1, dhdn).normalize();
   }
 
@@ -737,6 +751,9 @@ export class Terrain {
       if (ring.length < 3) return false;
       return ring.some(([x, y]) => pointInRing(x, y, A01_GUARD));
     });
+    // Two WCRI drives follow the same method on their way up from Phillip.
+    const sloped = lots.map((lot, i) => lotInA01[i] || A05_SLOPED_LOTS.has(lot.id));
+    const ownLevel = (id: string) => id in A05_LOT_LEVELS || A05_SLOPED_LOTS.has(id);
 
     // Keep w39606000 (158 University Ave W / Popeye's rear lot) in its own flat terrace near
     // Phillip St & University Ave W (~5.95 m) instead of pulling it down to w194640137's far-west low end (5.10 m).
@@ -751,6 +768,7 @@ export class Terrain {
       if (lots[i].footprint.length < 3) continue;
       for (let j = i + 1; j < nLots; j++) {
         if (i === popeyeLotIdx || j === popeyeLotIdx) continue;
+        if (ownLevel(lots[i].id) || ownLevel(lots[j].id)) continue;
         const bj = lotBoxes[j];
         if (lots[j].footprint.length < 3) continue;
         if (bi.maxX + clusterGap < bj.minX || bj.maxX + clusterGap < bi.minX) continue;
@@ -805,12 +823,14 @@ export class Terrain {
       allMedYs.sort((a, b) => a - b);
       const medFootY = allMedYs[Math.floor(allMedYs.length * 0.5)] ?? minFootY;
       let c0: number;
-      const clusterInA01 = idxs.every((li) => lotInA01[li]);
+      const clusterInA01 = idxs.every((li) => sloped[li]);
       if (clusterInA01) {
         // A01 (UWP): Street View (2018-10 / 2020-10 / 2023-08) shows these lots following the natural ground
         // with no retaining walls or pits, so they drape on a smoothed copy of the LiDAR, set slightly into it.
         for (const li of idxs) a01DrapeLots.add(li);
         c0 = medFootY;
+      } else if (lots[idxs[0]].id in A05_LOT_LEVELS) {
+        c0 = A05_LOT_LEVELS[lots[idxs[0]].id];
       } else if (roadSamples.length === 0) {
         c0 = minFootY + (medFootY - minFootY) * 0.25;
       } else {
@@ -958,6 +978,8 @@ export class Terrain {
         // Exact flat pad lock: 0.000 m slope across every horizontal parking lot and connected lot cluster!
         heights[idx] = lockedVal[idx] / lockedCount[idx];
         lockedMask[idx] = 1;
+        // A flat lot keeps its level where a sloped neighbour shares the edge.
+        this.a01LotMask[idx] = 0;
       } else if (a01LockedMin[idx] < Infinity) {
         heights[idx] = a01LockedMin[idx];
         lockedMask[idx] = 1;
@@ -1151,6 +1173,11 @@ export class Terrain {
         const rowOff = sr * subCols;
         for (let sc = 0; sc < subCols; sc++) {
           const east = minE + (c0 + sc) * stepE;
+          const surveyed = A05_SLOPED_LOTS.has(lots[comp[0]].id) ? a05LotLevel(east, north) : undefined;
+          if (surveyed !== undefined) {
+            subHeights[rowOff + sc] = surveyed;
+            continue;
+          }
           let radius = A01_LOT_FIT_RADIUS;
           let wSum = 0, sx = 0, sy = 0, sxx = 0, sxy = 0, syy = 0, sz = 0, sxz = 0, syz = 0, count = 0;
           for (let attempt = 0; attempt < 4; attempt++) {
@@ -1560,6 +1587,7 @@ export class Terrain {
         padY = medPerim;
       }
 
+      const levelAt = (e: number, n: number) => a05PadLevel(b.id, e, n) ?? padY;
       const bCollarM = b.id === "w39606008" ? 5.6 : isPhillipBorderShop ? 4.2 : inA05Bldg ? 3.2 : collarM;
       const bCollarM2 = bCollarM * bCollarM;
       const bFeatherM = b.id === "w39606008" ? 10.5 : inA05Bldg ? 9.0 : featherM;
@@ -1584,7 +1612,7 @@ export class Terrain {
           if (touchesA01) a01Bldg[idx] = 1;
           if (inside) {
             // Level building interior to padY (prevents terrain humps poking through ground floors!)
-            carveTarget[idx] += padY * 10.0;
+            carveTarget[idx] += levelAt(east, north) * 10.0;
             carveWeight[idx] += 10.0;
             maxCarve[idx] = 1.0;
             if (inA05Bldg && !pointInRing(east, north, A01_GUARD)) a05Lock[idx] = 1;
@@ -1594,7 +1622,7 @@ export class Terrain {
             if (d2 >= bFeatherM2) continue;
             if (pavement && pavement.inPathMask(east, north, MASK_ANY_ROAD, 0.5)) continue;
             if (d2 <= bCollarM2) {
-              carveTarget[idx] += padY * 6.0;
+              carveTarget[idx] += levelAt(east, north) * 6.0;
               carveWeight[idx] += 6.0;
               maxCarve[idx] = 1.0;
               if (inA05Bldg && d2 <= lockCollarM2 && !(pavement && pavement.inPathMask(east, north, MASK_ANY_ROAD | MASK_WALKWAY, 1.8))) {
@@ -1603,7 +1631,7 @@ export class Terrain {
             } else {
               const w = 1 - smoothstep((Math.sqrt(d2) - bCollarM) * bInvFeather);
               if (w > 0) {
-                carveTarget[idx] += padY * w;
+                carveTarget[idx] += levelAt(east, north) * w;
                 carveWeight[idx] += w;
                 if (w > maxCarve[idx]) maxCarve[idx] = w;
               }
@@ -2118,6 +2146,141 @@ export class Terrain {
     return surface;
   }
 
+  private isDesigned(e: number, n: number): boolean {
+    if (!this.designed) return false;
+    const c = Math.round((e - this.meta.minE) * this.invSpanE), r = Math.round((n - this.meta.minN) * this.invSpanN);
+    return c >= 0 && r >= 0 && c < this.cols && r < this.rows && this.designed[r * this.cols + c] === 1;
+  }
+
+  /**
+   * Set finished levels over a site. Ground inside a zone takes its level, up
+   * to the drawn edge. Ground between zones eases from one edge to the next.
+   * The 2 m grid carries this where it can; a finer patch replaces any cell
+   * that would otherwise bend a pad or cut the corner of a retaining wall.
+   */
+  gradeSite(zones: GradeZone[], eases: (x: number, z: number) => boolean): void {
+    if (this.isFlat || !this.walks) return;
+    const { cols, rows, heights, stepE, stepN } = this, { minE, minN } = this.meta;
+    const old = new Terrain(this.meta, cols, rows, heights.slice());
+    for (const [k, patch] of this.refinedCells) old.refinedCells.set(k, patch);
+    const reach = 9, soften = 2.5, DIV = 14, size = DIV + 1, tolerance = 0.012;
+    const at = (k: number): Vec2 => [minE + (k % cols) * stepE, minN + Math.floor(k / cols) * stepN];
+
+    // Index the zones near each cell.
+    const nearby = new Map<number, number[]>();
+    zones.forEach(({ ring }, i) => {
+      const seen = new Set<number>();
+      ring.forEach((a, j) => {
+        // Long street edges only reach the cells along them.
+        const b = ring[(j + 1) % ring.length], ends = [a, b].map(p => site(...p));
+        const c0 = Math.floor((Math.min(ends[0][0], ends[1][0]) - reach - minE) / stepE), c1 = Math.ceil((Math.max(ends[0][0], ends[1][0]) + reach - minE) / stepE);
+        const r0 = Math.floor((Math.min(ends[0][1], ends[1][1]) - reach - minN) / stepN), r1 = Math.ceil((Math.max(ends[0][1], ends[1][1]) + reach - minN) / stepN);
+        for (let r = Math.max(1, r0); r <= Math.min(rows - 3, r1); r++) for (let c = Math.max(1, c0); c <= Math.min(cols - 3, c1); c++) seen.add(r * cols + c);
+      });
+      const span = ring.map(p => site(...p)), lo = [0, 1].map(d => Math.min(...span.map(p => p[d]))), hi = [0, 1].map(d => Math.max(...span.map(p => p[d])));
+      for (let r = Math.floor((lo[1] - minN) / stepN); r <= (hi[1] - minN) / stepN; r++) for (let c = Math.floor((lo[0] - minE) / stepE); c <= (hi[0] - minE) / stepE; c++) {
+        const k = r * cols + c;
+        if (!seen.has(k) && pointInRing(...toSite(...at(k)), ring)) seen.add(k);
+      }
+      for (const k of seen) {
+        const list = nearby.get(k);
+        if (list) list.push(i); else nearby.set(k, [i]);
+      }
+    });
+    const inside = (x: number, z: number, list: number[]) => list.find(i => pointInRing(x, z, zones[i].ring));
+
+    // Solve the ground between the zones on the 2 m grid.
+    const next = heights.slice(), free: number[] = [], touched = new Set<number>();
+    for (const [k, list] of nearby) {
+      if (this.waterBedMask?.[k]) continue;
+      const [e, n] = at(k), [x, z] = toSite(e, n), zone = inside(x, z, list);
+      if (zone !== undefined) {
+        next[k] = zones[zone].level(x, z, old.heightAt(e, n));
+        touched.add(k);
+        continue;
+      }
+      // The grid square around a level lot carries its outer edge.
+      const beside = list.find(i => distSqToRing(x, z, zones[i].ring) < (zones[i].holds ?? 0) ** 2);
+      if (beside !== undefined) {
+        next[k] = zones[beside].level(x, z, old.heightAt(e, n));
+        touched.add(k);
+      } else if (eases(x, z) && list.some(i => !zones[i].holds && distSqToRing(x, z, zones[i].ring) < reach * reach)) free.push(k);
+    }
+    for (let pass = 0; pass < 160; pass++) for (const k of free) {
+      next[k] += 1.6 * ((next[k - 1] + next[k + 1] + next[k - cols] + next[k + cols]) / 4 - next[k]);
+    }
+    for (const k of free) touched.add(k);
+
+    // Close to a zone, meet its level exactly at the drawn edge.
+    const level = (e: number, n: number, list: number[]): number => {
+      const [x, z] = toSite(e, n), zone = inside(x, z, list), ground = old.heightAt(e, n);
+      if (zone !== undefined) return zones[zone].level(x, z, ground);
+      const lawn = this.sampleHeights(next, e, n);
+      let sum = lawn, weight = 1;
+      for (const i of list) {
+        const d = Math.sqrt(distSqToRing(x, z, zones[i].ring));
+        if (d >= soften) continue;
+        const w = (soften / Math.max(d, 1e-4) - 1) ** 1.5;
+        sum += w * zones[i].level(x, z, ground);
+        weight += w;
+      }
+      return sum / weight;
+    };
+    const surface = this.walks.surface;
+    this.designed ??= new Uint8Array(heights.length);
+    for (const k of touched) {
+      heights[k] = level(...at(k), nearby.get(k)!);
+      surface.heights[k] = heights[k];
+      this.designed[k] = 1;
+    }
+    surface.designed = this.designed;
+
+    const cells = new Set<number>();
+    for (const k of touched) for (const c of [k, k - 1, k - cols, k - cols - 1]) cells.add(c);
+    const flatAt = (k: number, i: number, j: number, div: number) => {
+      const [a, b, c, d] = [heights[k], heights[k + 1], heights[k + cols], heights[k + cols + 1]], u = i / div, v = j / div;
+      return u >= v ? a + u * (b - a) + v * (d - b) : a + u * (d - c) + v * (c - a);
+    };
+    const moved = (k: number) => Math.abs(heights[k] - old.heights[k]) > 1e-5;
+    for (const k of cells) {
+      const corners = [k, k + 1, k + cols, k + cols + 1];
+      // Lots and buildings that keep their ground keep its finer patches too.
+      if (!corners.some(moved) && !corners.some(q => nearby.get(q)?.some(i => !zones[i].holds))) {
+        cells.delete(k);
+        continue;
+      }
+      this.refinedCells.delete(k);
+      surface.refinedCells.delete(k);
+      const list = [...new Set([k, k + 1, k + cols, k + cols + 1].flatMap(q => nearby.get(q) ?? []))].sort((a, b) => a - b);
+      if (![k, k + 1, k + cols, k + cols + 1].every(q => touched.has(q)) || !list.length) continue;
+      const [e0, n0] = at(k);
+      const fine = new Float32Array(size * size);
+      let off = 0;
+      for (let j = 0; j < size; j++) for (let i = 0; i < size; i++) {
+        const h = fine[j * size + i] = level(e0 + stepE * i / DIV, n0 + stepN * j / DIV, list);
+        off = Math.max(off, Math.abs(h - flatAt(k, i, j, DIV)));
+      }
+      if (off < tolerance) continue;
+      const meta = { ...this.meta, minE: e0, minN: n0, maxE: e0 + stepE, maxN: n0 + stepN, cols: size, rows: size };
+      const patch = new Terrain(meta, size, size, fine);
+      this.refinedCells.set(k, patch);
+      surface.refinedCells.set(k, patch);
+    }
+    // A patch shares its outer edge with the plainer cell next to it.
+    for (const [k, patch] of this.refinedCells) {
+      const div = patch.cols - 1;
+      for (const [other, node] of [[k - cols, (i: number) => i], [k + cols, (i: number) => div * (div + 1) + i],
+        [k - 1, (i: number) => i * (div + 1)], [k + 1, (i: number) => i * (div + 1) + div]] as [number, (i: number) => number][]) {
+        if (!cells.has(k) && !cells.has(other)) continue;
+        if (this.refinedCells.get(other)?.cols === patch.cols) continue;
+        const a = patch.heights[node(0)], b = patch.heights[node(div)];
+        for (let i = 1; i < div; i++) patch.heights[node(i)] = a + (b - a) * i / div;
+      }
+    }
+    this.lotSurfaces.clear();
+    this.buildingStatsCache = new WeakMap();
+  }
+
   // The small courts are surrounded by level parking rows. Ease the ground
   // between their locked edges, keeping each doorway level across its width.
   private gradeEastCampus(grid: Float32Array, shoulders: Map<number, number>): void {
@@ -2166,15 +2329,24 @@ export class Terrain {
     const next: number[] = [];
     // Establish the landings first so the surrounding slope eases into
     // each fixed threshold over the full distance to the sidewalk.
-    const landings = new Set<number>();
+    const landings = new Set<number>(), rearLots = Object.values(LESTER_LOTS);
     for (const { door: [x, y] } of a05Entries) {
       const level = this.heightAt(x, y);
       this.visitGrade(x, y, x, y, 4.8, (k, e, n) => {
         if (Math.hypot(x - e, y - n) > 4.8) return;
+        // The margin around a rear lot can reach a doorstep; its asphalt cannot.
+        if (this.parkingLockedMask?.[k] && rearLots.some(ring => pointInRing(e, n, ring))) return;
         landings.add(k);
         grid[k] = heights[k] = level;
-      });
+      }, true);
     }
+    // Keep the fitted WCRI aisles while the lawns around them settle.
+    this.visitGrade(400, 350, 560, 510, 0, (k, e, n) => {
+      const level = this.a01LotMask?.[k] ? a05LotLevel(e, n) : undefined;
+      if (level === undefined) return;
+      landings.add(k);
+      grid[k] = heights[k] = level;
+    }, true);
     this.visitGrade(370, 165, 725, 515, 25, (k, e, n) => {
       if (pointInRing(e, n, A01_GUARD) || distSqToRing(e, n, A01_GUARD) < 5.0 * 5.0) return;
       const inZone =
@@ -2189,62 +2361,13 @@ export class Terrain {
       if (landings.has(k) || this.parkingLockedMask?.[k] || this.a05BuildingLock?.[k]) return;
       free.push(k);
     }, true);
-    const relax = (passes: number) => {
-      for (let pass = 0; pass < passes; pass++) {
-        for (let i = 0; i < free.length; i++) {
-          const k = free[i];
-          const mean = (heights[k - 1] + heights[k + 1] + heights[k - cols] + heights[k + cols]) / 4;
-          next[i] = heights[k] + 0.72 * (mean - heights[k]);
-        }
-        for (let i = 0; i < free.length; i++) heights[free[i]] = next[i];
+    for (let pass = 0; pass < 36; pass++) {
+      for (let i = 0; i < free.length; i++) {
+        const k = free[i];
+        const mean = (heights[k - 1] + heights[k + 1] + heights[k - cols] + heights[k + cols]) / 4;
+        next[i] = heights[k] + 0.72 * (mean - heights[k]);
       }
-    };
-    relax(32);
-    // Along the plaza the trail lies between two grades. Use a symmetric
-    // longitudinal average on the trail bed so neither verge pulls up one
-    // side of the track. Keep the fixed parking and building planes.
-    const trail: [number, number][] = [];
-    const slope = (518.3 - 461.98) / (302.51 - 198.99);
-    const trailEast = (n: number) => 518.3 - (n - 198.99) * slope;
-    this.visitGrade(460, 182, 530, 306, 0, (k, e, n) => {
-      const distance = Math.abs(e - trailEast(n)) / Math.hypot(1, slope);
-      const weight = (1 - smoothstep((distance - 4.5) / 5)) *
-        smoothstep((n - 185) / 18) * smoothstep((303 - n) / 18);
-      if (!weight || this.a05BuildingLock?.[k] || pointInRing(e, n, A01_GUARD)) return;
-      const along = n - slope * (e - trailEast(n)) / (1 + slope * slope);
-      let sum = 0;
-      for (let i = -5; i <= 5; i++) {
-        const y = along + i * 2;
-        sum += (6 - Math.abs(i)) * this.heightAt(trailEast(y), y);
-      }
-      trail.push([k, heights[k] + weight * (sum / 36 - heights[k])]);
-    });
-    for (const [k, h] of trail) grid[k] = heights[k] = h;
-    // Ease the cross streets into the fitted trail at both edges.
-    relax(4);
-    // Include the supporting triangles beyond the fence before feathering.
-    const { east: ce, north: cn, yaw, halfLength, halfWidth } = rezCourt;
-    const c = Math.cos(yaw), s = Math.sin(yaw);
-    const courtSamples: number[] = [];
-    this.visitGrade(ce - 20, cn - 20, ce + 20, cn + 20, 0, (k, e, n) => {
-      const dx = e - ce, dn = n - cn;
-      const u = dx * c + dn * s, v = -dx * s + dn * c;
-      if (Math.abs(u) <= 14.5 && Math.abs(v) <= 8.5) courtSamples.push(heights[k]);
-    }, true);
-    if (courtSamples.length > 0) {
-      courtSamples.sort((a, b) => a - b);
-      const courtLevel = courtSamples[Math.floor(courtSamples.length * 0.5)];
-      this.visitGrade(ce - 30, cn - 30, ce + 30, cn + 30, 0, (k, e, n) => {
-        if (this.parkingLockedMask?.[k]) return;
-        const dx = e - ce, dn = n - cn;
-        const u = Math.abs(dx * c + dn * s), v = Math.abs(-dx * s + dn * c);
-        const du = Math.max(0, u - halfLength - 3.5), dv = Math.max(0, v - halfWidth - 3.5);
-        const dist = Math.hypot(du, dv);
-        if (dist >= 7.5) return;
-        const w = dist <= 0 ? 1.0 : 1 - smoothstep(dist / 7.5);
-        heights[k] += w * (courtLevel - heights[k]);
-        grid[k] = heights[k];
-      }, true);
+      for (let i = 0; i < free.length; i++) heights[free[i]] = next[i];
     }
     for (const k of free) grid[k] = heights[k];
   }
@@ -2294,55 +2417,6 @@ export class Terrain {
     return shoulders;
   }
 
-  // The east Phillip sidewalk climbs between the road and level shop lots.
-  // A coarse triangle can span that entire verge. Fit a narrow strip on the
-  // fine grid, keeping the existing hill along the walk and draining to the road.
-  private phillipWalkProfile(cells: Set<number>, ground: Float32Array) {
-    const x = 538.66, y = 197.4, endE = 378.34, endN = 492.08;
-    const length = Math.hypot(endE - x, endN - y);
-    const u = (endE - x) / length, v = (endN - y) / length;
-    const across = (e: number, n: number) => (e - x) * v - (n - y) * u;
-    const diagonal = Math.hypot(this.stepE, this.stepN);
-    const road = -7.5, shops = 5.6, taper = 10;
-    this.visitGrade(x, y, endE, endN, taper + diagonal - road, (k, e, n) => {
-      const d = across(e, n);
-      if (d >= road - diagonal && d <= shops + diagonal) cells.add(k);
-    }, true);
-
-    // Follow the road-side edge of the path so the parking plane cannot
-    // push the curb up. Smooth along the hill across the driveway mouths.
-    const profile: number[] = [];
-    const start = -taper, end = Math.ceil(length) + taper;
-    const curbOffset = 1.45;
-    for (let i = start; i <= end; i++) {
-      let sum = 0;
-      for (let j = -7; j <= 7; j++) {
-        sum += (8 - Math.abs(j)) * this.heightAt(x + (i + j) * u - curbOffset * v, y + (i + j) * v + curbOffset * u);
-      }
-      profile.push(sum / 64);
-    }
-    return (e: number, n: number, base: number) => {
-      const d = across(e, n);
-      if (d <= road || d >= shops) return 0;
-      const s = (e - x) * u + (n - y) * v;
-      if (s <= start || s >= end) return 0;
-      const i = Math.floor(s) - start, t = s - Math.floor(s);
-      const curb = profile[i] + (profile[i + 1] - profile[i]) * t;
-      // The survey has small bends. Keep the outer triangles of the 2 m
-      // walk on the 46 mm / 2.9 m crossfall, then round the driveway joins.
-      const crossfall = 0.046 / 2.9;
-      const walk = curb + (d + curbOffset) * crossfall;
-      const outer = d < 0 ? road : shops;
-      const anchor = this.sampleHeights(ground, e + (outer - d) * v, n - (outer - d) * u);
-      const rise = anchor - (curb + (outer + curbOffset) * crossfall);
-      // A quadratic lead-in becomes a straight ramp after 1.6 m.
-      const run = Math.max(0, Math.abs(d) - 1.6);
-      const ramp = run < 1.6 ? run * run / 3.2 : run - 0.8;
-      const grade = walk + rise * ramp / (Math.abs(outer) - 2.4);
-      return (grade - base) * smoothstep((s - start) / taper) * smoothstep((end - s) / taper);
-    };
-  }
-
   // A full grid square is locked wherever it touches a flat lot. Recover the
   // road-side part of that square with a finer, matching SW-NE triangulation.
   // The correction is zero along the outside of the affected cells.
@@ -2356,8 +2430,6 @@ export class Terrain {
       cells.add(k); cells.add(k - 1); cells.add(k - cols); cells.add(k - cols - 1);
     }
     const groundNodes = this.heights.slice(), walkNodes = surface.heights.slice();
-    const phillip = pavement.inPathMask(529.81, 213.6, PATH_KIND_BIT.sidewalk)
-      ? this.phillipWalkProfile(cells, groundNodes) : undefined;
     const div = VERGE_DIVISIONS, size = div + 1;
     const diagonal = Math.hypot(stepE, stepN) / div;
     for (const k of cells) {
@@ -2385,9 +2457,8 @@ export class Terrain {
         }
         const base = this.sampleHeights(groundNodes, e, n);
         const target = this.sampleHeights(delta, e, n);
-        const walkFit = phillip?.(e, n, base + target) ?? 0;
-        const change = weight * (target + walkFit);
-        if (walkFit || Math.abs(target - change) > 1e-6) cut = true;
+        const change = weight * target;
+        if (Math.abs(target - change) > 1e-6) cut = true;
         if (Math.abs(change) > 1e-6) adjusted = true;
         ground[j * size + i] = base + change;
         walk[j * size + i] = this.sampleHeights(walkNodes, e, n) + change;
@@ -2626,7 +2697,8 @@ export class Terrain {
         if (deckY > y) y = deckY;
       }
     }
-    const step = this.e5Stair?.height(east, north) ?? this.island?.height(east, north);
+    const step = this.e5Stair?.height(east, north) ?? this.island?.height(east, north) ??
+      this.a05Steps?.height(east, north);
     return step === undefined ? y : Math.max(y, step);
   }
 
@@ -2655,8 +2727,11 @@ export class Terrain {
 
     const cols = this.cols;
     const rows = this.rows;
-    const div = VERGE_DIVISIONS;
-    const vertCount = cols * rows + this.refinedCells.size * (div + 1) ** 2;
+    let vertCount = cols * rows, triCount = (cols - 1) * (rows - 1) * 2;
+    for (const patch of this.refinedCells.values()) {
+      vertCount += patch.cols ** 2;
+      triCount += ((patch.cols - 1) ** 2 - 1) * 2;
+    }
 
     const positions = new Float32Array(vertCount * 3);
     const normals = new Float32Array(vertCount * 3);
@@ -2707,8 +2782,9 @@ export class Terrain {
         const cPrev = c > 0 ? c - 1 : 0;
         const cNext = c < cols - 1 ? c + 1 : cols - 1;
         const invDE = 1 / Math.max(1e-4, (cNext - cPrev) * stepE);
-        const dhde = (h[rowOff + cNext] - h[rowOff + cPrev]) * invDE;
-        const dhdn = (h[rowNext + c] - h[rowPrev + c]) * invDN;
+        const crisp = this.designed?.[idx] === 1;
+        const dhde = crisp ? centralSlope(h[rowOff + cPrev], y, h[rowOff + cNext], stepE, true) : (h[rowOff + cNext] - h[rowOff + cPrev]) * invDE;
+        const dhdn = crisp ? centralSlope(h[rowPrev + c], y, h[rowNext + c], stepN, true) : (h[rowNext + c] - h[rowPrev + c]) * invDN;
         const slopeSq = dhde * dhde + dhdn * dhdn;
         const invNLen = 1 / Math.sqrt(slopeSq + 1);
         normals[p3] = -dhde * invNLen;
@@ -2754,7 +2830,6 @@ export class Terrain {
       }
     }
 
-    const triCount = ((cols - 1) * (rows - 1) + this.refinedCells.size * (div * div - 1)) * 2;
     let vertex = cols * rows;
     const indices = new Uint32Array(triCount * 3);
     let ptr = 0;
@@ -2767,7 +2842,7 @@ export class Terrain {
           quad(sw, cols);
           continue;
         }
-        const base = vertex;
+        const base = vertex, div = patch.cols - 1;
         for (let j = 0; j <= div; j++) for (let i = 0; i <= div; i++) {
           const e = patch.meta.minE + i * patch.stepE, n = patch.meta.minN + j * patch.stepN;
           const p = vertex++ * 3;

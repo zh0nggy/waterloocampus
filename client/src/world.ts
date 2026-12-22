@@ -2,7 +2,9 @@ import { E5Stair, e5Point, IslandAccess, withA02Access } from "./a02Access";
 import { CMH_PLAZA, SERVICE_APRONS } from "./landmarks/uwp";
 import { DistrictPaving, inDistrict } from "./districtPaving";
 import { withA03Access } from "./a03Access";
-import { REZ_ONE_PLAZA, wcriDeck, withA05Access } from "./a05Access";
+import { PHILLIP_WIDTH, REZ_ONE_PLAZA, wcriDeck, withA05Access } from "./a05Access";
+import { CLAYFIELD_DECK, FORECOURTS, GALLERY_RING, LESTER_WIDTH, PHILLIP_LINES, SITE_EAST, SiteSteps, toSite, UNIVERSITY_LANE, UNIVERSITY_WIDTH } from "./a05Site";
+import { a05Eases, a05GradeZones } from "./a05Grade";
 import { withA01Access } from "./a01Access";
 import * as THREE from "three";
 import type { Building, BuildingPart, Entrance, ParkingLot, Path, PathKind, RoofShape, Vec2, WorldData } from "@wc/shared";
@@ -1107,9 +1109,9 @@ const ASPHALT_OFFSET = 0.014;
 const ROAD_CAP_SEGMENTS = 12;
 
 // Prepare before landmarks so thresholds, pavement and player movement use the same heights.
-function preparePavement(paths: Path[], pavement: PavementIndex, terrain: Terrain): void {
+function preparePavement(world: WorldData, parking: ParkingLot[], pavement: PavementIndex, terrain: Terrain): void {
   const lift = terrain.isFlat ? 0 : 0.11;
-  terrain.buildWalkwaySurface(paths, pavement, {
+  terrain.buildWalkwaySurface(world.paths, pavement, {
     arterial: PATH_STYLE.arterial.y + lift,
     road: PATH_STYLE.road.y + lift,
     service: PATH_STYLE.service.y + lift,
@@ -1119,11 +1121,13 @@ function preparePavement(paths: Path[], pavement: PavementIndex, terrain: Terrai
     footway: PATH_STYLE.footway.y + lift + CONCRETE_OFFSET,
     asphalt: PATH_STYLE.footway.y + lift + ASPHALT_OFFSET,
   });
+  terrain.gradeSite(a05GradeZones(parking, world.buildings, terrain), a05Eases);
   terrain.island = new IslandAccess((e, n) => terrain.heightAt(e, n), terrain.parkingLift);
   terrain.e5Stair = new E5Stair(
     terrain.heightAt(...e5Point(0, 0)) + terrain.parkingLift,
     terrain.heightAt(...e5Point(12.8, 40)) + terrain.parkingLift,
   );
+  terrain.a05Steps = new SiteSteps((e, n) => terrain.heightAt(e, n) + terrain.parkingLift);
 }
 
 const TRAIL_ASPHALT = 0x5c6168;
@@ -1478,29 +1482,36 @@ function buildPaths(paths: Path[], parking: ParkingLot[], pavement: PavementInde
       const skipMark = (cx: number, cn: number) =>
         pavement.inParking(cx, cn) || pavement.inPathMask(cx, cn, MASK_MAIN_ROAD, -0.5, pathIdx, i);
 
-      if (p.kind === "arterial") {
+      if (p.kind === "arterial" && p.width === UNIVERSITY_WIDTH) {
+        // Its surveyed lines are drawn with the street details of A05.
+      } else if (p.kind === "arterial") {
         pushMiterStripe(markingAcc, p0, p1, m0, m1, -0.14, 0.12, paintHeight + 0.009, 0, 0, yellowPaint, paintSurface, skipMark);
         pushMiterStripe(markingAcc, p0, p1, m0, m1, 0.14, 0.12, paintHeight + 0.009, 0, 0, yellowPaint, paintSurface, skipMark);
         pushMiterStripe(markingAcc, p0, p1, m0, m1, 3.1, 0.12, paintHeight + 0.009, 3.0, 4.5, whitePaint, paintSurface, skipMark);
         pushMiterStripe(markingAcc, p0, p1, m0, m1, -3.1, 0.12, paintHeight + 0.009, 3.0, 4.5, whitePaint, paintSurface, skipMark);
         pushMiterStripe(markingAcc, p0, p1, m0, m1, hw - 0.35, 0.12, paintHeight + 0.009, 0, 0, whitePaint, paintSurface, skipMark);
         pushMiterStripe(markingAcc, p0, p1, m0, m1, -(hw - 0.35), 0.12, paintHeight + 0.009, 0, 0, whitePaint, paintSurface, skipMark);
-      } else if (p.kind === "road" && p.name === "Phillip Street" && p.width === 10.4) {
-        // A two-way left-turn lane ends just south of Campus Court.
-        const offset = (n: number) => 1.42 * Math.max(0, Math.min(1, (n - 203) / 18));
-        for (const side of [-1, 1]) {
-          const shift = (p: Vec2, m: Vec2): Vec2 =>
-            [p[0] + side * offset(p[1]) * m[0], p[1] + side * offset(p[1]) * m[1]];
-          if (side === 1 && !offset(p0[1]) && !offset(p1[1])) continue;
-          pushMiterStripe(markingAcc, shift(p0, m0), shift(p1, m1), m0, m1, 0, 0.11,
-            paintHeight + 0.008, 0, 0, yellowPaint, paintSurface, skipMark);
+      } else if (p.kind === "road" && p.name === "Phillip Street" && p.width === PHILLIP_WIDTH) {
+        const z0 = toSite(...p0)[1], z1 = toSite(...p1)[1];
+        const east = m0[0] * SITE_EAST[0] + m0[1] * SITE_EAST[1] < 0 ? -1 : 1;
+        const shift = (z: number, offset: number): [Vec2, Vec2] => {
+          const t = (z - z0) / (z1 - z0), [x, y] = lerp2(p0, p1, t), m = lerp2(m0, m1, t);
+          return [[x + east * offset * m[0], y + east * offset * m[1]], m];
+        };
+        for (const { line, white } of PHILLIP_LINES) for (let k = 1; k < line.length; k++) {
+          const [za, a] = line[k - 1], [zb, b] = line[k];
+          const from = Math.max(za, Math.min(z0, z1)), to = Math.min(zb, Math.max(z0, z1));
+          if (to - from < 0.1) continue;
+          const [q0, n0] = shift(from, a + (b - a) * (from - za) / (zb - za));
+          const [q1, n1] = shift(to, a + (b - a) * (to - za) / (zb - za));
+          pushMiterStripe(markingAcc, q0, q1, n0, n1, 0, 0.11,
+            paintHeight + 0.008, 0, 0, white ? whitePaint : yellowPaint, paintSurface, skipMark);
         }
-      } else if (p.kind === "road" && !(p.name === "Lester Street" && merged &&
-                 Math.min(p0[1], p1[1]) >= 274 && Math.max(p0[1], p1[1]) <= 582)) {
+      } else if (p.kind === "road" && p.width !== LESTER_WIDTH) {
         pushMiterStripe(markingAcc, p0, p1, m0, m1, 0, 0.12, paintHeight + 0.008, 3.2, 3.2, yellowPaint, paintSurface, skipMark);
         pushMiterStripe(markingAcc, p0, p1, m0, m1, hw - 0.30, 0.11, paintHeight + 0.008, 0, 0, whitePaint, paintSurface, skipMark);
         pushMiterStripe(markingAcc, p0, p1, m0, m1, -(hw - 0.30), 0.11, paintHeight + 0.008, 0, 0, whitePaint, paintSurface, skipMark);
-      } else if (p.kind === "cycleway") {
+      } else if (p.kind === "cycleway" && p.width !== UNIVERSITY_LANE) {
         pushMiterStripe(markingAcc, p0, p1, m0, m1, 0, 0.08, paintHeight + 0.008, 2.0, 2.8, whitePaint, paintSurface, (cx, cn) => walkNearRoadOrLot && insideRoadOrLotBorderXY(cx, cn));
       }
       if (p.kind === "sidewalk") {
@@ -1670,6 +1681,7 @@ function buildPaths(paths: Path[], parking: ParkingLot[], pavement: PavementInde
   for (const pad of pavement.concretePads) district.add(pad, concrete, false);
   district.add(CMH_PLAZA, concrete, false);
   district.add(REZ_ONE_PLAZA, concrete, false);
+  for (const court of FORECOURTS) district.add(court, concrete, false);
   // The shared drive and parallel asphalt trail form a single paved
   // frontage. Fill the narrow median between their surveyed centrelines.
   district.add([[288.17, 205.88], [330.25, 229.37], [344.72, 235.76],
@@ -1697,7 +1709,8 @@ function buildPaths(paths: Path[], parking: ParkingLot[], pavement: PavementInde
   }, {
     roadPriority: [PATH_STYLE.arterial.color, PATH_STYLE.road.color, PATH_STYLE.service.color],
     asphalt: TRAIL_ASPHALT, cycle: PATH_STYLE.cycleway.color, boardwalk: wcriDeck,
-    elevated: elevated.concat(ground.island?.ramps.map(r => r.outline) ?? []),
+    elevated: elevated.concat(ground.island?.ramps.map(r => r.outline) ?? [],
+      ground.a05Steps?.flights.flatMap(f => f.steps.map(step => step.ring)) ?? [], [GALLERY_RING]),
     aprons: SERVICE_APRONS, service: PATH_STYLE.service.color, concrete, joint: jointCol.getHex(),
   });
 
@@ -1759,6 +1772,18 @@ function buildPaths(paths: Path[], parking: ParkingLot[], pavement: PavementInde
     side(c, d, s.y1, s.y0);
     side(d, a, s.y0, s.y0);
   }
+  // Rez-One, WCRI and the office gallery use level treads throughout.
+  const block = (ring: Vec2[], y: number) => {
+    const [a, b, c, d] = ring;
+    surfaceAcc.pushFlatQuadXYZ(a[0], y, -a[1], b[0], y, -b[1], c[0], y, -c[1], d[0], y, -d[1], slab.r, slab.g, slab.b);
+    for (const [i, p] of ring.entries()) {
+      const q = ring[(i + 1) % ring.length];
+      curbAcc.pushFlatQuadXYZ(p[0], y, -p[1], p[0], Math.min(y, ground.heightAt(...p)) - 0.6, -p[1],
+        q[0], Math.min(y, ground.heightAt(...q)) - 0.6, -q[1], q[0], y, -q[1], 0.56, 0.54, 0.49);
+    }
+  };
+  for (const flight of ground.a05Steps?.flights ?? []) for (const { ring, y } of flight.steps) block(ring, y);
+  if (ground.a05Steps && !ground.isFlat) block(GALLERY_RING, CLAYFIELD_DECK);
 
   const add = (acc: MeshAccumulator, name: string, roughness: number, polyOffset: number) => {
     const geo = acc.toGeometry();
@@ -1859,7 +1884,7 @@ export function buildScene(
   terrain.gradeBuildingTerrain(world.buildings, pavement);
   terrain.softenPavementTransitions(pavement, world.paths);
   const waterInfo = terrain.gradeWaterTerrain(world.water ?? [], world.waterways ?? [], pavement);
-  preparePavement(world.paths, pavement, terrain);
+  preparePavement(world, parking, pavement, terrain);
   scene.add(terrain.buildGroundGroup());
   scene.add(buildWater(world, pavement, terrain, waterInfo, maxAnisotropy));
 
@@ -1910,7 +1935,7 @@ export async function buildSceneAsync(
   terrain.gradeBuildingTerrain(world.buildings, pavement);
   terrain.softenPavementTransitions(pavement, world.paths);
   const waterInfo = terrain.gradeWaterTerrain(world.water ?? [], world.waterways ?? [], pavement);
-  preparePavement(world.paths, pavement, terrain);
+  preparePavement(world, parking, pavement, terrain);
   scene.add(terrain.buildGroundGroup());
 
   onProgress?.(0.24, "Filling lakes, ponds, and creeks…");

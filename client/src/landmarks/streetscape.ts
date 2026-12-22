@@ -82,7 +82,7 @@ interface GrtBusStopSpec {
 
 const GRT_BUS_STOPS: GrtBusStopSpec[] = [
   // University Ave W corridor
-  { id: "1101", e: 560, n: 193, routes: "9 12 29 202", shelter: true, note: "Univ & Phillip WB (01_uwp_roadmap + g3Nk29uDCdHdP6wyT-a7JQ 2025-05)" },
+  { id: "1101", e: 582.6, n: 203.2, routes: "9 12 29 202", shelter: true, note: "Univ & Phillip WB (01_uwp_roadmap + g3Nk29uDCdHdP6wyT-a7JQ 2025-05)" },
   { id: "1102", e: 588, n: 182, routes: "9 12 29 202", shelter: true, note: "Univ & Phillip EB (01_uwp_roadmap + hIwWFV1OYbf8aBMQ9V9yPQ 2025-05)" },
   { id: "1103", e: 793, n: 304, routes: "9 12 29 202", shelter: true, note: "Univ & Sunview WB (01_uwp_roadmap + UMvikvKtuBUeXWxajTHh-w 2025-05)" },
   { id: "1104", e: 353, n: -136, routes: "9 12 29 202", shelter: false, note: "Univ & Seagram NB/EB (09_wps_W_roadmap + NMZn9Vrw_Qr8oHklCJKfuQ 2025-05)" },
@@ -914,7 +914,8 @@ export function buildStreetscape(
     }
     // Search outward from road curb to find clean verge/sidewalk-adjacent pad spot
     let bestPos: Vec2 | null = null;
-    const offsets = phillip ? [13.5, 14.5, 15.5, 16.5] :
+    // The westbound shelter stands on the verge, in front of the plaza's west gable.
+    const offsets = stop.id === "1101" ? [outLen] : phillip ? [13.5, 14.5, 15.5, 16.5] :
       [roadHW + 1.45, roadHW + 2.15, roadHW + 3.25, roadHW + 4.35, roadHW + 5.2];
     for (const off of offsets) {
       const ce = info.pt[0] + outE * off;
@@ -922,7 +923,7 @@ export function buildStreetscape(
       if (pavement.inPathMask(ce, cn, MASK_ANY_ROAD, 0.7)) continue;
       if (pavement.inParking(ce, cn)) continue;
       if (nearBuildings.some((b) => pointInRing(ce, cn, b.footprint) || distSqToRing(ce, cn, b.footprint) < 3.2)) continue;
-      if (phillip && pavement.inPathMask(ce, cn, MASK_WALKWAY, 1.05)) continue;
+      if (stop.id === "1102" && pavement.inPathMask(ce, cn, MASK_WALKWAY, 1.05)) continue;
       if (stop.shelter && pavement.inPathMask(ce, cn, MASK_WALKWAY, 0.1)) {
         // Keep searching slightly further back so shelter doesn't block the sidewalk
         if (!bestPos) bestPos = [ce, cn];

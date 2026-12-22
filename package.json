@@ -11,6 +11,7 @@
     "data": "python tools/fetch_osm.py",
     "data:terrain": "python tools/fetch_terrain.py",
     "streetview": "python tools/fetch_streetview.py",
+    "export:area": "python tools/campus_area/export.py",
     "verify": "esbuild tools/verify_scene.ts --bundle --platform=node --format=esm --outfile=tools/.verify_scene.mjs && node tools/.verify_scene.mjs"
   }
 }

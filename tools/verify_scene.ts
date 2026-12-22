@@ -19,9 +19,13 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import * as THREE from "three";
 import type { Vec2, WorldData } from "@wc/shared";
-import { adjustParkingLotsForSidewalks, connectParkingLotsToRoads, pathHalfWidth, PavementIndex, PATH_KIND_BIT } from "../client/src/pavement";
+import { adjustParkingLotsForSidewalks, connectParkingLotsToRoads, pathHalfWidth, PavementIndex, PATH_KIND_BIT, pointInRing } from "../client/src/pavement";
 import { A01_GUARD, A01_POLY, A02_POLY, A03_POLY, A05_POLY, Terrain } from "../client/src/terrain";
-import { a05Entries, courtPoint, rezCourt } from "../client/src/a05Access";
+import { a05Entries, courtPoint, rezCourt, PHILLIP_WIDTH } from "../client/src/a05Access";
+import { LESTER_LEVEL, onPlazaRamp, phillipLevel, southDriveLevel } from "../client/src/a05Grade";
+import { A05_LOT_LEVELS, A05_SLOPED_LOTS, a05Refuges, BLAIR_STREET, ELORA_STREET, FORECOURTS, GATE_LANDING, GATE_STREET, ISLAND_BEDS, LESTER_APRONS, LESTER_WIDTH, lesterPoint, lesterX, REZ_COURT, site, toSite, UNIVERSITY_BIKES } from "../client/src/a05Site";
+import { A05_BAY_ROWS, A05_MARKED_LOTS } from "../client/src/landmarks/a05Lots";
+import { Shell } from "../client/src/landmarks/a05Shell";
 import { campusDoors } from "../client/src/a03Access";
 import { e5Point, e6Doors, e7Court } from "../client/src/a02Access";
 import { platformBays, platformEdge, tprToEN } from "../client/src/transitPlaza";
@@ -113,26 +117,34 @@ function polyOverlapSAT(A: [number, number][], B: [number, number][]): boolean {
   return true;
 }
 
+// Measured door positions along Lester, as site z.
+const LESTER_DOORS: Record<string, number> = {
+  w204014211: 122.8, w202840540: 88.47, w204014203: 47.56, w204014205: 24.45, w204014207: 9.69,
+  w204014209: -17.17, w219954662: -38.18, w219954661: -54.94, w204014212: -74.6, w219954666: -97.54,
+};
+
 function checkExplorer(world: WorldData, terrain: Terrain, obstacles: Obstacle[]): void {
   const collider = new FootprintCollider(world.buildings, terrain, world.entrances);
   collider.addObstacles(obstacles);
   const player = new Player(new THREE.PerspectiveCamera(), collider, terrain, new THREE.Scene());
   const walks = new Walkways(world.paths, terrain, collider);
   const guide = new WalkGuide(player, walks, () => {});
-  for (const { id, door: [x, y], sidewalk: [e, n], width } of a05Entries) {
+  for (const { id, door: [x, y], sidewalk: [e, n], width, rise = 0 } of a05Entries) {
     const distance = Math.hypot(e - x, n - y);
     const u = (e - x) / distance, v = (n - y) / distance;
     const end = walks.route(713.83, 265, x, y)?.at(-1);
     assert(end && Math.hypot(end.e - x, end.n - y) < 1.1, `${id}: disconnected Lester entrance`);
-    const sill = terrain.heightAt(x, y) + terrain.parkingLift;
+    const frontage = LESTER_DOORS[id];
+    assert(Math.abs(toSite(x, y)[1] - frontage) < 0.3, `${id}: door ${toSite(x, y)[1]}, surveyed ${frontage}`);
+    const sill = terrain.heightAt(x, y) + terrain.parkingLift + rise;
     for (const offset of [-width * 0.4, 0, width * 0.4]) {
       const h = terrain.surfaceHeightAt(x + 0.25 * u - offset * v, y + 0.25 * v + offset * u);
       assert(Math.abs(h - sill) < 0.005, `${id}: uneven landing (${h - sill} m)`);
     }
   }
   for (const [e, n, x, y] of [
-    [368.8, 473.52, 461.98, 302.51], [697.02, 258.6, 692.77, 265.31],
-    [436.184, 386.455, 515.23, 429.94], [665.27, 244.03, 706.35, 270.82],
+    [368.8, 473.52, 461.98, 302.51], [697.02, 258.6, ...site(781.2, 159.2)],
+    [436.184, 386.455, 515.91, 428.66], [665.27, 244.03, 706.35, 270.82],
     [560.1, 194, 595.13, 216.78], [475.39, 313.09, ...courtPoint(0, 0)],
   ]) {
     const end = walks.route(e, n, x, y)?.at(-1);
@@ -342,6 +354,13 @@ function checkTransport(scene: THREE.Scene, terrain: Terrain) {
   check(634.646, 512.572, 0x5c6168);
   check(440.57, 378.46, 0xd9d5cb);
   check(665.69, 357.85, 0xd9d5cb);
+  // Drives leave Lester over concrete, and the sidewalk runs through each one.
+  // Paving under the columns behind Elora and around Blair's lobby.
+  for (const [x, z] of [[646.8, 32], [647, 40], [648, 58], [652, -4], [648.5, -12]]) check(...site(x, z), 0xd9d5cb);
+  for (const [side, z] of LESTER_APRONS) for (const d of [1, 2.5, 3.5]) check(...lesterPoint(z, side * (LESTER_WIDTH / 2 + d)), 0xd9d5cb);
+  // The bike lanes on University share the roadway, with no verge or curb between.
+  for (const lane of Object.values(UNIVERSITY_BIKES)) for (const [x, z] of lane.slice(1, -1)) for (const s of [-3, 0])
+    check(...site(x, z + (z < 176 ? -s : s)), 0x4b4f56);
   const court = scene.getObjectByName("rezbb-court") as THREE.Mesh;
   const floor = terrain.surfaceHeightAt(527.88, 341.02);
   for (const u of [-13, 0, 13]) for (const v of [-7, 0, 7]) {
@@ -498,6 +517,8 @@ function districtProbes(world: WorldData, terrain: Terrain) {
           const a03 = ptInPoly(e, n, A03_POLY);
           const a05 = ptInPoly(e, n, A05_POLY);
           if (!a02 && !a03 && !a05 && !ptInPoly(e, n, A01_POLY)) continue;
+          // Refuge islands are built with the street furniture and tested below.
+          if (a05Refuges.some(r => r.rings.some(ring => ptInPoly(e, n, ring)))) continue;
           const k = key(Math.floor(e), Math.floor(n));
           if (!buckets.has(k)) buckets.set(k, []);
           // The receiving court and its sidewalks are flush. A height-only
@@ -552,12 +573,241 @@ function districtProbes(world: WorldData, terrain: Terrain) {
   } };
 }
 
+// Area where wall layers of different colour lie on one plane and would flicker.
+function sharedPlaneArea(root: THREE.Object3D, inside: (e: number, n: number) => boolean): { area: number; worst: string } {
+  type Face = { flat: Vec2[]; look: string };
+  const planes = new Map<string, { scale: number; faces: Face[] }>();
+  const v = [0, 1, 2].map(() => new THREE.Vector3()), ab = new THREE.Vector3(), ac = new THREE.Vector3();
+  root.traverse(o => {
+    if (!(o instanceof THREE.Mesh) || !/-(brick|siding|panel|trim|glass)$/.test(o.name)) return;
+    const { position, color } = o.geometry.attributes, index = o.geometry.index;
+    for (let i = 0; i < (index?.count ?? position.count); i += 3) {
+      const at = [0, 1, 2].map(k => index ? index.getX(i + k) : i + k);
+      v.forEach((p, k) => p.fromBufferAttribute(position, at[k]).applyMatrix4(o.matrixWorld));
+      if (!inside(v[0].x, -v[0].z)) continue;
+      const normal = ab.subVectors(v[1], v[0]).cross(ac.subVectors(v[2], v[0])).clone();
+      if (normal.length() < 0.01) continue;
+      normal.normalize();
+      const size = normal.toArray().map(Math.abs), drop = size.indexOf(Math.max(...size)), axes = [0, 1, 2].filter(k => k !== drop);
+      const key = [...normal.toArray().map(c => Math.round(c * 200)), Math.round(normal.dot(v[0]) * 250)].join();
+      const plane = planes.get(key) ?? { scale: size[drop], faces: [] };
+      planes.set(key, plane);
+      plane.faces.push({ flat: v.map(p => axes.map(k => p.getComponent(k)) as Vec2),
+        look: [o.name, color?.getX(at[0]).toFixed(2), color?.getY(at[0]).toFixed(2), color?.getZ(at[0]).toFixed(2)].join(" ") });
+    }
+  });
+  const totals = new Map<string, number>();
+  for (const { scale, faces } of planes.values()) {
+    const left = (f: Face) => Math.min(...f.flat.map(p => p[0])), right = (f: Face) => Math.max(...f.flat.map(p => p[0]));
+    faces.sort((f, g) => left(f) - left(g));
+    faces.forEach((f, i) => {
+      const reach = right(f);
+      for (let j = i + 1; j < faces.length && left(faces[j]) < reach; j++) {
+        const g = faces[j];
+        if (f.look === g.look) continue;
+        const turn = ([p, q, r]: Vec2[]) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+        let shape = f.flat;
+        for (let k = 0; k < 3 && shape.length; k++) {
+          const side = (r: Vec2) => Math.sign(turn(g.flat)) * turn([g.flat[k], g.flat[(k + 1) % 3], r]), cut: Vec2[] = [];
+          shape.forEach((p, m) => {
+            const q = shape[(m + 1) % shape.length], a = side(p), b = side(q);
+            if (a >= 0) cut.push(p);
+            if (a * b < 0) cut.push([p[0] + (q[0] - p[0]) * a / (a - b), p[1] + (q[1] - p[1]) * a / (a - b)]);
+          });
+          shape = cut;
+        }
+        const area = Math.abs(shape.reduce((sum, p, m) => {
+          const q = shape[(m + 1) % shape.length];
+          return sum + p[0] * q[1] - p[1] * q[0];
+        }, 0)) / 2 / scale;
+        const pair = [f.look, g.look].sort().join(" / ");
+        totals.set(pair, (totals.get(pair) ?? 0) + area);
+      }
+    });
+  }
+  const [worst, area] = [...totals].sort((p, q) => q[1] - p[1])[0] ?? ["none", 0];
+  return { area, worst };
+}
+
+// Finished ground around Rez-One and along Phillip: no tilt across a road,
+// no bumps at the doors, and nothing painted over the planting beds.
+function checkFinishedGrade(world: WorldData, terrain: Terrain, obstacles: Obstacle[]): void {
+  const h = (x: number, z: number) => terrain.heightAt(...site(x, z));
+  // Phillip from the trail to the far sidewalk, between its two junctions.
+  const middle: [number, number][] = [[-386.3, 593], [-320.8, 595.2], [-268, 596.9], [-222.1, 598.3], [-154.8, 600.4], [-97.1, 602.2],
+    [-56.8, 603.5], [20.4, 606.2], [60.4, 607.7], [118.9, 609.5], [136, 610.2]];
+  let tilt = 0, bump = 0;
+  for (let i = 1; i < middle.length; i++) {
+    const [[z0, x0], [z1, x1]] = [middle[i - 1], middle[i]];
+    for (let z = z0; z < z1; z += 1) {
+      const x = x0 + (x1 - x0) * (z - z0) / (z1 - z0);
+      for (const off of [-9, -6, -3, 0, 3, 6, 7]) {
+        tilt = Math.max(tilt, Math.abs(h(x + off, z) - h(x, z)));
+        bump = Math.max(bump, Math.abs(h(x + off, z) - (h(x + off, z - 2) + h(x + off, z + 2)) / 2));
+      }
+    }
+  }
+  assert(tilt < 0.03, `Phillip tilts ${tilt.toFixed(3)} m across its width`);
+  assert(bump < 0.02, `Phillip has a ${bump.toFixed(3)} m bump`);
+  // Lester keeps its hill, level from sidewalk to sidewalk.
+  let lean = 0, crest = 0;
+  for (let z = LESTER_LEVEL[0] + 26; z <= LESTER_LEVEL[1] - 26; z += 1) for (const off of [-8.5, -4.6, 4.6, 8.5]) {
+    const at = (d: number) => h(lesterX(z + d) + off, z + d);
+    lean = Math.max(lean, Math.abs(at(0) - h(lesterX(z), z)));
+    crest = Math.max(crest, Math.abs(at(0) - (at(-2) + at(2)) / 2));
+  }
+  assert(lean < 0.03 && crest < 0.03, `Lester leans ${lean.toFixed(3)} m, bump ${crest.toFixed(3)} m`);
+  // Doors, courts and stair landings are level pads.
+  const pads: [string, number, number, number, number, number][] = [
+    ["Elora court walk", 646, 27, 651, 64, REZ_COURT], ["Blair court walk", 645.8, -30, 649.2, 6, REZ_COURT], ["Blair lot", 650, -33, 686, -6, REZ_COURT],
+    ["Elora lot", 656, 41, 688, 63.5, REZ_COURT], ["quad", 690, 0, 731, 32, REZ_COURT], ["play court", 657, 2, 686, 30, REZ_COURT],
+    ["gate landing", 634, 15.2, 647, 18.1, GATE_LANDING], ["gate square", 620, 8, 628, 26, GATE_STREET],
+    ["Blair street front", 620.5, -30, 636, 5, BLAIR_STREET], ["Elora street front", 622, 28, 637, 64, ELORA_STREET],
+  ];
+  for (const [name, x0, z0, x1, z1, level] of pads) {
+    for (let x = x0; x <= x1; x += 0.7) for (let z = z0; z <= z1; z += 0.7) {
+      assert(Math.abs(h(x, z) - level) < 0.02, `${name}: ${h(x, z).toFixed(3)} m at ${x.toFixed(1)},${z.toFixed(1)}, expected ${level}`);
+    }
+  }
+  // Elora's drive climbs without tilting sideways.
+  for (let x = 620; x <= 652; x += 0.5) {
+    const side = [69, 71, 73, 75].map(z => h(x, z));
+    assert(Math.max(...side) - Math.min(...side) < 0.03 && Math.abs(side[1] - southDriveLevel(x)) < 0.03, `Elora's drive tilts at x ${x}`);
+  }
+  assert(Math.abs(h(606, 0) - phillipLevel(0)) < 0.02, "Phillip lost its design level");
+  // Nothing stands in the stairs, the garage approach or the plaza aisle.
+  const collider = new FootprintCollider(world.buildings, terrain, world.entrances);
+  collider.addObstacles(obstacles);
+  for (const [name, x0, z0, x1, z1] of [["Blair's north stair", 632, -34.75, 647.3, -34.75], ["gate stairs", 622, 17, 655, 16.3],
+    ["garage approach", 624, -39.6, 640.5, -38.25], ["plaza aisle", 589, 98, 589.3, 113], ["Elora court walk", 650.5, 28, 650.9, 65]] as const) {
+    for (let t = 0; t <= 1; t += 0.01) {
+      const x = x0 + (x1 - x0) * t, z = z0 + (z1 - z0) * t, [e, n] = site(x, z);
+      assert(!collider.hit(e, n, 0.4, terrain.surfaceHeightAt(e, n)), `${name} blocked at ${x.toFixed(1)},${z.toFixed(1)}`);
+    }
+  }
+  // Stall lines stay clear of the beds.
+  for (const r of A05_BAY_ROWS) for (let i = 0; i <= r.bays; i++) for (let t = 0; t <= 1; t += 0.1) {
+    const x = r.x + i * r.step[0] + t * r.depth[0], z = r.z + i * r.step[1] + t * r.depth[1];
+    assert(!ISLAND_BEDS.some(([bx, bz]) => Math.abs(x - bx) < 1.4 && Math.abs(z - bz) < 4.9), `Stall line over a bed at ${x.toFixed(1)},${z.toFixed(1)}`);
+  }
+  console.log(`A05: Phillip level across within ${(1000 * tilt).toFixed(0)} mm, Lester ${(1000 * lean).toFixed(0)} mm, ${pads.length} pads flat, stall lines clear of beds.`);
+}
+
+// A05 levels, street widths, steps and rooflines measured from the reference.
+function checkPhillipLester(scene: THREE.Scene, world: WorldData, terrain: Terrain): void {
+  for (const lot of world.parking) {
+    const level = A05_LOT_LEVELS[lot.id];
+    if (level === undefined) continue;
+    for (const [e, n] of lot.footprint) {
+      const h = terrain.heightAt(e, n);
+      assert(Math.abs(h - level) < 0.05, `${lot.id}: lot at ${h} m by ${toSite(e, n).map(v => v.toFixed(1))}, expected ${level}`);
+    }
+  }
+  const widths = (name: string, north: number) => world.paths.filter(p => p.kind === "road" && p.name === name &&
+    p.points.every(([, n]) => n < north && n > 160)).map(p => p.width);
+  assert(widths("Phillip Street", 717).every(w => w === PHILLIP_WIDTH), "Phillip Street changes width");
+  assert(widths("Lester Street", 820).includes(LESTER_WIDTH), "Lester Street lost its parking lane");
+  const steps = terrain.a05Steps;
+  assert(steps && steps.flights.length > 20, "Missing A05 stairs");
+  // Two flights and a level landing join the paved square to the court.
+  const climb = [[620, GATE_STREET - 0.4, GATE_STREET], [640, GATE_LANDING - 0.05, GATE_LANDING + 0.05], [651, REZ_COURT - 0.1, REZ_COURT + 0.02]];
+  for (const [x, low, high] of climb) {
+    const h = terrain.surfaceHeightAt(...site(x, 16.6)) - terrain.parkingLift;
+    assert(h > low && h < high, `Rez-One stairs: ${h.toFixed(2)} m at x ${x}`);
+  }
+  for (const [x, z] of [[622, 14], [626, 18], [620.5, 7.5]]) {
+    assert(FORECOURTS.some(ring => pointInRing(...site(x, z), ring)), `Rez-One square is unpaved at ${x},${z}`);
+  }
+  for (const { origin: [x, y], dir: [u, v], top, foot, length, landing } of steps.flights) {
+    const landed = terrain.surfaceHeightAt(x - u * landing / 2, y - v * landing / 2);
+    assert(Math.abs(landed - top) < 0.01, `Stair landing at ${x},${y}: ${landed}, expected ${top}`);
+    // Riser heights stay climbable and the last one meets the ground.
+    let last = top;
+    for (let d = 0.05; d <= length + 0.3; d += 0.1) {
+      const h = terrain.surfaceHeightAt(x + d * u, y + d * v);
+      assert(last - h < 0.3 && h - last < 0.1, `Stair at ${x},${y} drops ${last - h} m`);
+      last = h;
+    }
+    assert(Math.abs(last - foot) < 0.25, `Stair at ${x},${y} ends ${last - foot} m from the ground`);
+  }
+  for (const r of a05Refuges) {
+    const [nose, gap] = [r.at(r.opening + 1, 0), r.at(0, 0)].map(([e, n]) => terrain.surfaceHeightAt(e, n) - terrain.heightAt(e, n));
+    assert(nose - gap > 0.12 && nose - gap < 0.18, `Refuge curb ${nose - gap} m`);
+  }
+  // Walkers and cars pass below the upper floors of 265 and 293 Lester.
+  const homes = new FootprintCollider(world.buildings, terrain, world.entrances);
+  for (const [x, z] of [[783, 84.7], [783, 99], [788, -104.3], [770, -104.3]]) {
+    const [e, n] = site(x, z);
+    assert(!homes.hit(e, n, 0.4, terrain.surfaceHeightAt(e, n)), `Closed undercroft at ${x},${z}`);
+  }
+  // Rays from above catch a missing roof, tower or split-level podium.
+  const district = scene.getObjectByName("phillip-corridor-landmarks");
+  assert(district, "Missing Phillip corridor");
+  district.updateMatrixWorld(true);
+  // Lester homes, WCRI and the plaza. Rez-One's halves meet on a plane inside the towers.
+  const shared = sharedPlaneArea(district, (e, n) => {
+    const [x, z] = toSite(e, n);
+    return x > 600 && x < 812 && z > -130 && z < 165 && (x > 765 || z < -60 || z > 95);
+  });
+  assert(shared.area < 0.8, `Flickering wall layers: ${shared.area.toFixed(1)} m² of ${shared.worst}`);
+  const ray = new THREE.Raycaster();
+  // Level rays from [x, z] to a second point reach the first solid face at the given distance.
+  const sights: [string, number, number, number, number, number, number][] = [
+    ["265 back wall", 774, 84.7, 790, 84.7, 11.5, 13.6], ["293 covered drive", 796, -104.3, 762, -104.3, 32, 60],
+    ["Lester rear fence", 752, 32, 764, 32, 7.5, 10.5], ["285 number wall", 801, -42.5, 795, -42.5, 2.8, 3.7],
+  ];
+  for (const [name, x, z, tx, tz, near, far] of sights) {
+    const [e, n] = site(x, z), [te, tn] = site(tx, tz);
+    ray.set(new THREE.Vector3(e, terrain.surfaceHeightAt(e, n) + 0.75, -n), new THREE.Vector3(te - e, 0, n - tn).normalize());
+    const distance = ray.intersectObject(district, true)[0]?.distance ?? 60;
+    assert(distance > near && distance <= far, `${name}: first face at ${distance} m`);
+  }
+  const roofs: [string, number, number, number, number][] = [
+    ["Campus Court ridge", 650, 146.9, 8.6, 9.4], ["Campus Court west ridge", 653.4, 125, 8.9, 9.8],
+    ["Pizza Nova clock tower", 630.99, 155.14, 12.6, 14], ["market clock tower", 732.67, 141.48, 12.6, 14],
+    ["market ridge", 725, 109.4, 7.3, 8.6], ["University Arcade ridge", 780, 148.5, 7, 8.4],
+    ["plaza colonnade", 675, 157.2, 3.2, 4.4],
+  ];
+  for (const [name, x, z, low, high] of roofs) {
+    const [e, n] = site(x, z);
+    ray.set(new THREE.Vector3(e, 200, -n), new THREE.Vector3(0, -1, 0));
+    const hit = ray.intersectObject(district, true)[0];
+    const h = hit ? hit.point.y - terrain.heightAt(e, n) : NaN;
+    assert(h > low && h < high, `${name}: ${h.toFixed(2)} m above ground, expected ${low} to ${high}`);
+  }
+  // Each Rez-One podium is a plain block that covers the notches of the shaft.
+  for (const [id, side, base, rise] of [
+    ["w718222610", "E", REZ_COURT, 7.7], ["w718222610", "W", REZ_COURT, 7.7], ["w760268547", "E", REZ_COURT, 7.7],
+    ["w760268547", "W", REZ_COURT, 7.7], ["w466403500", "W", BLAIR_STREET, 8.4], ["w466403500", "E", BLAIR_STREET, 11.1],
+    ["w1061535234", "W", ELORA_STREET, 8.4], ["w1061535234", "E", ELORA_STREET, 11.1],
+  ] as const) {
+    const shell = new Shell(world.buildings.find(b => b.id === id)!.footprint), [x, y] = shell.normal(side);
+    const reach = shell.half[side] + 0.15;
+    ray.set(new THREE.Vector3(shell.centre[0] + x * reach, 200, -(shell.centre[1] + y * reach)), new THREE.Vector3(0, -1, 0));
+    const top = ray.intersectObject(district, true).find(h => h.object.name.endsWith("-roof"))?.point.y ?? NaN;
+    assert(Math.abs(top - base - terrain.parkingLift - rise) < 0.05, `${id}: ${side} podium top at ${top}`);
+  }
+  for (const id of A05_MARKED_LOTS) {
+    if (/^a05-(drive|east)/.test(id)) continue; // lanes without bays
+    const lot = world.parking.find(p => p.id === id);
+    assert(lot, `Missing lot ${id}`);
+    const bays = A05_BAY_ROWS.reduce((sum, r) => sum + Array.from({ length: r.bays }, (_, i) =>
+      site(r.x + (i + 0.5) * r.step[0] + r.depth[0] / 2, r.z + (i + 0.5) * r.step[1] + r.depth[1] / 2))
+      .filter(p => pointInRing(...p, lot.footprint)).length, 0);
+    assert(bays >= 2, `${id}: only ${bays} marked bays`);
+  }
+  console.log(`A05: tower podiums and marked bays in ${A05_MARKED_LOTS.size} lots passed.`);
+  console.log(`A05: lot levels, street widths, ${steps.flights.length} stairs, ${a05Refuges.length} refuges and ${roofs.length} rooflines passed.`);
+}
+
 async function main() {
   const world = await loadWorld("/data/world.json");
   const terrain = await Terrain.load("/data/terrain.json");
   const scene = new THREE.Scene();
   const obstacles = buildScene(scene, world, terrain, 1);
   checkExplorer(world, terrain, obstacles);
+  checkFinishedGrade(world, terrain, obstacles);
+  checkPhillipLester(scene, world, terrain);
   checkTransport(scene, terrain);
   const probes = districtProbes(world, terrain);
   const bikeRed = new THREE.Color(0x5d666c).r;
@@ -573,6 +823,7 @@ async function main() {
 
   let steepPathTris = 0;
   let steepA01 = 0;
+  const steepA05: Vec2[] = [];
   let worstPathSlopeDeg = 0;
   let worstPathSample = "";
 
@@ -666,6 +917,8 @@ async function main() {
       }
       if (obj.name === "paths-surfaces" && ny < Math.cos((35 * Math.PI) / 180)) {
         steepPathTris++;
+        const at: Vec2 = [(vA.x + vB.x + vC.x) / 3, -(vA.z + vB.z + vC.z) / 3];
+        if (ptInPoly(...at, A05_POLY)) steepA05.push(at);
         if (ptInPoly((vA.x + vB.x + vC.x) / 3, -(vA.z + vB.z + vC.z) / 3, A01_POLY)) steepA01++;
         const deg = (Math.acos(Math.min(1, ny)) * 180) / Math.PI;
         if (deg > worstPathSlopeDeg) {
@@ -732,9 +985,12 @@ async function main() {
         samples.push([e, n, lotSurface.heightAt(e, n)]);
       }
     }
+    // The plaza entrances climb to Phillip inside the lot. The rest of it stays level.
+    samples.splice(0, samples.length, ...samples.filter(([e, n]) => !onPlazaRamp(e, n)));
     let resid = samples.map((q) => q[2]);
-    if (fp.some(([x, y]) => ptInPoly(x, y, A01_GUARD))) {
-      // A01 lots have their own fitted surface: check they are smooth,
+    let where = fp[0];
+    if (A05_SLOPED_LOTS.has(lot.id) || fp.some(([x, y]) => ptInPoly(x, y, A01_GUARD))) {
+      // A01 lots and the two WCRI drives have their own fitted surface: check they are smooth,
       // i.e. no 4 m step deviates from a straight line by more than 5 mm per metre of local curvature budget.
       let worstBump = 0;
       for (let e = minE + 2; e < maxE - 4; e += 2) for (let n = minN + 2; n < maxN - 4; n += 2) {
@@ -742,13 +998,15 @@ async function main() {
         // Interior only: lot edges may meet a retaining wall or bank (Phillip St lot, 2025-05 Street View).
         if (!pts3.every(([x, y]) => ptInPoly(x, y, fp) && distToRing(x, y, fp) >= 2.0)) continue;
         const h = pts3.map(([x, y]) => lotSurface.heightAt(x, y));
-        worstBump = Math.max(worstBump, Math.abs(h[0] - 2 * h[1] + h[2]), Math.abs(h[0] - 2 * h[3] + h[4]));
+        const bump = Math.max(Math.abs(h[0] - 2 * h[1] + h[2]), Math.abs(h[0] - 2 * h[3] + h[4]));
+        if (bump > worstBump) { worstBump = bump; where = [e, n]; }
       }
       resid = [0, worstBump > 0.12 ? worstBump : 0];
     }
     const spread = Math.max(...resid) - Math.min(...resid);
     if (spread > 0.005) {
       nonFlatLots++;
+      console.log(`  uneven lot ${lot.id}: ${(spread * 100).toFixed(1)} cm near ${where.map(v => v.toFixed(1))}`);
       if (spread > worstLotSpread) worstLotSpread = spread;
     }
   }
@@ -826,11 +1084,12 @@ async function main() {
   if (failingPavement === 0) console.log("  All asphalt, paint, paths-surfaces, and parking lots: 0 below terrain.");
 
   console.log(`\nSteep/torn paths-surfaces triangles (>35 deg): ${steepPathTris}${worstPathSample ? ` (worst: ${worstPathSample})` : ""}`);
+  if (steepA05.length) console.log(`A05: steep pavement near ${[...new Set(steepA05.map(([e, n]) => `${Math.round(e)},${Math.round(n)}`))].join(" ")}`);
   console.log(`A01: ${steepA01} steep path triangles, ${a01Elevated.length} elevated entrances (${a01Elevated.join(", ")})`);
   console.log(`Split-level / elevated entrance advisories (>1.5m above minY): ${splitLevelAdvisories.length}`);
   for (const s of splitLevelAdvisories.slice(0, 10)) console.log(`  - ${s}`);
 
-  const failed = nanVerts > 0 || nonFlatLots > 0 || totalWithinOverlaps > 0 || crossOverlaps > 0 || failingPavement > 0;
+  const failed = nanVerts > 0 || steepA05.length > 0 || nonFlatLots > 0 || totalWithinOverlaps > 0 || crossOverlaps > 0 || failingPavement > 0;
   if (failed) {
     console.error("\nVERIFICATION FAILED.");
     process.exit(1);
