@@ -20,7 +20,8 @@ import path from "node:path";
 import * as THREE from "three";
 import type { Vec2, WorldData } from "@wc/shared";
 import { adjustParkingLotsForSidewalks, connectParkingLotsToRoads, pathHalfWidth, PavementIndex, PATH_KIND_BIT } from "../client/src/pavement";
-import { A01_GUARD, A01_POLY, A02_POLY, A03_POLY, Terrain } from "../client/src/terrain";
+import { A01_GUARD, A01_POLY, A02_POLY, A03_POLY, A05_POLY, Terrain } from "../client/src/terrain";
+import { a05Entries, courtPoint, rezCourt } from "../client/src/a05Access";
 import { campusDoors } from "../client/src/a03Access";
 import { e5Point, e6Doors, e7Court } from "../client/src/a02Access";
 import { platformBays, platformEdge, tprToEN } from "../client/src/transitPlaza";
@@ -118,6 +119,74 @@ function checkExplorer(world: WorldData, terrain: Terrain, obstacles: Obstacle[]
   const player = new Player(new THREE.PerspectiveCamera(), collider, terrain, new THREE.Scene());
   const walks = new Walkways(world.paths, terrain, collider);
   const guide = new WalkGuide(player, walks, () => {});
+  for (const { id, door: [x, y], sidewalk: [e, n], width } of a05Entries) {
+    const distance = Math.hypot(e - x, n - y);
+    const u = (e - x) / distance, v = (n - y) / distance;
+    const end = walks.route(713.83, 265, x, y)?.at(-1);
+    assert(end && Math.hypot(end.e - x, end.n - y) < 1.1, `${id}: disconnected Lester entrance`);
+    const sill = terrain.heightAt(x, y) + terrain.parkingLift;
+    for (const offset of [-width * 0.4, 0, width * 0.4]) {
+      const h = terrain.surfaceHeightAt(x + 0.25 * u - offset * v, y + 0.25 * v + offset * u);
+      assert(Math.abs(h - sill) < 0.005, `${id}: uneven landing (${h - sill} m)`);
+    }
+  }
+  for (const [e, n, x, y] of [
+    [368.8, 473.52, 461.98, 302.51], [697.02, 258.6, 692.77, 265.31],
+    [436.184, 386.455, 515.23, 429.94], [665.27, 244.03, 706.35, 270.82],
+    [560.1, 194, 595.13, 216.78], [475.39, 313.09, ...courtPoint(0, 0)],
+  ]) {
+    const end = walks.route(e, n, x, y)?.at(-1);
+    assert(end && Math.hypot(end.e - x, end.n - y) < 2.5, `A05 walk disconnected at ${x},${y}`);
+  }
+  for (const u of [-2, 0, 2]) {
+    const [x, y] = courtPoint(u, rezCourt.halfWidth);
+    assert.equal(collider.hit(x, y, 0.56, terrain.surfaceHeightAt(x, y)), u !== 0, "Rez-One gate clearance");
+  }
+  // Measure across the actual sidewalk, including the apron beside Pizza
+  // Nova. The overall rise along Phillip must survive the crossfall fit.
+  const eastWalk = world.paths.find(p => p.kind === "sidewalk" &&
+    p.points.some(([x, y]) => x === 529.81 && y === 213.6));
+  assert(eastWalk, "Missing east Phillip sidewalk");
+  let maxCrossfall = 0, run = 0;
+  const half = pathHalfWidth(eastWalk);
+  for (let i = 1; i < eastWalk.points.length; i++) {
+    const [x, y] = eastWalk.points[i - 1], [e, n] = eastWalk.points[i];
+    if (y < 197.4 || n > 492.08) continue;
+    const length = Math.hypot(e - x, n - y);
+    const u = (e - x) / length, v = (n - y) / length;
+    run += length;
+    for (let j = 0; j <= Math.ceil(length * 4); j++) {
+      const d = j * length / Math.ceil(length * 4);
+      const h = (offset: number) => terrain.heightAt(x + d * u + offset * v, y + d * v - offset * u);
+      maxCrossfall = Math.max(maxCrossfall, Math.abs(h(half) - h(-half)) / (2 * half));
+    }
+  }
+  assert(run > 330 && maxCrossfall < 0.02, `Phillip sidewalk crossfall ${maxCrossfall} over ${run} m`);
+  const rise = terrain.heightAt(538.66, 197.4) - terrain.heightAt(378.34, 492.08);
+  assert(rise > 1.5 && rise < 1.85, `Lost Phillip sidewalk incline, rise ${rise} m`);
+  console.log(`A05: East Phillip sidewalk peak crossfall ${(100 * maxCrossfall).toFixed(2)}%, rise ${rise.toFixed(2)} m.`);
+  // Check the plaza approach on the west Phillip trail, including both
+  // pavement edges. A grade kink can pass the mesh-to-player comparison.
+  const trail = world.paths.find(p => p.kind === "footway" && p.points[0]?.[0] === 368.8 &&
+    p.points.at(-1)?.[0] === 526.81);
+  assert(trail, "Missing west Phillip trail");
+  let deviation = 0;
+  for (let i = 1; i < trail.points.length; i++) {
+    const [x, y] = trail.points[i - 1], [e, n] = trail.points[i];
+    if (n < 198) break;
+    const length = Math.hypot(e - x, n - y);
+    const u = (e - x) / length, v = (n - y) / length;
+    for (const offset of [-1.6, -1.45, 0, 1.45, 1.6]) {
+      const h = (d: number) => terrain.heightAt(x + d * u - offset * v, y + d * v + offset * u);
+      for (let j = 0; j <= Math.ceil(length); j++) {
+        const d = j * length / Math.ceil(length);
+        deviation = Math.max(deviation, Math.abs(h(d) - (h(d - 1) + h(d + 1)) / 2));
+      }
+    }
+  }
+  assert(deviation < 0.06, `West Phillip trail grade kink of ${deviation} m`);
+  console.log(`A05: West Phillip trail maximum chord error ${(deviation * 1000).toFixed(1)} mm.`);
+  console.log("A05: Lester entrances, shop and Carver walks, Rez-One gate and fence passed.");
   assert.equal(campusDoors.length, 25, "Missing East Campus exits");
   for (const { id, pos: [x, y], normal: [u, v], width, approach: [, [e, n]] } of campusDoors) {
     const end = walks.route(212.24, 418.5, e, n)?.at(-1);
@@ -264,6 +333,23 @@ function checkTransport(scene: THREE.Scene, terrain: Terrain) {
     assert(!hits(pavement, e, n).length && !hits(markings, e, n).length, `Walk or stripe in lot at ${e},${n}`);
   };
   const eastCampus = scene.getObjectByName("east-campus-asphalt") as THREE.Mesh;
+  const phillip = scene.getObjectByName("phillip-corridor-asphalt") as THREE.Mesh;
+  const lester = scene.getObjectByName("lester-columbia-asphalt") as THREE.Mesh;
+  checkParking(phillip, 633.807, 506.189);
+  checkParking(phillip, 502.528, 527.374);
+  checkParking(lester, 676.242, 385.586);
+  checkParking(lester, 715.727, 315.567);
+  check(634.646, 512.572, 0x5c6168);
+  check(440.57, 378.46, 0xd9d5cb);
+  check(665.69, 357.85, 0xd9d5cb);
+  const court = scene.getObjectByName("rezbb-court") as THREE.Mesh;
+  const floor = terrain.surfaceHeightAt(527.88, 341.02);
+  for (const u of [-13, 0, 13]) for (const v of [-7, 0, 7]) {
+    const [e, n] = courtPoint(u, v);
+    const hit = hits(court, e, n)[0];
+    assert(hit && Math.abs(hit.point.y - floor) < 0.005 &&
+      Math.abs(hit.point.y - terrain.surfaceHeightAt(e, n)) < 0.005, "Rez-One playing surface is uneven");
+  }
   checkParking(eastCampus, 247.8, 505);
   assert(!hits(eastCampus, 252, 497).length, "EC4 lobby island covered by parking");
   check(252, 497, 0xd9d5cb);
@@ -350,7 +436,7 @@ function checkTransport(scene: THREE.Scene, terrain: Terrain) {
 // lots and roads. An elevation check alone misses a missing triangle entirely.
 function districtProbes(world: WorldData, terrain: Terrain) {
   const cycles = new PavementIndex(world.paths.filter(p => p.kind === "cycleway" && !p.bridge), []);
-  type Probe = { bike: boolean; e: number; n: number; h: number; top: number; a02: boolean; a03: boolean; cmhWalk: boolean; eastWalk: boolean };
+  type Probe = { bike: boolean; e: number; n: number; h: number; top: number; a02: boolean; a03: boolean; a05: boolean; cmhWalk: boolean; eastWalk: boolean };
   // The last few metres of three sidewalks reach the centre of a drive or lot.
   const mouths = [[264.4, 363.34], [266.14, 347.35], [415.07, 135.96]];
   const buckets = new Map<number, Probe[]>();
@@ -368,7 +454,32 @@ function districtProbes(world: WorldData, terrain: Terrain) {
     const k = key(Math.floor(e), Math.floor(n));
     if (!buckets.has(k)) buckets.set(k, []);
     buckets.get(k)!.push({ e, n, h: terrain.surfaceHeightAt(e, n), top: -Infinity,
-      a03: true, a02: false, bike: false, cmhWalk: false, eastWalk: false });
+      a03: true, a02: false, a05: false, bike: false, cmhWalk: false, eastWalk: false });
+  }
+  // A05 regression seams: Phillip/University cycleway seam, Rez-One lot crossing conversion, and Lester St entrances.
+  // The south Clayfield pad meets the corner of the lot at an angle.
+  // Check both jambs just inside the asphalt as well as the centre.
+  for (const [e, n] of [[535.50, 437.61], [536.10, 436.43], [536.71, 435.26]]) {
+    assert(Math.abs(terrain.surfaceHeightAt(e, n) - terrain.heightAt(e, n) - terrain.parkingLift) < 0.005,
+      `Raised Clayfield approach at ${e},${n}`);
+  }
+  const a05Seams: Vec2[] = [
+    [549.58, 185.55], // Phillip/University cycleway & crossing seam
+    [543.71, 292.39], // Rez-One lot w1455699343 converted interior walk
+    [450.0, 458.0],   // WCRI north parking lot w406327162
+  ];
+  for (const { door, sidewalk } of a05Entries) {
+    const dx = sidewalk[0] - door[0], dy = sidewalk[1] - door[1];
+    const len = Math.hypot(dx, dy);
+    const ux = dx / len, uy = dy / len;
+    const landing: Vec2 = [door[0] + 0.28 * ux, door[1] + 0.28 * uy];
+    a05Seams.push(landing, [(door[0] + sidewalk[0]) / 2, (door[1] + sidewalk[1]) / 2], sidewalk);
+  }
+  for (const [e, n] of a05Seams) {
+    const k = key(Math.floor(e), Math.floor(n));
+    if (!buckets.has(k)) buckets.set(k, []);
+    buckets.get(k)!.push({ e, n, h: terrain.surfaceHeightAt(e, n), top: -Infinity,
+      a03: false, a02: false, a05: true, bike: false, cmhWalk: false, eastWalk: false });
   }
   for (const p of world.paths) {
     if (p.bridge) continue;
@@ -385,7 +496,8 @@ function districtProbes(world: WorldData, terrain: Terrain) {
           const n = y + (v - y) * t + (u - x) * d / length;
           const a02 = ptInPoly(e, n, A02_POLY);
           const a03 = ptInPoly(e, n, A03_POLY);
-          if (!a02 && !a03 && !ptInPoly(e, n, A01_POLY)) continue;
+          const a05 = ptInPoly(e, n, A05_POLY);
+          if (!a02 && !a03 && !a05 && !ptInPoly(e, n, A01_POLY)) continue;
           const k = key(Math.floor(e), Math.floor(n));
           if (!buckets.has(k)) buckets.set(k, []);
           // The receiving court and its sidewalks are flush. A height-only
@@ -394,7 +506,7 @@ function districtProbes(world: WorldData, terrain: Terrain) {
           const eastWalk = a02 && p.kind === "sidewalk" &&
             !mouths.some(([x, y]) => Math.hypot(x - e, y - n) < 4);
           const bike = eastWalk && cycles.inPathMask(e, n, PATH_KIND_BIT.cycleway);
-          buckets.get(k)!.push({ bike, e, n, h: terrain.surfaceHeightAt(e, n), top: -Infinity, a02, a03, cmhWalk, eastWalk });
+          buckets.get(k)!.push({ bike, e, n, h: terrain.surfaceHeightAt(e, n), top: -Infinity, a02, a03, a05, cmhWalk, eastWalk });
         }
       }
     }
@@ -424,7 +536,7 @@ function districtProbes(world: WorldData, terrain: Terrain) {
   return { triangle, check() {
     const probes = [...buckets.values()].flat();
     const missed = probes.filter(q => Math.abs(q.top - q.h) >= 0.005);
-    assert(!missed.length, `${missed.length} A01/A02/A03 pavement gaps or height mismatches: ` +
+    assert(!missed.length, `${missed.length} A01/A02/A03/A05 pavement gaps or height mismatches: ` +
       missed.slice(0, 10).map(q => `(${q.e.toFixed(2)}, ${q.n.toFixed(2)})`).join(", "));
     const cmh = probes.filter(q => q.cmhWalk);
     assert(cmh.length > 100, "Missing CMH sidewalk approaches");
@@ -434,7 +546,9 @@ function districtProbes(world: WorldData, terrain: Terrain) {
     assert(east > 18000, "Missing A02 pavement samples");
     const campus = probes.filter(q => q.a03).length;
     assert(campus > 14500, "Missing A03 pavement samples");
-    console.log(`A01: ${probes.length - east - campus}, A02: ${east} and A03: ${campus} pavement samples match walking height within 5 mm.`);
+    const phillipLester = probes.filter(q => q.a05).length;
+    assert(phillipLester > 9000, "Missing A05 pavement samples");
+    console.log(`A01: ${probes.length - east - campus - phillipLester}, A02: ${east}, A03: ${campus} and A05: ${phillipLester} pavement samples match walking height within 5 mm.`);
   } };
 }
 
@@ -679,6 +793,7 @@ async function main() {
       if (ptInPoly(...bestPt, A01_POLY)) a01Elevated.push(b.name ?? b.id);
       if (ptInPoly(...bestPt, A03_POLY)) console.log(`A03: ${b.name ?? b.id} +${bestLift.toFixed(2)}m at ${bestPt}`);
       if (ptInPoly(...bestPt, A02_POLY)) console.log(`A02: ${b.name ?? b.id} +${bestLift.toFixed(2)}m at ${bestPt}`);
+      if (ptInPoly(...bestPt, A05_POLY)) console.log(`A05: ${b.name ?? b.id} +${bestLift.toFixed(2)}m at ${bestPt}`);
       splitLevelAdvisories.push(
         `${b.id} (${b.name ?? "unnamed"}) entrance +${bestLift.toFixed(2)}m above minY at E=${bestPt[0].toFixed(1)},N=${bestPt[1].toFixed(1)}`,
       );

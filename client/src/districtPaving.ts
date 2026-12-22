@@ -1,7 +1,7 @@
 import { stationBounds } from "./transitPlaza";
 import C from "clipper-lib";
 import type { ParkingLot, Railway, Vec2 } from "@wc/shared";
-import { A01_GUARD, A02_POLY, A03_POLY } from "./terrain";
+import { A01_GUARD, A02_POLY, A03_POLY, A05_POLY } from "./terrain";
 
 // Boolean operations use integer coordinates. The same rounded vertices go to
 // both sides of each joint, including the opening through a raised curb.
@@ -37,11 +37,33 @@ function expand(paths: C.Paths, width: number): C.Paths {
 // A03. Keep both sides of their fork on the same paving and walking surface.
 const eastMargin = 12;
 
+// Exact clockwise convex decomposition of the 7-vertex A05_POLY so Cyrus-Beck
+// clipping includes the concave WCRI boundary without intruding into A06.
+const A05_CONVEX: Vec2[][] = [
+  [A05_POLY[0], A05_POLY[1], A05_POLY[6]],
+  [A05_POLY[1], A05_POLY[2], A05_POLY[6]],
+  [A05_POLY[2], A05_POLY[3], A05_POLY[4], A05_POLY[5], A05_POLY[6]],
+];
+
+// Through sidewalks at the short Phillip and Lester driveway crossings.
+const apronNodes: Vec2[] = [
+  [509.36, 250.76], [501.06, 265.87], [447.67, 364.43], [440.57, 378.46],
+  [405.34, 441.31], [399.03, 453.39], [665.69, 357.85], [717.53, 296.69],
+];
+
+function inA05(buffer: number, x: number, y: number, u: number, v: number): boolean {
+  // The northeast Lester drive turns at the far sidewalk just beyond
+  // the margin. Continue its grade to the return beyond the last lot.
+  if ((x === 638.05 && y === 511.6) || (u === 638.05 && v === 511.6)) return true;
+  return A05_CONVEX.some(ring => intersects(ring, buffer, x, y, u, v));
+}
+
 // The survey rings are convex and clockwise. Include through segments with both
 // endpoints outside, stopping on the original miter at the next map node.
 export function inDistrict([x, y]: Vec2, [u, v]: Vec2 = [x, y]): boolean {
   return intersects(A01_GUARD, 12, x, y, u, v) || intersects(A02_POLY, 8, x, y, u, v) ||
-    intersects(A03_POLY, eastMargin, x, y, u, v) || intersects(stationBounds, 0, x, y, u, v);
+    intersects(A03_POLY, eastMargin, x, y, u, v) || inA05(eastMargin, x, y, u, v) ||
+    intersects(stationBounds, 0, x, y, u, v);
 }
 
 function intersects(ring: Vec2[], buffer: number, x: number, y: number, u: number, v: number): boolean {
@@ -61,8 +83,12 @@ function intersects(ring: Vec2[], buffer: number, x: number, y: number, u: numbe
   return true;
 }
 
+// Drives cross the A05 margin before reaching these lots on the far side
+// of Lester and north of WCRI. Reserve their asphalt through the full join.
+const a05ApproachLots = new Set(["w421343244", "w556537851", "w556551467", "w1583730156"]);
+
 export function districtLot(lot: ParkingLot): boolean {
-  return lot.footprint.some(p => inDistrict(p));
+  return a05ApproachLots.has(lot.id) || lot.footprint.some(p => inDistrict(p));
 }
 
 // End sections that meet at a bend or fork enclose a wedge on the
@@ -108,6 +134,7 @@ export class DistrictPaving {
   private walks = new Map<number, C.Paths>();
   private lots: C.Paths = [];
   private sidewalks: C.Paths = [];
+  private continuousWalks: C.Paths = [];
   private joints: C.Paths = [];
   private eastJoints: C.Paths = [];
   private neighbours: C.Paths = [];
@@ -140,14 +167,22 @@ export class DistrictPaving {
     // Short legs and acute turns can fold a miter back on itself. Include
     // both full cross-sections in the union and bevel their outside corners.
     if (!road && (intersects(A02_POLY, 8, ...a, ...b) || intersects(A03_POLY, eastMargin, ...a, ...b) ||
-        intersects(stationBounds, 0, ...a, ...b))) {
+        inA05(eastMargin, ...a, ...b) || intersects(stationBounds, 0, ...a, ...b))) {
       const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
       const section = ([x, y]: Vec2, sign: number): Vec2 =>
         [x - sign * half * dy / len, y + sign * half * dx / len];
       corners = [section(a, 1), section(a, -1), section(b, -1), section(b, 1)];
     }
     this.add(corners, color, road);
-    if (sidewalk) this.sidewalks.push(contour(corners));
+    if (sidewalk) {
+      const strip = contour(corners);
+      this.sidewalks.push(strip);
+      // The short driveway aprons carry the through sidewalk. The longer
+      // accesses east of Lester and the Campus Court aisle stay asphalt.
+      if (apronNodes.some(([x, y]) => (a[0] === x && a[1] === y) || (b[0] === x && b[1] === y))) {
+        this.continuousWalks.push(strip);
+      }
+    }
     for (const [i, point] of [a, b].entries()) {
       const key = [road, color, ...point].join("/");
       const end = this.ends.get(key) ?? { corners: [], road, color };
@@ -158,7 +193,8 @@ export class DistrictPaving {
 
   joint(corners: Vec2[]): void {
     const target = intersects(A02_POLY, 8, ...corners[0], ...corners[2]) ||
-      intersects(A03_POLY, eastMargin, ...corners[0], ...corners[2]) ? this.eastJoints : this.joints;
+      intersects(A03_POLY, eastMargin, ...corners[0], ...corners[2]) ||
+      inA05(eastMargin, ...corners[0], ...corners[2]) ? this.eastJoints : this.joints;
     target.push(contour(corners));
   }
 
@@ -169,7 +205,7 @@ export class DistrictPaving {
 
   render(draw: Draw, options: {
     roadPriority: number[]; aprons: Vec2[][]; service: number; concrete: number; joint: number;
-    asphalt: number; cycle: number; elevated: Vec2[][];
+    asphalt: number; cycle: number; boardwalk: Vec2[]; elevated: Vec2[][];
   }): (e: number, n: number) => number | undefined {
     for (const { corners, color, road } of this.ends.values()) {
       if (corners.length < 4) continue;
@@ -188,7 +224,10 @@ export class DistrictPaving {
       taken = clip([...taken, ...paths]);
       return visible;
     };
-    for (const color of options.roadPriority) layer(this.roads.get(color) ?? [], color);
+    for (const color of options.roadPriority) {
+      const road = this.roads.get(color) ?? [];
+      layer(color === options.service ? clip(road, this.continuousWalks) : road, color);
+    }
 
     // Service aprons fill the space between paths. Only the actual drive
     // should interrupt the concrete. Keep the full apron for the outer curb.
@@ -198,6 +237,8 @@ export class DistrictPaving {
     // width across pedestrian approaches, including the sidewalk joints.
     layer(this.walks.get(options.cycle) ?? [], options.cycle);
     layer(clip(this.walks.get(options.asphalt) ?? [], this.sidewalks), options.asphalt);
+    // The WCRI timber walk replaces the path surface across the deck.
+    layer([contour(options.boardwalk)], 0x9a7756);
     const concrete = layer(this.walks.get(options.concrete) ?? [], options.concrete);
     for (const [color, paths] of this.walks) {
       if (color !== options.cycle && color !== options.asphalt && color !== options.concrete) layer(paths, color);

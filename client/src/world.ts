@@ -2,6 +2,7 @@ import { E5Stair, e5Point, IslandAccess, withA02Access } from "./a02Access";
 import { CMH_PLAZA, SERVICE_APRONS } from "./landmarks/uwp";
 import { DistrictPaving, inDistrict } from "./districtPaving";
 import { withA03Access } from "./a03Access";
+import { REZ_ONE_PLAZA, wcriDeck, withA05Access } from "./a05Access";
 import { withA01Access } from "./a01Access";
 import * as THREE from "three";
 import type { Building, BuildingPart, Entrance, ParkingLot, Path, PathKind, RoofShape, Vec2, WorldData } from "@wc/shared";
@@ -74,7 +75,7 @@ export async function loadWorld(
   if (!onProgress || !res.body) {
     const data = (await res.json()) as WorldData;
     onProgress?.(1, 1);
-    return withA03Access(withA02Access(withA01Access(data)));
+    return withA05Access(withA03Access(withA02Access(withA01Access(data))));
   }
   const totalHeader = Number(res.headers.get("content-length") ?? 0);
   const reader = res.body.getReader();
@@ -94,7 +95,7 @@ export async function loadWorld(
     offset += c.byteLength;
   }
   const text = new TextDecoder().decode(merged);
-  return withA03Access(withA02Access(withA01Access(JSON.parse(text) as WorldData)));
+  return withA05Access(withA03Access(withA02Access(withA01Access(JSON.parse(text) as WorldData))));
 }
 
 /** Deterministic hash in [0, 1). */
@@ -1484,7 +1485,18 @@ function buildPaths(paths: Path[], parking: ParkingLot[], pavement: PavementInde
         pushMiterStripe(markingAcc, p0, p1, m0, m1, -3.1, 0.12, paintHeight + 0.009, 3.0, 4.5, whitePaint, paintSurface, skipMark);
         pushMiterStripe(markingAcc, p0, p1, m0, m1, hw - 0.35, 0.12, paintHeight + 0.009, 0, 0, whitePaint, paintSurface, skipMark);
         pushMiterStripe(markingAcc, p0, p1, m0, m1, -(hw - 0.35), 0.12, paintHeight + 0.009, 0, 0, whitePaint, paintSurface, skipMark);
-      } else if (p.kind === "road") {
+      } else if (p.kind === "road" && p.name === "Phillip Street" && p.width === 10.4) {
+        // A two-way left-turn lane ends just south of Campus Court.
+        const offset = (n: number) => 1.42 * Math.max(0, Math.min(1, (n - 203) / 18));
+        for (const side of [-1, 1]) {
+          const shift = (p: Vec2, m: Vec2): Vec2 =>
+            [p[0] + side * offset(p[1]) * m[0], p[1] + side * offset(p[1]) * m[1]];
+          if (side === 1 && !offset(p0[1]) && !offset(p1[1])) continue;
+          pushMiterStripe(markingAcc, shift(p0, m0), shift(p1, m1), m0, m1, 0, 0.11,
+            paintHeight + 0.008, 0, 0, yellowPaint, paintSurface, skipMark);
+        }
+      } else if (p.kind === "road" && !(p.name === "Lester Street" && merged &&
+                 Math.min(p0[1], p1[1]) >= 274 && Math.max(p0[1], p1[1]) <= 582)) {
         pushMiterStripe(markingAcc, p0, p1, m0, m1, 0, 0.12, paintHeight + 0.008, 3.2, 3.2, yellowPaint, paintSurface, skipMark);
         pushMiterStripe(markingAcc, p0, p1, m0, m1, hw - 0.30, 0.11, paintHeight + 0.008, 0, 0, whitePaint, paintSurface, skipMark);
         pushMiterStripe(markingAcc, p0, p1, m0, m1, -(hw - 0.30), 0.11, paintHeight + 0.008, 0, 0, whitePaint, paintSurface, skipMark);
@@ -1657,6 +1669,7 @@ function buildPaths(paths: Path[], parking: ParkingLot[], pavement: PavementInde
 
   for (const pad of pavement.concretePads) district.add(pad, concrete, false);
   district.add(CMH_PLAZA, concrete, false);
+  district.add(REZ_ONE_PLAZA, concrete, false);
   // The shared drive and parallel asphalt trail form a single paved
   // frontage. Fill the narrow median between their surveyed centrelines.
   district.add([[288.17, 205.88], [330.25, 229.37], [344.72, 235.76],
@@ -1683,7 +1696,7 @@ function buildPaths(paths: Path[], parking: ParkingLot[], pavement: PavementInde
     }
   }, {
     roadPriority: [PATH_STYLE.arterial.color, PATH_STYLE.road.color, PATH_STYLE.service.color],
-    asphalt: TRAIL_ASPHALT, cycle: PATH_STYLE.cycleway.color,
+    asphalt: TRAIL_ASPHALT, cycle: PATH_STYLE.cycleway.color, boardwalk: wcriDeck,
     elevated: elevated.concat(ground.island?.ramps.map(r => r.outline) ?? []),
     aprons: SERVICE_APRONS, service: PATH_STYLE.service.color, concrete, joint: jointCol.getHex(),
   });

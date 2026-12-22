@@ -1,13 +1,22 @@
+import type { Obstacle } from "../collision";
 import * as THREE from "three";
 import type { Building, ParkingLot, Vec2, WorldData } from "@wc/shared";
 import type { PavementIndex } from "../pavement";
 import { Terrain } from "../terrain";
 import { buildA01Frontage, onA01Approach } from "./a01Frontages";
 import {
-  addFlatCap,
-  addRingWalls,
-  addRoofCoping,
-  addWallBand,
+  buildA05Streetscape,
+  buildCampusCourtUnit,
+  buildLesterWestBuilding,
+  buildRezOneCourtyard,
+  buildRezOneTowerV2,
+  buildWcriCourtyard,
+  buildWcriHouse,
+  isLesterWestBuilding,
+  onRezOneCourt,
+  onWcriBoardwalk,
+} from "./a05Buildings";
+import {
   addWallBox,
   buildDistrictEntrances,
   buildDistrictGrass,
@@ -26,7 +35,7 @@ import {
 
 const PHILLIP_BLDG_IDS = new Set<string>([
   "w43250648", "w43250649", "w133945830", "w133945831", "w133945832", "w133945839",
-  "w133945842", "w133945857", "w143670688", "w143670689", "w147349533", "w191973443",
+  "w133945842", "w133945857", "w143670688", "w143670689", "w147349533", "w191973443", "w202840540",
   "w204014203", "w204014205", "w204014207", "w204014209", "w204014211", "w204014212",
   "w219954661", "w219954662", "w219954666", "w219955600", "w219955601", "w219955602",
   "w219956312", "w219956322", "w219956323", "w219956329", "w219956330", "w219956331",
@@ -76,17 +85,45 @@ const PHILLIP_TREES: SurveyedTree[] = [
   // Society 145 Columbia St front young street trees (pano W4Pj748hY7LlwHgkzUhH6w 2025-05)
   { e: 360.0, n: 716.0, kind: "young", h: 5.5, note: "W4Pj748hY7LlwHgkzUhH6w 2025-05" },
   { e: 374.0, n: 718.0, kind: "young", h: 5.5, note: "W4Pj748hY7LlwHgkzUhH6w 2025-05" },
-  // WCRI Phillip St frontage spruces & broadleaf (pano tsXAp4fR5bYCZcwZWHLaWg 2025-05)
+  // WCRI Phillip St frontage & central courtyard trees (matching Hanzpo Image 13 & May 2025 Street View)
   { e: 374.0, n: 468.0, kind: "spruce", h: 12.0, note: "tsXAp4fR5bYCZcwZWHLaWg 2025-05" },
   { e: 392.0, n: 444.0, kind: "broad", h: 9.2, note: "tsXAp4fR5bYCZcwZWHLaWg 2025-05" },
   { e: 416.0, n: 422.0, kind: "spruce", h: 11.4, note: "tsXAp4fR5bYCZcwZWHLaWg 2025-05" },
   { e: 432.0, n: 398.0, kind: "broad", h: 8.6, note: "tsXAp4fR5bYCZcwZWHLaWg 2025-05" },
+  { e: 432.0, n: 417.0, kind: "broad", h: 10.2, note: "Hanzpo WCRI courtyard west" },
+  { e: 448.0, n: 424.0, kind: "broad", h: 11.0, note: "Hanzpo WCRI courtyard west-mid" },
+  { e: 462.0, n: 429.0, kind: "broad", h: 10.5, note: "Hanzpo WCRI courtyard center" },
+  { e: 478.0, n: 436.0, kind: "broad", h: 10.8, note: "Hanzpo WCRI courtyard east-mid" },
+  { e: 492.0, n: 444.0, kind: "broad", h: 9.8, note: "Hanzpo WCRI courtyard east" },
   // A3/A4 Phillip St frontage (pano Xq5N6JsLc8isdIOyKH1QuA 2017-07)
   { e: 348.0, n: 536.0, kind: "pine", h: 10.2, note: "Xq5N6JsLc8isdIOyKH1QuA 2017-07" },
   { e: 365.0, n: 512.0, kind: "broad", h: 9.4, note: "Xq5N6JsLc8isdIOyKH1QuA 2017-07" },
-  // Lester St trees near Fergus House & Sage 5 (panos oUPATFyAtcrXN-J2umPjMg & SQAaa8bKpKPFu0u158hpsw 2025-05)
+  // Rez-One courtyard & perimeter shade trees (matching Hanzpo Image 9)
+  { e: 516.0, n: 312.0, kind: "broad", h: 9.8, note: "Hanzpo Rez-One SW courtyard tree" },
+  { e: 552.0, n: 325.0, kind: "broad", h: 10.2, note: "Hanzpo Rez-One SE courtyard tree" },
+  { e: 515.0, n: 360.0, kind: "broad", h: 10.5, note: "Hanzpo Rez-One NW courtyard tree" },
+  { e: 560.0, n: 362.0, kind: "broad", h: 9.6, note: "Hanzpo Rez-One NE courtyard tree" },
+  { e: 500.0, n: 328.0, kind: "broad", h: 8.8, note: "Hanzpo Rez-One west lawn tree" },
+  { e: 566.0, n: 356.0, kind: "broad", h: 9.2, note: "Hanzpo Rez-One east lawn tree" },
+  // Campus Court & University Arcade shade trees along University Ave W & courtyard
+  { e: 562.0, n: 194.5, kind: "broad", h: 8.6, note: "Campus Court University Ave tree W" },
+  { e: 584.0, n: 206.0, kind: "broad", h: 8.8, note: "Campus Court University Ave tree M" },
+  { e: 632.0, n: 230.0, kind: "broad", h: 9.0, note: "Campus Court University Ave tree E" },
+  { e: 668.0, n: 247.0, kind: "broad", h: 9.2, note: "University Arcade front tree W" },
+  { e: 696.0, n: 261.0, kind: "broad", h: 9.4, note: "University Arcade front tree E" },
+  { e: 572.0, n: 244.0, kind: "broad", h: 9.5, note: "Campus Court courtyard tree" },
+  // Lester St west-side street & front-lawn shade trees (south -> north across all 11 properties!)
+  { e: 691.5, n: 299.0, kind: "broad", h: 9.2, note: "Lester St 257 front tree" },
+  { e: 676.0, n: 329.5, kind: "broad", h: 10.4, note: "Lester St 265 front tree" },
+  { e: 662.0, n: 355.0, kind: "broad", h: 9.8, note: "Lester St 271 front tree" },
+  { e: 646.5, n: 383.5, kind: "broad", h: 10.6, note: "Lester St 275 front tree" },
+  { e: 635.5, n: 403.5, kind: "broad", h: 9.4, note: "Lester St 277 front tree" },
+  { e: 625.0, n: 423.5, kind: "broad", h: 10.2, note: "Lester St 281 front tree" },
+  { e: 614.0, n: 444.0, kind: "broad", h: 9.6, note: "Lester St 285 front tree" },
   { e: 604.0, n: 382.0, kind: "broad", h: 11.2, note: "oUPATFyAtcrXN-J2umPjMg 2025-05" },
   { e: 598.0, n: 418.0, kind: "broad", h: 10.5, note: "oUPATFyAtcrXN-J2umPjMg 2025-05" },
+  { e: 597.5, n: 474.5, kind: "broad", h: 10.0, note: "Lester St 295 front tree" },
+  { e: 584.0, n: 499.0, kind: "broad", h: 9.6, note: "Lester St 301 front tree" },
   { e: 582.0, n: 540.0, kind: "young", h: 6.2, note: "SQAaa8bKpKPFu0u158hpsw 2025-05" },
   { e: 575.0, n: 562.0, kind: "young", h: 6.2, note: "SQAaa8bKpKPFu0u158hpsw 2025-05" },
 ];
@@ -145,69 +182,8 @@ function buildIcon(b: Building, buckets: EastBuckets, terrain: Terrain): void {
   }
 }
 
-/** Rez-One High-Rises (Blair, Elora, Fergus, Hespeler) — warm cedar 2-storey podium + charcoal band + light warm-gray tower. */
-function buildRezOneTower(b: Building, buckets: EastBuckets, terrain: Terrain): void {
-  const ccw = ensureCCW(b.footprint);
-  const { minY, maxY } = ringTerrainRange(ccw, terrain);
-  const baseY = maxY + 0.04;
-  const foundY = minY - 2.4;
-  const totalH = Math.max(66, b.height ?? 78);
-  const podiumTop = baseY + 7.2;
-  const bandTop = baseY + 13.5;
-  const roofY = baseY + totalH;
-
-  const cedarCol = new THREE.Color(0xa86432);
-  const charcoalCol = new THREE.Color(0x3e4348);
-  const shaftCol = new THREE.Color(0xbab8ae);
-  const glassCol = new THREE.Color(0x3c5264);
-  const trimCol = new THREE.Color(0x888a86);
-  const roofCol = new THREE.Color(0x686c72);
-
-  // 2-storey cedar wood-clad retail podium
-  addRingWalls(buckets.siding, ccw, foundY, podiumTop, cedarCol, 4, 3);
-  // 2-storey dark charcoal transition band
-  addRingWalls(buckets.panel, ccw, podiumTop, bandTop, charcoalCol, 5, 4);
-  // Main tower shaft
-  addRingWalls(buckets.panel, ccw, bandTop, roofY, shaftCol, 5, 4);
-  addFlatCap(buckets.roof, ccw, roofY, roofCol, b.holes ?? [], true, 10);
-  addRoofCoping(buckets.trim, ccw, roofY, 0.55, 0.35, trimCol);
-
-  // Storefront glass on podium + punched residential windows up the tower + glassy crown
-  const shaftFloors = Math.max(14, Math.round((roofY - bandTop) / 3.1));
-  const flH = (roofY - bandTop) / shaftFloors;
-
-  for (let i = 0; i < ccw.length; i++) {
-    const a = ccw[i], ptB = ccw[(i + 1) % ccw.length];
-    const dx = ptB[0] - a[0], dy = ptB[1] - a[1];
-    const len = Math.hypot(dx, dy);
-    if (len < 5) continue;
-    const pad = Math.min(0.8 / len, 0.08);
-    // Ground floor retail glass + 2nd floor continuous glass ribbon
-    addWallBand(buckets.glass, a, ptB, pad, 1 - pad, baseY + 0.3, baseY + 3.2, 0.07, glassCol, 3.5, 3.0);
-    addWallBand(buckets.glass, a, ptB, pad, 1 - pad, baseY + 4.1, baseY + 6.4, 0.07, glassCol, 3.5, 2.4);
-    // Charcoal band glazing
-    addWallBand(buckets.glass, a, ptB, pad, 1 - pad, podiumTop + 0.8, bandTop - 0.8, 0.07, glassCol, 3.5, 3.0);
-    // Regular punched windows on the shaft
-    const bayCount = Math.max(1, Math.floor((len - 1.6) / 3.6));
-    const baySpan = (len - 1.6) / bayCount;
-    for (let f = 0; f < shaftFloors; f++) {
-      const fy0 = bandTop + f * flH;
-      const isCrown = f >= shaftFloors - 2;
-      if (isCrown) {
-        addWallBand(buckets.glass, a, ptB, pad, 1 - pad, fy0 + 0.4, fy0 + flH - 0.35, 0.07, glassCol, 3.5, 2.5);
-      } else {
-        for (let k = 0; k < bayCount; k++) {
-          const u0 = (0.8 + k * baySpan + 0.55) / len;
-          const u1 = (0.8 + (k + 1) * baySpan - 0.55) / len;
-          if (u1 <= u0) continue;
-          addWallBand(buckets.glass, a, ptB, u0, u1, fy0 + 0.85, fy0 + flH - 0.55, 0.06, glassCol, 2.4, 2.0);
-        }
-      }
-    }
-  }
-}
-
 export interface PhillipCorridorResult {
+  obstacles: Obstacle[];
   group: THREE.Group;
   handledIds: Set<string>;
   handledParkingIds: Set<string>;
@@ -225,6 +201,7 @@ export function buildPhillipCorridorLandmarks(
   const handledIds = new Set<string>(PHILLIP_BLDG_IDS);
   const handledParkingIds = new Set<string>(PHILLIP_PARKING_IDS);
   const buckets = makeEastBuckets();
+  const firstEntryPad = pavement.concretePads.length;
 
   const nearBuildings = world.buildings.filter((b) =>
     b.footprint.some(([e, n]) => e >= PC_MIN_E - 20 && e <= PC_MAX_E + 20 && n >= PC_MIN_N - 20 && n <= PC_MAX_N + 20),
@@ -260,7 +237,7 @@ export function buildPhillipCorridorLandmarks(
     }
 
     if (REZONE_TOWERS.has(b.id)) {
-      buildRezOneTower(b, buckets, terrain);
+      buildRezOneTowerV2(b, buckets, terrain);
       continue;
     }
 
@@ -323,57 +300,33 @@ export function buildPhillipCorridorLandmarks(
     }
 
     if (WCRI_BRICK_BLOCKS.has(b.id)) {
-      // WCRI A1-A4 — 4-storey warm brown-red brick residences
+      // WCRI A1-A4 — 3-4 storey dusty terracotta-red & off-white vertical siding + dark teal gabled awnings (Hanzpo View 4!)
       buildStyledBuilding(b.footprint, b.holes ?? [], {
-        wallBucket: "brick",
-        wallColor: 0x98664e,
-        accentColor: 0xd0c6b4,
-        trimColor: 0x564e48,
-        glassColor: 0x384652,
-        roofColor: 0x6c6864,
+        wallBucket: "siding",
+        wallColor: 0xb6604e,
+        accentColor: 0xeeeae0,
+        trimColor: 0x265a52,
+        glassColor: 0x5c7c94,
+        roofColor: 0x5c5854,
         floors: 4,
-        height: 14.4,
-        windowStyle: "punched",
+        height: 14.0,
+        windowStyle: "residential",
       }, buckets, terrain);
       continue;
     }
 
     if (WCRI_STUCCO_BLOCKS.has(b.id)) {
-      // WCRI Kershaw, Clayfield, Carver — warm cream stucco over brick with pitched roofs
-      const floors = b.id === "w133945831" ? 3 : 4;
-      buildStyledBuilding(b.footprint, b.holes ?? [], {
-        wallBucket: "panel",
-        wallColor: 0xd8d0bc,
-        accentColor: 0x8e6048,
-        trimColor: 0x685a4e,
-        glassColor: 0x384650,
-        roofColor: 0x6e6258,
-        floors,
-        height: floors * 3.3,
-        windowStyle: "residential",
-        pitchedRoof: true,
-      }, buckets, terrain);
+      buildWcriHouse(b, buckets, terrain, pavement);
       continue;
     }
 
     if (EAST_PLAZA_RETAIL.has(b.id)) {
-      // University Shops Plaza East (Mel's Diner, Burger King, Waterloo Central, Gol's, Machi Machi, etc.)
-      // Street View confirmed 1-storey warm tan brick with brown-shingle pitched roofs!
-      const isBK = b.id === "w553610435";
-      const isSupermkt = b.id === "w555850424";
-      const isMachi = b.id === "w147349533" || b.id === "w1286020912";
-      buildStyledBuilding(b.footprint, b.holes ?? [], {
-        wallBucket: "brick",
-        wallColor: 0x9c826c,
-        accentColor: isBK ? 0xc2382c : isSupermkt ? 0x356498 : isMachi ? 0x2c2f34 : 0xd8d2c6,
-        trimColor: 0xd4cec2,
-        glassColor: 0x384d5e,
-        roofColor: 0x766656,
-        floors: 1,
-        height: 4.3,
-        windowStyle: "retail",
-        pitchedRoof: true,
-      }, buckets, terrain, 0, neighborRings);
+      buildCampusCourtUnit(b, buckets, terrain, neighborRings, pavement);
+      continue;
+    }
+
+    if (isLesterWestBuilding(b.id)) {
+      buildLesterWestBuilding(b, buckets, terrain);
       continue;
     }
 
@@ -425,12 +378,20 @@ export function buildPhillipCorridorLandmarks(
     }
   }
 
-  // Verified OSM entrances & walkway-terminating doorways (skip open Esso canopy)
-  buildDistrictEntrances(districtBuildings.filter((b) => b.id !== "w143670688"), world, buckets, terrain, neighborRings);
+  // Rez-One full-size fenced basketball court (REZBB), WCRI courtyard boardwalk/lamps, and A05 green-space streetscape
+  const obstacles = buildRezOneCourtyard(buckets, terrain, group);
+  buildWcriCourtyard(buckets, terrain);
+  buildA05Streetscape(buckets, pavement, terrain, nearBuildings);
 
-  // All 26 parking lots in Phillip Corridor & East Plaza
+  // Verified OSM entrances & walkway-terminating doorways (skip open Esso canopy)
+  buildDistrictEntrances(districtBuildings.filter(b =>
+    b.id !== "w143670688" && !isLesterWestBuilding(b.id) && !REZONE_TOWERS.has(b.id) &&
+    !WCRI_STUCCO_BLOCKS.has(b.id) && !EAST_PLAZA_RETAIL.has(b.id)), world, buckets, terrain, neighborRings);
+
+  // Reserve the full width of the new approaches in the parking rows.
   const pcLots = parking.filter((l) => handledParkingIds.has(l.id));
-  buildEastParkingLots(pcLots, buckets, pavement, terrain, nearBuildings, 620307, 0.42);
+  buildEastParkingLots(pcLots, buckets, pavement, terrain, nearBuildings, 620307, 0.72,
+    pavement.concretePads.slice(firstEntryPad));
 
   // Lampposts along Phillip St east verge, Lester St, and University Ave W
   const lampSpots: Vec2[] = [
@@ -441,7 +402,7 @@ export function buildPhillipCorridorLandmarks(
   buildRoadLampposts(lampSpots, buckets, world.paths, pavement, terrain, nearBuildings, PC_MIN_E, PC_MAX_E, PC_MIN_N, PC_MAX_N);
 
   // Surveyed Street View trees
-  buildSurveyedTrees(PHILLIP_TREES, buckets, pavement, terrain, nearBuildings, pcLots, 52100);
+  buildSurveyedTrees(PHILLIP_TREES.filter(({ e, n }) => !onWcriBoardwalk(e, n) && !onRezOneCourt(e, n)), buckets, pavement, terrain, nearBuildings, pcLots, 52100);
 
   finalizeEastBuckets(buckets, group, "phillip-corridor", maxAnisotropy);
 
@@ -451,6 +412,8 @@ export function buildPhillipCorridorLandmarks(
     1.15, 822341, world, nearBuildings, pcLots, pavement, terrain,
     (e, n) => {
       if (onA01Approach(e, n)) return true;
+      if (onRezOneCourt(e, n)) return true;
+      if (onWcriBoardwalk(e, n)) return true;
       // Stay east of Phillip St west verge (don't overlap East Campus / Plaza / Engineering)
       if (e < 410 - (n - 305) * 0.42) return true;
       if (e < 530 && n < 290) return true;
@@ -459,5 +422,5 @@ export function buildPhillipCorridorLandmarks(
   );
   if (grass) group.add(grass);
 
-  return { group, handledIds, handledParkingIds };
+  return { group, handledIds, handledParkingIds, obstacles };
 }

@@ -341,8 +341,23 @@ export function getEastMaterials(maxAnisotropy: number): Record<keyof EastBucket
       emissiveIntensity: 0.55,
     }),
     roof: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.90, metalness: 0.03 }),
-    asphalt: new THREE.MeshStandardMaterial({ vertexColors: true, map: asphaltTex, roughness: 0.92, metalness: 0.0 }),
-    paint: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0.0 }),
+    asphalt: new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      map: asphaltTex,
+      roughness: 0.92,
+      metalness: 0.0,
+      polygonOffset: true,
+      polygonOffsetFactor: -5,
+      polygonOffsetUnits: -5,
+    }),
+    paint: new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.85,
+      metalness: 0.0,
+      polygonOffset: true,
+      polygonOffsetFactor: -8,
+      polygonOffsetUnits: -8,
+    }),
     car: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.34, metalness: 0.35 }),
     foliage: new THREE.MeshLambertMaterial({ vertexColors: true }),
     glow: new THREE.MeshBasicMaterial({ vertexColors: true }),
@@ -947,6 +962,7 @@ export function buildEastParkingLots(
   nearBuildings: Building[],
   seed: number,
   carDensity = 0.38,
+  entrancePads: Vec2[][] = [],
 ): void {
   const asphaltCol = new THREE.Color(0xc8ccd0);
   const curbCol = new THREE.Color(0xc2c4c0);
@@ -975,6 +991,30 @@ export function buildEastParkingLots(
     // Track placed stall centers from prior edges of this lot so opposite/corner edges never collide
     const placedStallBoxes: PlacedCar[] = [];
 
+    // Determine the lot's primary long-axis orientation & perpendicular width so compact/narrow
+    // parking lots ONLY paint stalls along one uniform axis (never 90°-colliding cars in the same lot!)
+    const lotArea = Math.abs(ringArea(ring));
+    let maxEdgeLen = 0, mainUx = 1, mainUy = 0;
+    for (let ei = 0; ei < nPts; ei++) {
+      const ea = ring[ei], eb = ring[(ei + 1) % nPts];
+      const el = Math.hypot(eb[0] - ea[0], eb[1] - ea[1]);
+      if (el > maxEdgeLen) {
+        maxEdgeLen = el;
+        mainUx = (eb[0] - ea[0]) / el;
+        mainUy = (eb[1] - ea[1]) / el;
+      }
+    }
+    let minPerp = Infinity, maxPerp = -Infinity;
+    for (const [px, py] of ring) {
+      const p = -px * mainUy + py * mainUx;
+      if (p < minPerp) minPerp = p;
+      if (p > maxPerp) maxPerp = p;
+    }
+    const perpSpan = maxPerp - minPerp;
+    const isCompactLot = lotArea < 900 || perpSpan < 19.5;
+    const isSingleRowLot = isCompactLot && perpSpan < 14.5;
+    let singleRowPlaced = false;
+
     for (let i = 0; i < nPts; i++) {
       const a = ring[i], b = ring[(i + 1) % nPts];
       const dx = b[0] - a[0], dy = b[1] - a[1];
@@ -984,7 +1024,7 @@ export function buildEastParkingLots(
 
       const j = (i + 1) % nPts;
       const blocked = (_t: number, e: number, n: number) =>
-        pavement.inParking(e, n, lot.id) || pavement.inPathMask(e, n, MASK_ANY_ROAD, 0.05);
+        pavement.inParking(e, n, lot.id) || pavement.inPathMask(e, n, MASK_ANY_ROAD, 0.85);
       if (!merged) forEachCurbRun(inner[i], outer[i], inner[j], outer[j], len, lotTerrain === terrain ? 2.1 : 0.7, blocked, (t0, t1) => {
         const i0E = inner[i][0] + (inner[j][0] - inner[i][0]) * t0;
         const i0N = inner[i][1] + (inner[j][1] - inner[i][1]) * t0;
@@ -1006,13 +1046,14 @@ export function buildEastParkingLots(
         buckets.trim.quad([o0E, bot0, -o0N], [o1E, bot1, -o1N], [o1E, top1, -o1N], [o0E, top0, -o0N], curbCol);
       });
 
-      // 90° perpendicular stalls with 5.8 m corner margin (> 5.35 m stall reach) & zero cross-edge overlap
-      if (len >= 15) {
+      // 90° perpendicular stalls: compact/narrow lots strictly align stalls along their long axis!
+      const ux = dx / len, uy = dy / len;
+      const alignedWithLongAxis = Math.abs(ux * mainUx + uy * mainUy) > 0.85;
+      if (len >= 8.5 && (!isCompactLot || alignedWithLongAxis) && (!isSingleRowLot || !singleRowPlaced)) {
         const inNx = -nx, inNy = -ny;
-        const ux = dx / len, uy = dy / len;
         const stallW = 2.75;
         const stallD = 4.9;
-        const margin = 5.8;
+        const margin = isCompactLot ? 1.35 : len >= 18 ? 4.2 : 1.65;
         const count = Math.floor((len - margin * 2) / stallW);
         if (count < 1) continue;
 
@@ -1044,16 +1085,18 @@ export function buildEastParkingLots(
             pointInRing(p0E, p0N, ring) &&
             pointInRing(p1E, p1N, ring) &&
             pointInRing(ce, cn, ring) &&
-            distSqToOtherLotEdges(p1E, p1N) >= 1.8 * 1.8 &&
-            !pavement.inPathMask(ce, cn, MASK_ALL_PATHS, 1.4) &&
-            !pavement.inPathMask(p0E, p0N, MASK_ALL_PATHS, 0.7) &&
-            !pavement.inPathMask(p1E, p1N, MASK_ALL_PATHS, 0.7) &&
-            !nearBuildings.some((nb) => distSqToRing(ce, cn, nb.footprint) < 3.0 * 3.0) &&
+            distSqToOtherLotEdges(p1E, p1N) >= (isCompactLot ? 1.2 : 1.5) ** 2 &&
+            !entrancePads.some(pad => pointInRing(p0E, p0N, pad) || distSqToRing(p0E, p0N, pad) < (stallW / 2) ** 2) &&
+            !pavement.inPathMask(ce, cn, MASK_ALL_PATHS, 1.35) &&
+            !pavement.inPathMask(p0E, p0N, MASK_ALL_PATHS, 0.65) &&
+            !pavement.inPathMask(p1E, p1N, MASK_ALL_PATHS, 0.65) &&
+            !nearBuildings.some((nb) => distSqToRing(ce, cn, nb.footprint) < 1.85 * 1.85) &&
             !placedStallBoxes.some((sb) => carsOverlapOBB(sb, candBox, 2.55, 1.32));
 
           validStall.push(ok);
           if (ok) edgeStallBoxes.push(candBox);
         }
+        if (edgeStallBoxes.length > 0 && isSingleRowLot) singleRowPlaced = true;
 
         // Emit crisp perpendicular divider lines around valid stalls only
         for (let k = 0; k <= count; k++) {

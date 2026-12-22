@@ -126,5 +126,5 @@ export function buildLandmarks(
   group.add(buildStreetscape(world, parking, pavement, terrain, maxAnisotropy));
 
   return { group, handledIds, handledPartKeys, handledParkingIds,
-    obstacles: [...ringRoadCore.obstacles, ...uwp.obstacles, ...terminus.obstacles] };
+    obstacles: [...ringRoadCore.obstacles, ...uwp.obstacles, ...terminus.obstacles, ...phillip.obstacles] };
 }

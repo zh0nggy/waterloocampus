@@ -80,6 +80,10 @@ const PLAZA_TREES: { e: number; n: number; kind: TreeKind; h: number; note: stri
   { e: 454.2, n: 276.6, kind: "young",  h: 6.0,  note: "6L69_pDcqU3lF6zoaeSX5w 2023-08" },
   // Between Rooster's SE Wing and 158 University Ave W (pano 0fWK2sCsHA8ckf1dR28yhQ, 2025-05)
   { e: 489.1, n: 180.5, kind: "broad",  h: 10.8, note: "0fWK2sCsHA8ckf1dR28yhQ 2025-05" },
+  // Shade tree on west plaza verge beside Rooster's patio (matching Hanzpo Image 6)
+  { e: 462.5, n: 151.0, kind: "broad",  h: 9.8,  note: "Hanzpo Rooster's west shade tree" },
+  // Shade tree beside Popeye's rear lot (matching Hanzpo Image 1)
+  { e: 493.0, n: 212.5, kind: "broad",  h: 8.8,  note: "Hanzpo 158 Univ Ave north tree" },
   // Two tall spruces flanking the SW corner near University Ave W & Ring Road (pano FmnyR45OeFo052aS4xJcOg, 2025-05)
   { e: 382.5, n: 98.5,  kind: "spruce", h: 13.5, note: "FmnyR45OeFo052aS4xJcOg 2025-05" },
   { e: 390.5, n: 102.0, kind: "spruce", h: 12.2, note: "FmnyR45OeFo052aS4xJcOg 2025-05" },
@@ -97,10 +101,10 @@ const PLAZA_SHRUBS: { e: number; n: number; r: number; h: number }[] = [
   { e: 477.5, n: 251.5, r: 1.6, h: 1.2 },
   { e: 479.8, n: 247.5, r: 1.7, h: 1.2 },
   { e: 482.0, n: 243.5, r: 1.5, h: 1.1 },
-  // Molly Bloom's patio corner shrubs
+  // Molly Bloom's patio corner shrubs (kept well west of Phillip St asphalt bike path p=924)
   { e: 465.5, n: 267.0, r: 1.1, h: 0.9 },
-  { e: 472.5, n: 274.0, r: 0.9, h: 0.8 },
-  { e: 474.5, n: 278.5, r: 0.9, h: 0.8 },
+  { e: 469.5, n: 274.5, r: 0.9, h: 0.8 },
+  { e: 468.5, n: 279.0, r: 0.9, h: 0.8 },
   // Central walkway island shrubs
   { e: 382.0, n: 179.0, r: 1.8, h: 1.4 },
   { e: 386.5, n: 171.5, r: 1.9, h: 1.2 },
@@ -1716,8 +1720,19 @@ function buildSEWing(
     const isRoosters = b.id === PLAZA_IDS.roosters;
     const partyTest = makePartyEdgeTest(ring, seRings);
 
+    // Give Rooster's its own flat south-terrace datum so its patio & windows sit 100% level
+    // (never pulled down to the lower western lot w194640137 and never cut off by sloped concrete).
+    const unitStats = ringTerrainStats(ring, terrain);
+    const unitDatum = terrain.isFlat
+      ? 0
+      : isRoosters
+        ? Math.max(terrain.heightAt(481.4, 162.5), terrain.heightAt(486.0, 164.5), unitStats.medianY) + terrain.parkingLift
+        : unitStats.maxY + 0.04;
+    const unitDrop = terrain.isFlat ? 0 : Math.min(0, unitStats.minY - unitDatum) - 2.2;
+    setBucketsYOffset(buckets, unitDatum);
+
     // Dark brown vertical-grooved brick main walls + charcoal upper fascia (Photos 06 & 18)
-    addSolidWalls(buckets.brick, ring, drop, eaveY - 0.85, COL_BRICK_DARK, 3.6);
+    addSolidWalls(buckets.brick, ring, unitDrop, eaveY - 0.85, COL_BRICK_DARK, 3.6);
     addSolidWalls(buckets.siding, ring, eaveY - 0.85, eaveY, COL_CHARCOAL_SIDING, 3.2, false);
     addMansardHipRoof(buckets.roof, ring, eaveY, ridgeY, 0.30, 3.2, COL_SHINGLE, COL_ROOF_DECK, partyTest);
     addRooftopEquipment(buckets, ring, ridgeY, isRoosters ? 39606008 : 520926, 2);
@@ -1743,43 +1758,64 @@ function buildSEWing(
           hasColumns: true,
           hasConcreteApron: true,
           terrain,
-          datumY,
-          foundationDrop: drop,
+          datumY: unitDatum,
+          foundationDrop: unitDrop,
         });
       } else if (isRoosters && nE > 0.25 && nN < -0.65) {
-        // South gable end facing University Ave W (Photo 03!):
-        // Renovated light silver-gray ribbed metal gable over medium charcoal masonry base + 2 white pergola frames + slatted patio fence!
-        const gY = sampleDoorGroundY(midE, midN, tE, tN, len * 0.45, terrain, datumY);
-        buckets.panel.wallRelief(midE, midN, tE, tN, drop, gY + 1.55, len * 0.5, 0, 0.16, COL_GRAY_BASE);
-        buckets.panel.wallRelief(midE, midN, tE, tN, gY + 1.55, eaveY, len * 0.5, 0, 0.16, COL_SILVER_METAL);
-        // Wide low-pitched silver-gray corrugated gable triangle!
+        // South gable end facing University Ave W (matching Hanzpo Image 6):
+        // Warm cream/ivory walls + wide cream gable with warm brown eaves + circular orange "R" emblem +
+        // 4 white-mullioned storefront bays + 100% FLAT solid white patio enclosure, pergola, & patio tables!
+        const pD = 4.2;
+        const gY = 0.0;
+        const creamWall = new THREE.Color(0xf2ecdf);
+        const brownTrim = new THREE.Color(0x785038);
+        const patioWhite = new THREE.Color(0xeeece6);
+        const tableCol = new THREE.Color(0x4a4e54);
+        const chairCol = new THREE.Color(0x6e5442);
+        buckets.panel.wallRelief(midE, midN, tE, tN, unitDrop, eaveY, len * 0.5, 0, 0.16, creamWall);
+        // Wide low-pitched cream front gable with warm brown roof fascia
         addGablePediment(
           buckets, midE, midN, tE, tN,
-          eaveY - 0.15, ridgeY + 0.65,
-          len * 0.50, 0.22,
-          COL_SILVER_METAL, COL_SHINGLE, new THREE.Color(0x888d94),
+          eaveY - 0.12, ridgeY + 0.72,
+          len * 0.50, 0.24,
+          creamWall, brownTrim, brownTrim,
         );
-        // Glass double-doors & storefront windows facing University Ave W (glass proud of frame!)
-        for (const f of [-0.22, 0.22]) {
+        // Clean low-poly circular orange-and-white emblem relief in Rooster's gable (no text)
+        buckets.trim.wallRelief(midE, midN, tE, tN, eaveY + 0.55, eaveY + 1.95, 0.72, 0.24, 0.30, new THREE.Color(0x282b30));
+        buckets.trim.wallRelief(midE, midN, tE, tN, eaveY + 0.62, eaveY + 1.88, 0.65, 0.28, 0.33, patioWhite);
+        buckets.panel.wallRelief(midE, midN, tE, tN, eaveY + 0.72, eaveY + 1.78, 0.54, 0.31, 0.36, new THREE.Color(0xdf642a));
+        // 4 crisp white-mullioned storefront bays sitting cleanly ABOVE the flat patio floor (0% cutoff!)
+        for (const f of [-0.36, -0.13, 0.13, 0.36]) {
           const we = midE + f * len * tE, wn = midN + f * len * tN;
-          buckets.trim.wallRelief(we, wn, tE, tN, gY - 0.05, gY + 2.35, 2.8, 0.12, 0.21, COL_DARK_COL);
-          buckets.glass.wallRelief(we, wn, tE, tN, gY + 0.08, gY + 2.25, 2.65, 0.20, 0.25, new THREE.Color(0x6e90a8));
-          for (const ms of [-1.3, 0, 1.3]) {
-            buckets.trim.wallRelief(we + ms * tE, wn + ms * tN, tE, tN, gY + 0.05, gY + 2.28, 0.04, 0.22, 0.27, COL_DARK_COL);
-          }
-          // Crisp white steel awning/pergola frame projecting 2.2m over each bay (Photo 03)
-          const awCol = new THREE.Color(0xf0eee8);
-          buckets.trim.wallBox(we, wn, tE, tN, gY + 2.65, gY + 3.15, 2.75, 0.16, 2.25, awCol);
-          for (const ps of [-2.55, 2.55]) {
-            buckets.trim.wallBox(we + ps * tE, wn + ps * tN, tE, tN, gY - 0.2, gY + 2.75, 0.07, 2.05, 2.20, awCol);
+          buckets.trim.wallRelief(we, wn, tE, tN, gY + 0.28, gY + 2.48, 1.55, 0.14, 0.20, patioWhite);
+          buckets.glass.wallRelief(we, wn, tE, tN, gY + 0.38, gY + 2.38, 1.44, 0.19, 0.24, new THREE.Color(0x526e82));
+          for (const ms of [-0.72, 0, 0.72]) {
+            buckets.trim.wallRelief(we + ms * tE, wn + ms * tN, tE, tN, gY + 0.32, gY + 2.42, 0.04, 0.22, 0.27, patioWhite);
           }
         }
-        // Low charcoal-gray wood-slat fenced patio deck along University Ave W frontage (Photo 03)
-        const pD = 4.6;
-        const fenceCol = new THREE.Color(0x7c828a);
-        buckets.trim.wallBox(midE, midN, tE, tN, gY - 0.25, gY + 1.05, len * 0.48, pD - 0.12, pD, fenceCol);
-        buckets.trim.wallBox(midE - len * 0.48 * tE, midN - len * 0.48 * tN, -nE, -nN, gY - 0.25, gY + 1.05, pD * 0.5, -0.06, 0.06, fenceCol);
-        buckets.trim.wallBox(midE + len * 0.48 * tE, midN + len * 0.48 * tN, -nE, -nN, gY - 0.25, gY + 1.05, pD * 0.5, -0.06, 0.06, fenceCol);
+        // Full-width 100% FLAT horizontal concrete patio slab + solid white surround wall + slim white pergola + patio tables
+        const pHalf = len * 0.48;
+        buckets.trim.wallBox(midE, midN, tE, tN, unitDrop, gY + 0.04, pHalf, 0.0, pD, new THREE.Color(0xd8d4cc));
+        buckets.trim.wallBox(midE, midN, tE, tN, gY, gY + 0.92, pHalf, pD - 0.14, pD, patioWhite);
+        buckets.trim.wallBox(midE - pHalf * tE, midN - pHalf * tN, -nE, -nN, gY, gY + 0.92, pD * 0.5, -0.07, 0.07, patioWhite);
+        buckets.trim.wallBox(midE + pHalf * tE, midN + pHalf * tN, -nE, -nN, gY, gY + 0.92, pD * 0.5, -0.07, 0.07, patioWhite);
+        // Slim white pergola beam & posts across the patio
+        buckets.trim.wallBox(midE, midN, tE, tN, gY + 2.65, gY + 2.80, pHalf, pD - 0.14, pD, patioWhite);
+        for (let pk = 0; pk <= 5; pk++) {
+          const s = -pHalf + (pk / 5) * pHalf * 2;
+          buckets.trim.wallBox(midE + s * tE, midN + s * tN, tE, tN, gY + 0.85, gY + 2.75, 0.06, pD - 0.14, pD, patioWhite);
+          buckets.trim.wallBox(midE + s * tE, midN + s * tN, tE, tN, gY + 2.65, gY + 2.76, 0.06, 0.16, pD, patioWhite);
+        }
+        // 4 outdoor patio tables & chairs inside the white patio enclosure (matching Hanzpo Image 6!)
+        for (const f of [-0.34, -0.11, 0.11, 0.34]) {
+          const te = midE + f * len * tE + 2.1 * nE, tn = midN + f * len * tN + 2.1 * nN;
+          buckets.trim.wallBox(te, tn, tE, tN, gY + 0.72, gY + 0.78, 0.55, -0.45, 0.45, tableCol);
+          buckets.trim.wallBox(te, tn, tE, tN, gY + 0.04, gY + 0.72, 0.08, -0.08, 0.08, tableCol);
+          for (const cs of [-0.72, 0.72]) {
+            buckets.trim.wallBox(te + cs * tE, tn + cs * tN, tE, tN, gY + 0.42, gY + 0.48, 0.24, -0.24, 0.24, chairCol);
+            buckets.trim.wallBox(te + cs * tE, tn + cs * tN, tE, tN, gY + 0.04, gY + 0.42, 0.06, -0.06, 0.06, tableCol);
+          }
+        }
       } else if (nE > 0.65 && nN > 0.15) {
         // NE Back wall facing lot w39606000 (Photo 06): blank dark brown vertical brick + exhaust ducts
         addServiceRearDetails(buckets, x1, y1n, x2, y2n, {
@@ -1787,7 +1823,7 @@ function buildSEWing(
           acCount: 2,
           doorCount: 1,
           terrain,
-          datumY,
+          datumY: unitDatum,
         });
       }
     }
@@ -1877,25 +1913,70 @@ function build158CornerStrip(
           buckets.glass.wallRelief(de, dn, tE, tN, sill + 0.07, sill + 2.06, 0.59, 0.19, 0.22, new THREE.Color(0x598097));
           buckets.trim.wallRelief(de + 0.46 * tE, dn + 0.46 * tN, tE, tN, sill + 0.85, sill + 1.24, 0.03, 0.22, 0.28, COL_SILVER_METAL);
         }
-        // Clean dark architectural fascia band above storefront (SE University Ave side)
-        if (isFrontUniv && !isEastTower) {
-          buckets.trim.wallRelief(midE, midN, tE, tN, 3.05, 3.68, hw, 0, 0.08, new THREE.Color(0x26292e));
-        }
-        // Prominent tan-gray clapboard gabled pediments over west unit (Tikka Grill, Photos 04 & 05) + east tower dormer!
-        if (isWest && (isFrontUniv || isRearLot)) {
-          addGablePediment(
-            buckets, midE, midN, tE, tN,
-            localEave - 0.25, localRidge + 0.45,
-            len * 0.49, 0.28,
-            COL_TAN_SIDING, COL_SHINGLE, COL_CREAM_STUCCO,
-          );
-        } else if (isEastTower && (isFrontUniv || isEastPhillip)) {
-          addGablePediment(
-            buckets, midE, midN, tE, tN,
-            localEave - 0.35, localEave + 1.45,
-            Math.min(3.4, len * 0.42), 0.26,
-            COL_CREAM_STUCCO, COL_SHINGLE, COL_CREAM_STUCCO,
-          );
+        // Authentic tenant fascia bands & window panels matching Hanzpo Images 1 & 5:
+        const popeyeBlue = new THREE.Color(0x1652a8);
+        const posterCoral = new THREE.Color(0xd85c4a);
+        const posterWhite = new THREE.Color(0xf0eee8);
+        const visionCyan = new THREE.Color(0x286ca0);
+        const blackFascia = new THREE.Color(0x1e2024);
+        if (isEastTower) {
+          // Popeye's Supplements royal-blue fascia band + bold blue window graphic panels (clean low-poly style, no text!)
+          buckets.panel.wallRelief(midE, midN, tE, tN, 3.05, 3.82, hw, 0, 0.12, popeyeBlue);
+          if (isEastPhillip) {
+            // 4 royal-blue poster panels with white/coral vertical accents along Phillip St
+            buckets.panel.wallRelief(midE, midN, tE, tN, gY + 0.55, glassTop - 0.05, hw - 0.12, 0.11, 0.17, popeyeBlue);
+            for (const f of [-0.62, -0.21, 0.21, 0.62]) {
+              const pe = midE + f * hw * tE, pn = midN + f * hw * tN;
+              buckets.trim.wallRelief(pe, pn, tE, tN, gY + 1.10, glassTop - 0.50, 0.36, 0.16, 0.21, f === -0.21 || f === 0.21 ? posterCoral : posterWhite);
+            }
+            // Signature pink wooden picnic table on Popeye's NE Phillip St corner apron
+            const pte = midE + (hw - 0.85) * tE + 1.55 * nE;
+            const ptn = midN + (hw - 0.85) * tN + 1.55 * nN;
+            const ptY = terrain.heightAt(pte, ptn) + terrain.parkingLift - datumY;
+            const pinkCol = new THREE.Color(0xe892a8);
+            buckets.trim.wallBox(pte, ptn, tE, tN, ptY + 0.72, ptY + 0.79, 0.92, -0.40, 0.40, pinkCol);
+            buckets.trim.wallBox(pte, ptn, tE, tN, ptY + 0.42, ptY + 0.48, 0.92, -0.78, -0.50, pinkCol);
+            buckets.trim.wallBox(pte, ptn, tE, tN, ptY + 0.42, ptY + 0.48, 0.92, 0.50, 0.78, pinkCol);
+            for (const ls of [-0.62, 0.62]) {
+              buckets.trim.wallBox(pte + ls * tE, ptn + ls * tN, tE, tN, ptY, ptY + 0.74, 0.06, -0.68, 0.68, pinkCol);
+            }
+          } else if (isFrontUniv) {
+            // Left royal-blue graphic bay next to storefront entry
+            buckets.panel.wallRelief(midE - hw * 0.68 * tE, midN - hw * 0.68 * tN, tE, tN, gY + 0.50, glassTop - 0.05, hw * 0.28, 0.11, 0.17, popeyeBlue);
+          }
+          // Raised cream rectangular parapet above roofline on University Ave & Phillip St faces
+          if (isFrontUniv || isEastPhillip) {
+            const pW = Math.min(4.2, len * 0.44);
+            buckets.panel.wallRelief(midE, midN, tE, tN, localEave - 0.05, localEave + 1.45, pW, 0, 0.22, new THREE.Color(0xf4eee2));
+            buckets.trim.wallRelief(midE, midN, tE, tN, localEave + 1.42, localEave + 1.56, pW + 0.15, 0, 0.28, new THREE.Color(0x8c5a3c));
+          } else if (isRearLot) {
+            // Brown-trimmed cream gable with blue emblem relief on NW parking-lot face
+            addGablePediment(
+              buckets, midE, midN, tE, tN,
+              localEave - 0.25, localEave + 1.65,
+              len * 0.46, 0.24,
+              COL_TAN_SIDING, COL_SHINGLE, COL_CREAM_STUCCO,
+            );
+            buckets.panel.wallRelief(midE, midN, tE, tN, localEave + 0.35, localEave + 1.15, 0.42, 0.24, 0.30, popeyeBlue);
+          }
+        } else {
+          // University Vision Centre & Tandoori Zaika crisp black fascia band (clean low-poly style, no text!)
+          buckets.trim.wallRelief(midE, midN, tE, tN, 3.02, 3.72, hw, 0, 0.10, blackFascia);
+          if (!isWest && isFrontUniv) {
+            // University Vision Centre cyan/blue left graphic window panel
+            buckets.panel.wallRelief(midE - hw * 0.56 * tE, midN - hw * 0.56 * tN, tE, tN, gY + 0.25, glassTop - 0.10, hw * 0.36, 0.11, 0.17, visionCyan);
+          }
+          if (isWest && (isFrontUniv || isRearLot)) {
+            addGablePediment(
+              buckets, midE, midN, tE, tN,
+              localEave - 0.25, localRidge + 0.48,
+              len * 0.49, 0.28,
+              COL_TAN_SIDING, COL_SHINGLE, COL_CREAM_STUCCO,
+            );
+            // Solid backing roof extension behind gable so no sky slit appears at the valley
+            buckets.roof.wallBox(midE, midN, tE, tN, localEave - 0.25, localRidge + 0.15, len * 0.48, -2.4, 0.22, COL_SHINGLE);
+            buckets.panel.wallRelief(midE, midN, tE, tN, localEave + 0.30, localEave + 1.05, 0.38, 0.28, 0.34, new THREE.Color(0xdf642a));
+          }
         }
       }
     }
@@ -2137,10 +2218,10 @@ function buildPlazaParking(
           );
         }
 
-        // Busy student plaza: park cars in ~38% of valid stalls!
+        // Busy student plaza: park cars in ~62% of valid stalls (matching Hanzpo Images 1, 4, 6!)
         const cE = edge.x1 + sCenter * tE + (stallD * 0.54) * inE;
         const cN = edge.y1 + sCenter * tN + (stallD * 0.54) * inN;
-        if (rand() < 0.38 && parkedCars.every(([pe, pn]) => Math.hypot(pe - cE, pn - cN) > 4.6)) {
+        if (rand() < 0.62 && parkedCars.every(([pe, pn]) => Math.hypot(pe - cE, pn - cN) > 4.6)) {
           parkedCars.push([cE, cN]);
           const backedIn = rand() < 0.38;
           const fE = backedIn ? inE : -inE;
@@ -2174,7 +2255,12 @@ function buildPlazaProps(
       if (pointInRing(e, n, lot.footprint) || distToRing(e, n, lot.footprint) < lotClear) return false;
     }
     for (const p of nearPaths) {
-      const clear = p.kind === "arterial" ? pathClear + 6.8 : p.kind === "road" ? pathClear + 4.5 : p.kind === "service" ? pathClear + 3.0 : pathClear;
+      const clear =
+        p.kind === "arterial" ? pathClear + 6.8 :
+        p.kind === "road" ? pathClear + 4.5 :
+        p.kind === "service" ? pathClear + 3.0 :
+        p.kind === "cycleway" || p.surface === "asphalt" ? pathClear + 2.2 :
+        pathClear + 1.4;
       if (distToPolyline(e, n, p.points) < clear) return false;
     }
     return true;
@@ -2367,7 +2453,8 @@ function buildPlazaGrass(
   };
 
   for (const lot of plazaLots) insertPoly(lot.footprint, 0.45, false);
-  for (const b of nearBuildings) insertPoly(b.footprint, 2.55, true);
+  for (const b of nearBuildings) insertPoly(b.footprint, b.id === PLAZA_IDS.roosters ? 5.2 : 2.55, true);
+  for (const pad of pavement.concretePads) insertPoly(pad, 0.35, true);
 
   const blocked = (e: number, n: number): boolean => {
     // Avoid double-density overlap with UWP's existing grass bbox (E >= 430 && N <= 180)
@@ -2641,6 +2728,9 @@ export function buildPlazaLandmarks(
     glow: new Accum(),
   };
 
+  const group = new THREE.Group();
+  group.name = "university-shops-plaza-district";
+
   buildSWWing(byId.get(PLAZA_IDS.swWing), byId.get(PLAZA_IDS.swAnnex), buckets, terrain);
   buildWestPad(byId.get(PLAZA_IDS.westPad), buckets, terrain);
   buildWestCenterStrip(byId.get(PLAZA_IDS.westCenter), buckets, terrain);
@@ -2651,9 +2741,6 @@ export function buildPlazaLandmarks(
 
   buildPlazaParking(plazaLots, nearBuildings, nearPaths, pavement, terrain, buckets);
   buildPlazaProps(nearBuildings, nearPaths, plazaLots, terrain, buckets);
-
-  const group = new THREE.Group();
-  group.name = "university-shops-plaza-district";
 
   const mats: Record<keyof PlazaMeshes, THREE.Material> = {
     brick: new THREE.MeshStandardMaterial({

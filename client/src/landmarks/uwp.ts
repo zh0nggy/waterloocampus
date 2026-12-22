@@ -2572,9 +2572,12 @@ function buildUWPGrass(
   for (const ring of [...SERVICE_APRONS, CMH_PLAZA]) insertPoly(ring, 0.55, true);
   for (const lot of uwpLots) insertPoly(lot.footprint, 0.4, false);
   for (const b of nearBuildings) insertPoly(b.footprint, 0.7, true);
+  for (const pad of pavement.concretePads) insertPoly(pad, 0.35, true);
 
   const blocked = (e: number, n: number): boolean => {
     if (onA01Approach(e, n)) return true;
+    // Stay strictly south of University Ave W west of Phillip St so UWP grass never leaks onto Rooster's / 158 Univ Ave concrete aprons
+    if (e < 538 && n > 120 + (e - 430) * 0.52) return true;
     // Stay strictly north of Seagram Dr so UWP grass never leaks onto Waterloo Park Baseball Diamond 4
     if (n < -140 + (e - 670) * 0.74) return true;
     if (pavement.inPathMask(e, n, MASK_ALL_PATHS, 0.35)) return true;
