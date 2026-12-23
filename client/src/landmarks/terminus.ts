@@ -1,10 +1,13 @@
-import { CANOPY_IDS, enToTpr, tprToEN, platformBays, platformEdge, TPR_YAW, TPR_UX, TPR_UN } from "../transitPlaza";
+import { fillLot, type OpenBay } from "../parkedCars";
+import { A02_MARKED_LOTS } from "../a02Lots";
+import { CANOPY_IDS, enToTpr, tprToEN, platformBays, platformEdge, parkedBuses, type ParkedBus, TPR_YAW, TPR_UX, TPR_UN } from "../transitPlaza";
 import { addLotSurface } from "./lotSurface";
 import type { Obstacle } from "../collision";
 import * as THREE from "three";
 import type { Building, ParkingLot, Path, Railway, Vec2, WorldData } from "@wc/shared";
 import { MASK_ALL_PATHS, MASK_ANY_ROAD, type PavementIndex } from "../pavement";
 import { Terrain } from "../terrain";
+import { hue2rgb } from "./eastShared";
 
 const AVRIL_ID = "w731803685"; // Autonomous Vehicle Research and Intelligence Lab
 
@@ -857,7 +860,7 @@ function buildAVRIL(b: Building, buckets: Buckets, terrain: Terrain, pavement: P
       const doorGroundY = Math.min(
         terrain.heightAt(de - ux * 1.1, dn_ - un * 1.1),
         terrain.heightAt(de + ux * 1.1, dn_ + un * 1.1),
-      );
+      ) + terrain.parkingLift;
       addWindowBay(16.5, 1.9, doorGroundY, roofY - 0.55, doorGlassCol);
       // Compact terrain-draped flush concrete door threshold (zero protruding stoop box)
       const thrPoly: Vec2[] = [
@@ -873,10 +876,7 @@ function buildAVRIL(b: Building, buckets: Buckets, terrain: Terrain, pavement: P
       // West facade (26.3 m): 2 glazed overhead vehicle garage bays + vertical office glazing (pano 2020-10)
       for (const bayS of [6.5, 13.5]) {
         const be = a[0] + ux * bayS, bn = a[1] + un * bayS;
-        const bayGroundY = Math.min(
-          terrain.heightAt(be - ux * 2.2, bn - un * 2.2),
-          terrain.heightAt(be + ux * 2.2, bn + un * 2.2),
-        );
+        const bayGroundY = terrain.heightAt(be + nx, bn + nn) + terrain.parkingLift;
         // 4.2 m wide x 3.8 m tall sectional glazed garage bay door
         addWindowBay(bayS, 4.2, bayGroundY, bayGroundY + 3.8, doorGlassCol);
         // Horizontal sectional door rails
@@ -996,9 +996,10 @@ function buildTerminusParkingLot(
     const ring = ensureCCW(lot.footprint);
     const lotTerrain = terrain.parkingSurface(lot.id);
     addLotSurface(buckets.asphalt, lot, lotTerrain, asphaltCol, 6);
-    const placedCars: Vec2[] = [];
+    const placedCars: Vec2[] = [], openBays: OpenBay[] = [];
 
     // DistrictPaving borders the joined lot and approach footprint.
+    if (A02_MARKED_LOTS.has(lot.id)) continue; // its bays are drawn with the rest of E7's lots
     const nPts = ring.length;
     for (let i = 0; i < nPts; i++) {
       const a = ring[i], b = ring[(i + 1) % nPts];
@@ -1027,25 +1028,28 @@ function buildTerminusParkingLot(
 
           addDrapedStripe(buckets.paint, p0E, p0N, p1E, p1N, 0.055, lotTerrain, terrain.parkingLift + 0.014, stripeCol, 2);
 
-          if (k < count && rand() < 0.42) {
+          if (k < count) {
             const cDist = distAlong + stallW * 0.5;
             const ce = a[0] + (dx / len) * cDist + inNx * (0.45 + stallD * 0.52);
             const cn = a[1] + (dy / len) * cDist + inNy * (0.45 + stallD * 0.52);
             if (
               pointInRing(ce, cn, ring) &&
               !pavement.inPathMask(ce, cn, MASK_ALL_PATHS, 0.9) &&
-              !nearBuildings.some((nb) => distSqToRing(ce, cn, nb.footprint) < 4.0) &&
-              !placedCars.some(([pe, pn]) => (pe - ce) ** 2 + (pn - cn) ** 2 < 11.56)
+              !nearBuildings.some((nb) => distSqToRing(ce, cn, nb.footprint) < 4.0)
             ) {
-              placedCars.push([ce, cn]);
-              const carYaw = Math.atan2(inNy, inNx) + (rand() < 0.5 ? 0 : Math.PI);
-              const carY = lotTerrain.heightAt(ce, cn) + terrain.parkingLift + 0.005;
-              addCar(buckets.vehicle, buckets.glass, ce, cn, carY, carYaw, carPalette[Math.floor(rand() * carPalette.length)]);
+              openBays.push({ at: [ce, cn], park: () => {
+                if (placedCars.some(([pe, pn]) => Math.hypot(pe - ce, pn - cn) < 2.6)) return false;
+                placedCars.push([ce, cn]);
+                const carYaw = Math.atan2(inNy, inNx) + (rand() < 0.5 ? 0 : Math.PI);
+                const carY = lotTerrain.heightAt(ce, cn) + terrain.parkingLift + 0.005;
+                addCar(buckets.vehicle, buckets.glass, ce, cn, carY, carYaw, carPalette[Math.floor(rand() * carPalette.length)]);
+              } });
             }
           }
         }
       }
     }
+    fillLot(lot.id, openBays);
   }
 }
 
@@ -1054,17 +1058,8 @@ function buildTerminusParkingLot(
 /**
  * Detailed 40 ft GRT city bus or 45 ft GO Transit highway coach seated cleanly on the road.
  */
-function addTransitBus(
-  buckets: Buckets,
-  e: number, n: number,
-  terrain: Terrain,
-  yaw: number,
-  livery: "grt" | "go",
-): void {
-  const len = livery === "go" ? 13.4 : 12.1;
-  const wid = 2.55;
+function addTransitBus(buckets: Buckets, { e, n, yaw, len, wid, livery }: ParkedBus, terrain: Terrain): void {
   const bodyH = livery === "go" ? 3.25 : 2.85;
-  const y = terrain.heightAt(e, n) + (livery === "grt" ? terrain.parkingLift - 0.01 : 0.04);
 
   const whiteCol = new THREE.Color(0xedf0f2);
   const accentCol = livery === "go" ? new THREE.Color(0x287838) : new THREE.Color(0x1f64ba); // GO emerald green vs GRT royal blue
@@ -1074,6 +1069,12 @@ function addTransitBus(
   const tailCol = new THREE.Color(0xd9362e);
 
   const c = Math.cos(yaw), s = Math.sin(yaw);
+  // Rest on the pavement at all four corners, following the slope of the lane.
+  const corner = (a: number, b: number) => terrain.heightAt(e + a * len * 0.4 * c - b * wid * 0.48 * s, n + a * len * 0.4 * s + b * wid * 0.48 * c);
+  const [fl, fr, bl, br] = [corner(1, 1), corner(1, -1), corner(-1, 1), corner(-1, -1)];
+  const y = (fl + fr + bl + br) / 4 + terrain.parkingLift - 0.01;
+  const pitch = (fl + fr - bl - br) / (4 * len * 0.4), roll = (fl + bl - fr - br) / (4 * wid * 0.48);
+  const parts = [buckets.vehicle, buckets.glass, buckets.glow, buckets.trim].map(b => [b, b.pos.length] as const);
   const pos = (lx: number, ly: number, lz: number): [number, number, number] => [
     e + lx * c + lz * s,
     y + ly,
@@ -1137,25 +1138,14 @@ function addTransitBus(
       buckets.trim.box(xe, xy, xz, 0.88, 0.86, 0.28, yaw, darkTrim);
     }
   }
+  for (const [{ pos: at }, from] of parts) for (let i = from; i < at.length; i += 3) {
+    const de = at[i] - e, dn = -at[i + 2] - n;
+    at[i + 1] += (de * c + dn * s) * pitch + (dn * c - de * s) * roll;
+  }
 }
 
 function buildTransitFleet(buckets: Buckets, terrain: Terrain): void {
-  // 3 GRT 40-ft buses stopped cleanly inside the 8 m Transit Plaza Road lanes beside boarding bays
-  // (matches satellite terminus_grid.png!)
-  const [b1e, b1n] = tprToEN(185.0, -2.45); // Eastbound at East-South bay w1035250382
-  addTransitBus(buckets, b1e, b1n, terrain, TPR_YAW, "grt");
-
-  const [b2e, b2n] = tprToEN(56.0, 2.45); // Westbound at West-North bay w1035250377
-  addTransitBus(buckets, b2e, b2n, terrain, TPR_YAW + Math.PI, "grt");
-
-  const [b3e, b3n] = tprToEN(45.0, -2.45); // Eastbound at West-South bay w1035250378
-  addTransitBus(buckets, b3e, b3n, terrain, TPR_YAW, "grt");
-
-  // 2 GO Transit highway coaches in the north bus layover lane (exact spots of buses #8469 & #8503 on satellite z19!)
-  // Layover lane runs roughly from (211.7, 437.2) to (193.1, 500.6) -> heading NNW
-  const layYaw = Math.atan2(486.0 - 442.0, 194.5 - 208.5);
-  addTransitBus(buckets, 203.8, 449.5, terrain, layYaw + Math.PI, "go");
-  addTransitBus(buckets, 197.8, 467.8, terrain, layYaw + Math.PI, "go");
+  for (const bus of parkedBuses) addTransitBus(buckets, bus, terrain);
 }
 
 // ---------- 5. Wayfinding Totems, T-Truss Lampposts & Phillip St Entrance Props ----------
@@ -1405,8 +1395,9 @@ function buildTerminusGrass(
 ): THREE.InstancedMesh | null {
   const rand = rng(612399);
   const SPACING = 0.92;
-  const base = new THREE.Color(0x88ae5e);
-  const tmpCol = new THREE.Color();
+  const baseHsl = { h: 0, s: 0, l: 0 };
+  new THREE.Color(0x88ae5e).getHSL(baseHsl);
+  const baseH = baseHsl.h, baseS = baseHsl.s, baseL = baseHsl.l;
 
   const makeBoxes = (rings: Vec2[][], pad: number) =>
     rings.map((ring) => {
@@ -1482,11 +1473,17 @@ function buildTerminusGrass(
       matBuf[mOff + 14] = -pn;
       matBuf[mOff + 15] = 1;
 
-      tmpCol.copy(base).offsetHSL((rand() - 0.5) * 0.03, (rand() - 0.5) * 0.06, (rand() - 0.5) * 0.06);
+      let h = ((baseH + (rand() - 0.5) * 0.03) % 1 + 1) % 1;
+      let sat = baseS + (rand() - 0.5) * 0.06;
+      if (sat < 0) sat = 0; else if (sat > 1) sat = 1;
+      let lum = baseL + (rand() - 0.5) * 0.06;
+      if (lum < 0) lum = 0; else if (lum > 1) lum = 1;
+      const q = lum <= 0.5 ? lum * (1 + sat) : lum + sat - lum * sat;
+      const p = 2 * lum - q;
       const cOff = count * 3;
-      colBuf[cOff] = tmpCol.r;
-      colBuf[cOff + 1] = tmpCol.g;
-      colBuf[cOff + 2] = tmpCol.b;
+      colBuf[cOff] = hue2rgb(p, q, h + 1 / 3);
+      colBuf[cOff + 1] = hue2rgb(p, q, h);
+      colBuf[cOff + 2] = hue2rgb(p, q, h - 1 / 3);
       count++;
     }
   }

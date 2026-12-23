@@ -1447,7 +1447,7 @@ export function buildWaterlooParkSouthLandmarks(
 
   // All 17 parking lots south of University Ave W & west of the railroad
   const wpsLots = parking.filter((l) => handledParkingIds.has(l.id));
-  buildEastParkingLots(wpsLots, buckets, pavement, terrain, nearBuildings, 751209, 0.34);
+  buildEastParkingLots(wpsLots, buckets, pavement, terrain, nearBuildings, 751209);
 
   // Road lampposts along Seagram Dr, Father David Bauer Dr, Westmount Rd N & University Ave W south side
   const lampSpots: Vec2[] = [

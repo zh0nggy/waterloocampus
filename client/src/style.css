@@ -16,7 +16,7 @@ button:disabled { cursor: default; opacity: .45; }
 button:not(:disabled):active { transform: translateY(1px); }
 svg { display: block; flex: 0 0 auto; width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.85; stroke-linecap: round; stroke-linejoin: round; }
 body.loading #hud { visibility: hidden; }
-[hidden], body:not(.loading) #overlay { display: none !important; }
+[hidden] { display: none !important; }
 #scene { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; outline: none; }
 #scene:active { cursor: grabbing; }
 .panel {
@@ -33,7 +33,7 @@ body.loading #hud { visibility: hidden; }
 }
 .location-mark { width: 24px; height: 24px; color: var(--gold); }
 .place-label { min-width: 0; }
-#mode, .eyebrow { font-size: 10px; font-weight: 750; text-transform: uppercase; color: var(--gold); letter-spacing: .16em; }
+#mode { font-size: 10px; font-weight: 750; text-transform: uppercase; color: var(--gold); letter-spacing: .16em; }
 #place { font-size: 17px; font-weight: 680; letter-spacing: -.025em; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 #coords { position: absolute; top: 90px; left: 22px; font-size: 12px; color: #fff; text-shadow: 0 1px 3px #000; }
 
@@ -128,19 +128,97 @@ legend, .choices label { font-weight: 620; font-size: 13px; padding: 0; margin: 
 .choices label { display: flex; align-items: center; gap: 8px; cursor: pointer; margin: 3px 0; }
 #glasses { width: 17px; height: 17px; margin: 0; accent-color: var(--ink); }
 
-#overlay {
-  position: absolute; inset: 0; display: grid; place-items: center; text-align: center;
-  background: #18292c; color: white;
+@font-face {
+  font-family: Fraunces;
+  src: url("/loading/fraunces-latin-600-normal.woff2") format("woff2");
+  font-weight: 600;
+  font-display: swap;
 }
-.loading-card { width: min(370px, 84vw); }
-.eyebrow { margin: 0; font-size: 12px; letter-spacing: .24em; }
-h1 { font-size: clamp(28px, 6.8vw, 39px); line-height: 1.1; letter-spacing: -.045em; margin: 10px 0 27px; }
-#status { font-size: 13px; color: #ffffffdc; }
-#loading-wrap { display: flex; gap: 14px; align-items: center; }
-#loading-bar { flex: 1; background: #ffffff30; border-radius: 12px; height: 7px; }
-#loading-fill { background: var(--gold); height: 100%; border-radius: inherit; transition: width .14s ease; width: 0; }
-#loading-wrap.error #loading-fill { background: #f06256; }
-#loading-pct { width: 36px; font-size: 13px; color: var(--gold); font-weight: 650; font-variant-numeric: tabular-nums; }
+#overlay {
+  --baseline: max(10dvh, calc(26px + env(safe-area-inset-bottom)));
+  position: fixed; inset: 0; overflow: hidden; isolation: isolate;
+  background: #efa077; color: #fff3ce; text-align: center;
+}
+body:not(.loading) #overlay {
+  visibility: hidden; opacity: 0; pointer-events: none;
+  transition: opacity .55s ease, visibility 0s .55s;
+}
+.loading-scene, #overlay::after {
+  position: absolute; inset: 0; width: 100%; height: 100%; z-index: -1;
+}
+.loading-scene {
+  z-index: -2; object-fit: cover; object-position: 51% 46%;
+}
+#overlay::after {
+  content: ""; background: linear-gradient(transparent 58%, #170e25ab 90%, #110b1ede);
+}
+#overlay h1 {
+  position: absolute; left: 50%; top: 22%; transform: translate(-50%, -50%);
+  color: #2e2037; margin: 0; font: 600 min(11vw, 17vh)/1 Fraunces, Georgia, serif;
+  letter-spacing: -.045em; padding-right: .045em;
+}
+#overlay h1 span {
+  display: flex; justify-content: center; align-items: center; gap: 1em;
+  font: 650 .19em/1.2 "Segoe UI", sans-serif; letter-spacing: .52em;
+  text-transform: uppercase; margin: .5em 0 0 .52em;
+}
+#overlay h1 span::before, #overlay h1 span::after {
+  content: ""; width: 3.4em; height: 1px; background: currentColor;
+}
+#overlay h1 span::after { margin-left: -.52em; }
+.loading-info {
+  position: absolute; bottom: var(--baseline); left: 50%; transform: translateX(-50%);
+  width: min(330px, 64vw); font-size: clamp(14px, 1.15vw, 18px); font-weight: 500;
+  text-shadow: 0 1px 5px #160d21;
+}
+#loading-wrap { --progress: 0; position: relative; height: 2px; margin-bottom: 12px; background: #fff3ce59; }
+#loading-fill {
+  height: 100%; background: currentColor; transform-origin: left;
+  transform: scaleX(var(--progress));
+}
+.loading-rider {
+  position: absolute; bottom: 100%; width: 100%;
+  transform: translateX(calc(100% * var(--progress)));
+}
+.loading-rider span {
+  display: block; overflow: hidden; transform: translateX(-50%);
+  width: clamp(36px, 6vh, 60px); aspect-ratio: 1;
+}
+.loading-rider span::after {
+  /* Sixteen frames of the explorer's in-game pedal cycle. */
+  content: ""; display: block; width: 1600%; height: 100%;
+  background: url("/loading/cycle.png") 0 0 / 100% 100% no-repeat;
+}
+#loading-wrap.error { display: none; }
+#retry { display: block; margin: 10px auto 0; text-decoration: underline; }
+#overlay #start-page {
+  position: absolute; inset: 0; width: 100%; height: 100%; align-items: flex-end;
+  padding-bottom: var(--baseline); transform: none; outline: none;
+  font-size: clamp(16px, 1.6vw, 26px); font-weight: 600; letter-spacing: .14em;
+  text-transform: uppercase; text-shadow: 0 2px 6px #170e25;
+}
+#start-page span + span { display: none; }
+@media (pointer: coarse) {
+  #start-page span:first-child { display: none; }
+  #start-page span + span { display: inline; }
+}
+@media (max-aspect-ratio: 1/1) {
+  #overlay h1 { font-size: 17vw; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .loading-scene { animation: dawn 35s ease-in-out infinite alternate; }
+  /* Compositor animations keep moving while the scene builder occupies the main thread. */
+  #loading-fill, .loading-rider { will-change: transform; }
+  .loading-rider span::after { animation: ride 1s steps(16) infinite; }
+  #start-page span { animation: start-prompt 3.2s ease-in-out infinite; }
+  body:not(.loading) :is(.loading-scene, .loading-rider span::after, #start-page span) { animation-play-state: paused; }
+}
+@keyframes dawn { to { transform: scale(1.06); } }
+@keyframes ride { to { transform: translateX(-100%); } }
+@keyframes start-prompt { 50% { opacity: .68; } }
+@media (prefers-reduced-motion: reduce) {
+  body:not(.loading) #overlay { transition: none; }
+}
 
 @media (pointer: coarse), (max-width: 700px) {
   #dock { padding: 4px; gap: 1px; border-radius: 15px; }

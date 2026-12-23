@@ -21,6 +21,8 @@ const BORDER_PAD_M = 24;
 export function computeMapBounds(world: WorldData, terrain: Terrain): MapBounds {
   let minE = Infinity, maxE = -Infinity, minN = Infinity, maxN = -Infinity;
   for (const b of world.buildings) {
+    // The homes added along Columbia stand at the edge of the map and do not move it.
+    if (b.id.startsWith("a04-")) continue;
     for (const [x, y] of b.footprint) {
       if (x < minE) minE = x;
       if (x > maxE) maxE = x;

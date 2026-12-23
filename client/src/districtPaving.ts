@@ -1,7 +1,9 @@
 import { stationBounds } from "./transitPlaza";
 import C from "clipper-lib";
 import type { ParkingLot, Railway, Vec2 } from "@wc/shared";
-import { A01_GUARD, A02_POLY, A03_POLY, A05_POLY } from "./terrain";
+import { A06_JOINED_LOTS, PUMP_RING, PUMP_SLAB, STATION_LOT, STATION_PAVING } from "./a06Site";
+import { A04_LOT_IDS } from "./a04Site";
+import { A01_GUARD, A02_POLY, A03_POLY, A04_POLY, A05_POLY, A06_POLY } from "./terrain";
 
 // Boolean operations use integer coordinates. The same rounded vertices go to
 // both sides of each joint, including the opening through a raised curb.
@@ -16,13 +18,28 @@ function contour(points: Vec2[], hole = false): C.Path {
 function clip(paths: C.Paths, mask: C.Paths = [], operation = mask.length ? C.ClipType.ctDifference : C.ClipType.ctUnion): C.Paths {
   if (!paths.length) return [];
   const c = new C.Clipper();
-  c.StrictlySimple = true;
   c.AddPaths(paths, C.PolyType.ptSubject, true);
-  c.AddPaths(mask, C.PolyType.ptClip, true);
+  if (mask.length) c.AddPaths(mask, C.PolyType.ptClip, true);
   const result: C.Paths = [];
   const fill = C.PolyFillType.pftNonZero;
   c.Execute(operation, result, fill, fill);
   return result;
+}
+
+/** Execute a boolean op directly into an ExPolygons list (outer + holes) in a single Clipper pass. */
+function clipExPolygons(
+  paths: C.Paths,
+  mask: C.Paths = [],
+  operation = mask.length ? C.ClipType.ctDifference : C.ClipType.ctUnion,
+): C.ExPolygon[] {
+  if (!paths.length) return [];
+  const c = new C.Clipper();
+  c.AddPaths(paths, C.PolyType.ptSubject, true);
+  if (mask.length) c.AddPaths(mask, C.PolyType.ptClip, true);
+  const tree = new C.PolyTree();
+  const fill = C.PolyFillType.pftNonZero;
+  c.Execute(operation, tree, fill, fill);
+  return C.JS.PolyTreeToExPolygons(tree);
 }
 
 function expand(paths: C.Paths, width: number): C.Paths {
@@ -45,6 +62,15 @@ const A05_CONVEX: Vec2[][] = [
   [A05_POLY[2], A05_POLY[3], A05_POLY[4], A05_POLY[5], A05_POLY[6]],
 ];
 
+// Split the concave WCRI corner at the north end of Lester.
+const northEast = A06_POLY.slice(1, 5);
+const northWest = [A06_POLY[0], A06_POLY[1], ...A06_POLY.slice(4)];
+function inA06(a: Vec2, b: Vec2): boolean {
+  return intersects(northEast, eastMargin, ...a, ...b) || intersects(northWest, eastMargin, ...a, ...b);
+}
+
+const inA04 = (a: Vec2, b: Vec2) => intersects(A04_POLY, eastMargin, ...a, ...b);
+
 // Through sidewalks at the short Phillip and Lester driveway crossings.
 const apronNodes: Vec2[] = [
   [509.36, 250.76], [501.06, 265.87], [447.67, 364.43], [440.57, 378.46],
@@ -62,7 +88,7 @@ function inA05(buffer: number, x: number, y: number, u: number, v: number): bool
 // endpoints outside, stopping on the original miter at the next map node.
 export function inDistrict([x, y]: Vec2, [u, v]: Vec2 = [x, y]): boolean {
   return intersects(A01_GUARD, 12, x, y, u, v) || intersects(A02_POLY, 8, x, y, u, v) ||
-    intersects(A03_POLY, eastMargin, x, y, u, v) || inA05(eastMargin, x, y, u, v) ||
+    intersects(A03_POLY, eastMargin, x, y, u, v) || inA05(eastMargin, x, y, u, v) || inA06([x,y], [u,v]) || inA04([x, y], [u, v]) ||
     intersects(stationBounds, 0, x, y, u, v);
 }
 
@@ -88,7 +114,7 @@ function intersects(ring: Vec2[], buffer: number, x: number, y: number, u: numbe
 const a05ApproachLots = new Set(["w421343244", "w556537851", "w556551467", "w1583730156"]);
 
 export function districtLot(lot: ParkingLot): boolean {
-  return a05ApproachLots.has(lot.id) || lot.footprint.some(p => inDistrict(p));
+  return lot.id === "w1206523415" || a05ApproachLots.has(lot.id) || lot.footprint.some(p => inDistrict(p));
 }
 
 // End sections that meet at a bend or fork enclose a wedge on the
@@ -111,19 +137,6 @@ function junction(corners: Vec2[]): Vec2[] {
   return [...half(corners), ...half(corners.reverse())];
 }
 
-// Keep holes attached to the correct outer outline after clipping.
-function polygons(paths: C.Paths): Vec2[][][] {
-  if (!paths.length) return [];
-  const c = new C.Clipper();
-  c.StrictlySimple = true;
-  c.AddPaths(paths, C.PolyType.ptSubject, true);
-  const tree = new C.PolyTree();
-  const fill = C.PolyFillType.pftNonZero;
-  c.Execute(C.ClipType.ctUnion, tree, fill, fill);
-  return C.JS.PolyTreeToExPolygons(tree).map(({ outer, holes }) =>
-    [toMetres(outer), ...holes.map(toMetres)]);
-}
-
 type Layer = "surface" | "border" | "joint";
 type Draw = (rings: Vec2[][], color: number, rise: number, layer: Layer) => void;
 
@@ -133,6 +146,7 @@ export class DistrictPaving {
   private roads = new Map<number, C.Paths>();
   private walks = new Map<number, C.Paths>();
   private lots: C.Paths = [];
+  private driveLots: C.Paths = [];
   private sidewalks: C.Paths = [];
   private continuousWalks: C.Paths = [];
   private joints: C.Paths = [];
@@ -150,11 +164,15 @@ export class DistrictPaving {
     }
     this.trackBeds = [];
     beds.Execute(this.trackBeds, 1.5 * scale);
-    this.onTrack = footprintTest(this.trackBeds);
+    const tracks = footprintTest(this.trackBeds);
+    this.onTrack = (e, n) => contains(tracks, e, n);
     for (const lot of parking) {
       if (!districtLot(lot)) continue;
-      this.lots.push(contour(lot.footprint), ...(lot.holes ?? []).map(h => contour(h, true)));
+      const rings = [contour(lot.footprint), ...(lot.holes ?? []).map(h => contour(h, true))];
+      if (lot.id === STATION_LOT) this.roads.set(STATION_PAVING, rings);
+      else (A06_JOINED_LOTS.has(lot.id) || A04_LOT_IDS.has(lot.id) ? this.driveLots : this.lots).push(...rings);
     }
+    this.add(PUMP_RING, PUMP_SLAB, true);
   }
 
   add(points: Vec2[], color: number, road: boolean): void {
@@ -163,10 +181,16 @@ export class DistrictPaving {
     layers.get(color)!.push(contour(points));
   }
 
-  segment(a: Vec2, b: Vec2, corners: Vec2[], color: number, road: boolean, half: number, sidewalk = false): void {
+  /** A piece of sidewalk that ends the asphalt trails meeting it. */
+  walk(points: Vec2[], color: number): void {
+    this.add(points, color, false);
+    this.sidewalks.push(contour(points));
+  }
+
+  segment(a: Vec2, b: Vec2, corners: Vec2[], color: number, road: boolean, half: number, sidewalk = false, through = sidewalk): void {
     // Short legs and acute turns can fold a miter back on itself. Include
     // both full cross-sections in the union and bevel their outside corners.
-    if (!road && (intersects(A02_POLY, 8, ...a, ...b) || intersects(A03_POLY, eastMargin, ...a, ...b) ||
+    if (inA06(a, b) || inA04(a, b) || !road && (intersects(A02_POLY, 8, ...a, ...b) || intersects(A03_POLY, eastMargin, ...a, ...b) ||
         inA05(eastMargin, ...a, ...b) || intersects(stationBounds, 0, ...a, ...b))) {
       const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
       const section = ([x, y]: Vec2, sign: number): Vec2 =>
@@ -179,7 +203,7 @@ export class DistrictPaving {
       this.sidewalks.push(strip);
       // The short driveway aprons carry the through sidewalk. The
       // Campus Court aisle stays asphalt.
-      if (apronNodes.some(([x, y]) => (a[0] === x && a[1] === y) || (b[0] === x && b[1] === y))) {
+      if (through && (inA06(a, b) || inA04(a, b) || apronNodes.some(([x, y]) => (a[0] === x && a[1] === y) || (b[0] === x && b[1] === y)))) {
         this.continuousWalks.push(strip);
       }
     }
@@ -194,7 +218,7 @@ export class DistrictPaving {
   joint(corners: Vec2[]): void {
     const target = intersects(A02_POLY, 8, ...corners[0], ...corners[2]) ||
       intersects(A03_POLY, eastMargin, ...corners[0], ...corners[2]) ||
-      inA05(eastMargin, ...corners[0], ...corners[2]) ? this.eastJoints : this.joints;
+      inA05(eastMargin, ...corners[0], ...corners[2]) || inA06(corners[0], corners[2]) || inA04(corners[0], corners[2]) ? this.eastJoints : this.joints;
     target.push(contour(corners));
   }
 
@@ -206,29 +230,47 @@ export class DistrictPaving {
   render(draw: Draw, options: {
     roadPriority: number[]; aprons: Vec2[][]; service: number; concrete: number; joint: number;
     asphalt: number; cycle: number; boardwalk: Vec2[]; elevated: Vec2[][];
-  }): (e: number, n: number) => number | undefined {
+  }) {
     for (const { corners, color, road } of this.ends.values()) {
       if (corners.length < 4) continue;
       const hull = junction(corners);
       if (hull.length >= 3) this.add(hull, color, road);
     }
-    const emit = (paths: C.Paths, color: number, rise = 0, layer: Layer = "surface") => {
-      for (const rings of polygons(paths)) draw(rings, color, rise, layer);
+    const emitEx = (exPolys: C.ExPolygon[], color: number, rise = 0, layer: Layer = "surface") => {
+      for (let i = 0; i < exPolys.length; i++) {
+        const { outer, holes } = exPolys[i];
+        const rings: Vec2[][] = [toMetres(outer)];
+        for (let h = 0; h < holes.length; h++) rings.push(toMetres(holes[h]));
+        draw(rings, color, rise, layer);
+      }
     };
 
     // Parking owns the whole footprint, including the ends of paths into a lot.
-    let taken = clip(this.lots);
-    const layer = (paths: C.Paths, color: number) => {
-      const visible = clip(paths, taken);
-      emit(visible, color);
-      taken = clip([...taken, ...paths]);
+    // Under pftNonZero, accumulating input `paths` into `taken` and unioning once
+    // after roads and once after walks is mathematically equivalent to unioning on
+    // every layer while avoiding redundant full-campus Clipper passes.
+    let taken: C.Paths = clip(this.lots);
+    const layer = (paths: C.Paths, color: number): C.Paths => {
+      if (!paths.length) return [];
+      const exPolys = clipExPolygons(paths, taken);
+      emitEx(exPolys, color);
+      const visible: C.Paths = [];
+      for (let i = 0; i < exPolys.length; i++) {
+        const { outer, holes } = exPolys[i];
+        visible.push(outer);
+        for (let h = 0; h < holes.length; h++) visible.push(holes[h]);
+      }
+      for (let i = 0; i < paths.length; i++) taken.push(paths[i]);
       return visible;
     };
     for (const color of options.roadPriority) {
-      const road = this.roads.get(color) ?? [];
-      layer(color === options.service ? clip(road, this.continuousWalks) : road, color);
+      const drive = color === options.service, road = [...this.roads.get(color) ?? [], ...drive ? this.driveLots : []];
+      // Sidewalks run on across every driveway, including the mouths of the fuel station.
+      layer(drive || color === STATION_PAVING || color === PUMP_SLAB ? clip(road, this.continuousWalks) : road, color);
     }
 
+    // Union roads + lots once so drives and all subsequent walk layers clip against a compact mask.
+    taken = clip(taken);
     // Service aprons fill the space between paths. Only the actual drive
     // should interrupt the concrete. Keep the full apron for the outer curb.
     const aprons = options.aprons.map(ring => contour(ring));
@@ -236,7 +278,8 @@ export class DistrictPaving {
     // Roads and lots own their crossings. A cycle track keeps its full
     // width across pedestrian approaches, including the sidewalk joints.
     layer(this.walks.get(options.cycle) ?? [], options.cycle);
-    layer(clip(this.walks.get(options.asphalt) ?? [], this.sidewalks), options.asphalt);
+    // Close the slits between sidewalk sections, so that no asphalt shows at their bends.
+    layer(clip(this.walks.get(options.asphalt) ?? [], expand(expand(clip(this.sidewalks), 0.12), -0.12)), options.asphalt);
     // The WCRI timber walk replaces the path surface across the deck.
     layer([contour(options.boardwalk)], 0x9a7756);
     const concrete = layer(this.walks.get(options.concrete) ?? [], options.concrete);
@@ -244,52 +287,92 @@ export class DistrictPaving {
       if (color !== options.cycle && color !== options.asphalt && color !== options.concrete) layer(paths, color);
     }
     // Clip complete markings to the material that was actually triangulated.
-    emit(clip(this.joints, concrete, C.ClipType.ctIntersection), options.joint, 0.005, "joint");
+    emitEx(clipExPolygons(this.joints, concrete, C.ClipType.ctIntersection), options.joint, 0.005, "joint");
     // Leave 1 cm clear of the asphalt cut at oblique edges in East Campus and Engineering.
-    emit(clip(this.eastJoints, expand(concrete, -0.01), C.ClipType.ctIntersection), options.joint, 0.005, "joint");
+    emitEx(clipExPolygons(this.eastJoints, expand(concrete, -0.01), C.ClipType.ctIntersection), options.joint, 0.005, "joint");
     layer(aprons, options.service);
+
+    // Union the full paved footprint once before offsetting the perimeter edging.
+    taken = clip(taken);
 
     // Offset once around the whole network. The higher vehicle curb stops
     // at every walk or crossing. The narrow flush edging closes the rest.
     const underSteps = options.elevated.length ? expand(clip(options.elevated.map(r => contour(r))), 0.13) : [];
-    const blocked = [...taken, ...this.neighbours, ...underSteps];
-    const curb = clip(expand(drives, 0.21), [...blocked, ...this.trackBeds]);
+    // The neighbour's end may be turned slightly, so overlap it to keep a curb out of the slit.
+    const beyond = this.neighbours.length ? expand(clip(this.neighbours), 0.1) : [];
+    const blocked = [...taken, ...beyond, ...underSteps];
+    const curbEx = clipExPolygons(expand(drives, 0.21), [...blocked, ...this.trackBeds]);
     const curbRise = 0.075;
-    emit(curb, 0xcecabf, curbRise, "border");
-    const edge = clip(expand(taken, 0.095), [...blocked, ...curb]);
-    emit(edge, 0xbcb9ae, 0, "border");
+    emitEx(curbEx, 0xcecabf, curbRise, "border");
+    const curb = C.JS.ExPolygonsToPaths(curbEx);
+    const edgeEx = clipExPolygons(expand(taken, 0.095), [...blocked, ...curb]);
+    emitEx(edgeEx, 0xbcb9ae, 0, "border");
+    const edge = C.JS.ExPolygonsToPaths(edgeEx);
     const paved = footprintTest(clip([...taken, ...edge]));
     const raised = footprintTest(curb);
-    return (e, n) => paved(e, n) ? 0 : raised(e, n) ? curbRise : undefined;
+    return { paved, raised, curbRise };
+  }
+
+  /** The same finished edges drive movement whether built here or in a worker. */
+  static riseAt({ paved, raised, curbRise }: ReturnType<DistrictPaving["render"]>) {
+    return (e: number, n: number) => contains(paved, e, n) ? 0 : contains(raised, e, n) ? curbRise : undefined;
   }
 }
 
 // Use the final footprint for movement too. Index boundary segments by northing
-// so a walking-height query only crosses a handful of edges, even on a long road.
+// in a flat array so walking-height queries only cross a handful of edges with zero Map hashing.
 function footprintTest(paths: C.Paths) {
-  const rows = new Map<number, [Vec2, Vec2][]>();
-  let min = Infinity, max = -Infinity;
-  for (const path of paths) {
-    const ring = toMetres(path);
-    let a = ring[ring.length - 1];
-    for (const b of ring) {
-      min = Math.min(min, b[0]);
-      max = Math.max(max, b[0]);
-      for (let y = Math.floor(Math.min(a[1], b[1])); y <= Math.max(a[1], b[1]); y++) {
-        if (!rows.has(y)) rows.set(y, []);
-        rows.get(y)!.push([a, b]);
-      }
-      a = b;
+  let minX = Infinity, maxX = -Infinity, minRow = Infinity, maxRow = -Infinity;
+  const rings: Vec2[][] = [];
+  for (let p = 0; p < paths.length; p++) {
+    const ring = toMetres(paths[p]);
+    if (ring.length < 3) continue;
+    rings.push(ring);
+    for (let i = 0; i < ring.length; i++) {
+      const x = ring[i][0], y = ring[i][1];
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      const r = Math.floor(y);
+      if (r < minRow) minRow = r;
+      if (r > maxRow) maxRow = r;
     }
   }
-  return (e: number, n: number) => {
-    if (e < min || e > max) return false;
-    const edges = rows.get(Math.floor(n));
-    if (!edges) return false;
-    let inside = false;
-    for (const [[x, y], [u, v]] of edges) {
-      if ((y > n) !== (v > n) && e < x + (u - x) * (n - y) / (v - y)) inside = !inside;
+  if (rings.length === 0) return undefined;
+  const rowCount = maxRow - minRow + 1;
+  const rows: (number[] | undefined)[] = new Array(rowCount);
+  for (let p = 0; p < rings.length; p++) {
+    const ring = rings[p];
+    let ax = ring[ring.length - 1][0], ay = ring[ring.length - 1][1];
+    for (let i = 0; i < ring.length; i++) {
+      const bx = ring[i][0], by = ring[i][1];
+      if (ay !== by) {
+        const r0 = Math.floor(ay < by ? ay : by) - minRow;
+        const r1 = Math.floor(ay > by ? ay : by) - minRow;
+        const invDy = (bx - ax) / (by - ay);
+        for (let r = r0; r <= r1; r++) {
+          let list = rows[r];
+          if (!list) { list = []; rows[r] = list; }
+          list.push(ax, ay, by, invDy);
+        }
+      }
+      ax = bx; ay = by;
     }
-    return inside;
-  };
+  }
+  return { minX, maxX, minRow, rows };
+}
+
+function contains(index: ReturnType<typeof footprintTest>, e: number, n: number): boolean {
+  if (!index) return false;
+  const { minX, maxX, minRow, rows } = index;
+  if (e < minX || e > maxX) return false;
+  const ri = Math.floor(n) - minRow;
+  if (ri < 0 || ri >= rows.length) return false;
+  const edges = rows[ri];
+  if (!edges) return false;
+  let inside = false;
+  for (let i = 0; i < edges.length; i += 4) {
+    const ay = edges[i + 1], by = edges[i + 2];
+    if ((ay > n) !== (by > n) && e < edges[i] + (n - ay) * edges[i + 3]) inside = !inside;
+  }
+  return inside;
 }

@@ -2,7 +2,7 @@ import { addRail } from "./a05Homes";
 import { addPrism } from "./a05Shell";
 import * as THREE from "three";
 import type { Vec2 } from "@wc/shared";
-import { bankLevel, CHUTE, CHUTE_LEVEL, COURT_EDGE, phillipLevel, plazaRamp, WALL_WEST } from "../a05Grade";
+import { bankLevel, CHUTE, CHUTE_LEVEL, COURT_EDGE, EAST_LEVEL, phillipLevel, plazaRamp, WALL_WEST } from "../a05Grade";
 import { BLAIR_STREET, ELORA_STREET, GATE_LANDING, GATE_STREET, ISLAND_BEDS, PLANTERS, REZ_COURT, site, SITE_EAST } from "../a05Site";
 import type { Obstacle } from "../collision";
 import type { Terrain } from "../terrain";
@@ -23,7 +23,7 @@ const TERRACE_BEDS: [number, number, number, number, number, number][] = [
   [639.95, 11.9, 12.6, 5.2, GATE_LANDING - 0.6, REZ_COURT + 0.4], [648.72, 11.65, 4.56, 5.2, GATE_LANDING - 0.6, REZ_COURT + 0.5],
   [631.2, 22.45, 4.2, 7.5, GATE_STREET, GATE_STREET + 0.83],
 ];
-interface Wall { from: Vec2; to: Vec2; base: number; top: [number, number]; rail?: boolean; thick?: number }
+export interface Wall { from: Vec2; to: Vec2; base: number; top: [number, number]; rail?: boolean; thick?: number }
 /** Walls wherever two levels meet: around the gate, Blair's north stair and chute, and beside the trail. */
 export const RETAINING_WALLS: Wall[] = (() => {
   const { stairs, gate, lawn, landing: [north, south], top } = COURT_EDGE, court = REZ_COURT + 0.2, [west, cn, east, cs] = CHUTE;
@@ -41,8 +41,8 @@ export const RETAINING_WALLS: Wall[] = (() => {
     { from: [west - 6, cn], to: [west, cn], base: CHUTE_LEVEL, top: [bank(west - 6), bank(west)] },
     { from: [west, cn], to: [east + 0.3, cn], base: CHUTE_LEVEL, top: [bank(west), court] },
     { from: [east, cn - 0.3], to: [east, cs + 0.3], base: CHUTE_LEVEL, top: [court, court], rail: true },
-    { from: WALL_WEST[0], to: WALL_WEST[1], base: 4.79, top: [phillipLevel(85.6) + 0.25, phillipLevel(109.6) + 0.25], rail: true },
-    { from: [WALL_WEST[1][0] + 0.25, 109.6], to: [593.2, 109.6], base: 4.79, top: [plazaRamp(113, 599.2) + 0.25, plazaRamp(113, 593.2) + 0.25], rail: true },
+    { from: WALL_WEST[0], to: WALL_WEST[1], base: EAST_LEVEL, top: [phillipLevel(85.6) + 0.25, phillipLevel(109.6) + 0.25], rail: true },
+    { from: [WALL_WEST[1][0] + 0.25, 109.6], to: [593.2, 109.6], base: EAST_LEVEL, top: [plazaRamp(113, 599.2) + 0.25, plazaRamp(113, 593.2) + 0.25], rail: true },
   ];
 })();
 // Trees in the beds as [x, z, soil level].
@@ -61,6 +61,32 @@ export const PHILLIP_POLES: Vec2[] = [
 ];
 /** Poles on the north verge of University. */
 export const UNIVERSITY_POLES: Vec2[] = [[666.96, 164.5], [702.77, 164.6], [738.64, 165.5], [767.09, 166.1], [795.74, 166.7]];
+
+/** Concrete retaining walls with a cap, and a railing where people could step off the top. */
+export function addWalls(b: EastBuckets, terrain: Terrain, walls: Wall[]): Obstacle[] {
+  const obstacles: Obstacle[] = [];
+  // Each wall is thick enough to hide the step in the ground below it.
+  for (const { from, to, base, top, rail, thick = 0.6 } of walls) {
+    const p = site(...from), q = site(...to), length = Math.hypot(q[0] - p[0], q[1] - p[1]);
+    const ox = -(q[1] - p[1]) / length, oy = (q[0] - p[0]) / length;
+    const lift = terrain.parkingLift, [y0, y1] = top.map(h => h + lift), foot = base - 0.6;
+    const block = (half: number, lo: [number, number], hi: [number, number], c: THREE.Color): void => {
+      const at = (r: Vec2, h: number, s: number): [number, number, number] => [r[0] + s * half * ox, h, -(r[1] + s * half * oy)];
+      b.trim.quad(at(p, lo[0], -1), at(q, lo[1], -1), at(q, hi[1], -1), at(p, hi[0], -1), c);
+      b.trim.quad(at(q, lo[1], 1), at(p, lo[0], 1), at(p, hi[0], 1), at(q, hi[1], 1), c);
+      b.trim.quad(at(p, hi[0], -1), at(q, hi[1], -1), at(q, hi[1], 1), at(p, hi[0], 1), c);
+      b.trim.quad(at(p, lo[0], -1), at(p, lo[0], 1), at(q, lo[1], 1), at(q, lo[1], -1), c);
+      b.trim.quad(at(p, lo[0], 1), at(p, lo[0], -1), at(p, hi[0], -1), at(p, hi[0], 1), c);
+      b.trim.quad(at(q, lo[1], -1), at(q, lo[1], 1), at(q, hi[1], 1), at(q, hi[1], -1), c);
+    };
+    block(thick / 2, [foot, foot], [y0 - 0.12, y1 - 0.12], concrete);
+    block(thick / 2 + 0.04, [y0 - 0.12, y1 - 0.12], [y0, y1], stone);
+    if (rail) addRail(b, p, q, y0, y1, 1, smoke, 1.6, 0.03);
+    const half = thick / 2, corner = (r: Vec2, s: number): Vec2 => [r[0] + s * half * ox, r[1] + s * half * oy];
+    obstacles.push({ footprint: [corner(p, -1), corner(q, -1), corner(q, 1), corner(p, 1)], maxY: Math.max(y0, y1) + (rail ? 1 : 0) });
+  }
+  return obstacles;
+}
 
 export function buildA05Forecourt(b: EastBuckets, terrain: Terrain): Obstacle[] {
   const obstacles: Obstacle[] = [];
@@ -85,26 +111,7 @@ export function buildA05Forecourt(b: EastBuckets, terrain: Terrain): Obstacle[] 
   };
   for (const [x0, z0, x1, z1, y] of PLANTERS) bed((x0 + x1) / 2, (z0 + z1) / 2, x1 - x0, z1 - z0, y, y + 0.62, y === BLAIR_STREET);
   for (const args of TERRACE_BEDS) bed(...args);
-  // Each wall is thick enough to hide the step in the ground below it.
-  for (const { from, to, base, top, rail, thick = 0.6 } of RETAINING_WALLS) {
-    const p = site(...from), q = site(...to), length = Math.hypot(q[0] - p[0], q[1] - p[1]);
-    const ox = -(q[1] - p[1]) / length, oy = (q[0] - p[0]) / length;
-    const lift = terrain.parkingLift, [y0, y1] = top.map(h => h + lift), foot = base - 0.6;
-    const block = (half: number, lo: [number, number], hi: [number, number], c: THREE.Color): void => {
-      const at = (r: Vec2, h: number, s: number): [number, number, number] => [r[0] + s * half * ox, h, -(r[1] + s * half * oy)];
-      b.trim.quad(at(p, lo[0], -1), at(q, lo[1], -1), at(q, hi[1], -1), at(p, hi[0], -1), c);
-      b.trim.quad(at(q, lo[1], 1), at(p, lo[0], 1), at(p, hi[0], 1), at(q, hi[1], 1), c);
-      b.trim.quad(at(p, hi[0], -1), at(q, hi[1], -1), at(q, hi[1], 1), at(p, hi[0], 1), c);
-      b.trim.quad(at(p, lo[0], -1), at(p, lo[0], 1), at(q, lo[1], 1), at(q, lo[1], -1), c);
-      b.trim.quad(at(p, lo[0], 1), at(p, lo[0], -1), at(p, hi[0], -1), at(p, hi[0], 1), c);
-      b.trim.quad(at(q, lo[1], -1), at(q, lo[1], 1), at(q, hi[1], 1), at(q, hi[1], -1), c);
-    };
-    block(thick / 2, [foot, foot], [y0 - 0.12, y1 - 0.12], concrete);
-    block(thick / 2 + 0.04, [y0 - 0.12, y1 - 0.12], [y0, y1], stone);
-    if (rail) addRail(b, p, q, y0, y1, 1, smoke, 1.6, 0.03);
-    const half = thick / 2, corner = (r: Vec2, s: number): Vec2 => [r[0] + s * half * ox, r[1] + s * half * oy];
-    obstacles.push({ footprint: [corner(p, -1), corner(q, -1), corner(q, 1), corner(p, 1)], maxY: Math.max(y0, y1) + (rail ? 1 : 0) });
-  }
+  obstacles.push(...addWalls(b, terrain, RETAINING_WALLS));
   // Garage door at the end of the chute.
   {
     const p = site(CHUTE[2] - 0.32, (CHUTE[1] + CHUTE[3]) / 2), y = CHUTE_LEVEL + terrain.parkingLift;

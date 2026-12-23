@@ -1,6 +1,6 @@
 import type { Building, Path, Vec2, WorldData } from "@wc/shared";
 import {
-  LESTER_APRONS, LESTER_LINKS, LESTER_LOTS, LESTER_RINGS, LESTER_WIDTH, lesterPoint, REZ_LOTS, site, toSite, UNDERCROFTS, UNIVERSITY_BIKES, UNIVERSITY_LANE, UNIVERSITY_NODES, UNIVERSITY_WIDTH, WCRI_ROWS, wcriFootprint,
+  LESTER_APRONS, LESTER_LINKS, LESTER_LOTS, LESTER_RINGS, LESTER_WIDTH, lesterPoint, REZ_LOTS, site, toSite, UNDERCROFTS, UNIVERSITY_BIKES, UNIVERSITY_CROSSING, UNIVERSITY_LANE, UNIVERSITY_NODES, UNIVERSITY_WIDTH, WCRI_ROWS, wcriFootprint,
 } from "./a05Site";
 
 // Phillip–Lester South (A05) access, plazas and entrances.
@@ -94,7 +94,7 @@ const LOT_AISLES: [Vec2, Vec2][] = ([
 
 // Walkways connects exact vertices. Split the through sidewalk at each spur
 // without moving the kerb or changing any of the existing junction nodes.
-function joinSidewalk(path: Path, joins: Vec2[]): Path {
+export function joinSidewalk(path: Path, joins: Vec2[]): Path {
   const points: Vec2[] = [path.points[0]];
   for (let i = 1; i < path.points.length; i++) {
     const a = path.points[i - 1], b = path.points[i];
@@ -108,7 +108,7 @@ function joinSidewalk(path: Path, joins: Vec2[]): Path {
 }
 
 /** Centre of the west (-1) or east (1) Lester sidewalk at a site z. */
-function lesterWalk(paths: Path[], side: -1 | 1, z: number): Vec2 {
+export function lesterWalk(paths: Path[], side: -1 | 1, z: number): Vec2 {
   const road = toSite(...lesterPoint(z, 0))[0];
   for (const { kind, points } of paths) {
     if (kind !== "sidewalk") continue;
@@ -137,7 +137,7 @@ export function withA05Access(world: WorldData): WorldData {
 
   const mapped = UNIVERSITY_NODES.map(([x, z, fit]) => ({ from: site(x, z), to: site(x, fit) }));
   const fitted = (p: Vec2): Vec2 => mapped.find(({ from }) => same(p, from, 0.12))?.to ?? p;
-  const phillipEnd = site(611.7, 176.1), lesterEnd = site(819.4, 177.2);
+  const laneEast = site(622.6, 167.55), phillipEnd = site(611.7, 176.1), lesterEnd = site(819.4, 177.2);
 
   for (const source of world.paths) {
     const path = source.points.some(p => fitted(p) !== p) ? { ...source, points: source.points.map(fitted) } : source;
@@ -222,6 +222,26 @@ export function withA05Access(world: WorldData): WorldData {
         paths.push({ ...path, width: UNIVERSITY_WIDTH });
         continue;
       }
+      // Carry that width across Phillip, so the junction is one surface.
+      if (b && same(b, phillipEnd, 0.3)) {
+        const kerb = site(605.2, 176.15);
+        paths.push({ ...path, points: [...path.points.slice(0, -1), kerb] }, { ...path, width: UNIVERSITY_WIDTH, points: [kerb, b] });
+        continue;
+      }
+    }
+    // West of Phillip the north lane is a path of its own, and east of it a lane on the road.
+    if (path.name === "University Avenue West" && path.kind === "crossing" && a && b && same(a, laneEast, 0.3) && same(b, site(600, 165.4), 0.3)) {
+      paths.push({ ...path, kind: "cycleway", width: UNIVERSITY_LANE, points: [a, UNIVERSITY_CROSSING[0]] }, { ...path, points: [...UNIVERSITY_CROSSING, b] });
+      continue;
+    }
+    if (path.kind === "cycleway" && b && same(b, laneEast, 0.3)) {
+      paths.push({ ...path, width: UNIVERSITY_LANE });
+      continue;
+    }
+    // Only the sidewalk's concrete lies between the Phillip trail and the lane.
+    if (path.kind === "footway" && path.surface === "asphalt" && a && same(a, site(599, 163.1), 0.3)) {
+      paths.push({ ...path, surface: undefined });
+      continue;
     }
     if (path.name === "University Avenue West" && path.kind === "cycleway" && a && b) {
       const lane = Object.values(UNIVERSITY_BIKES).find(l => same(a, site(...l[0]), 0.3) && same(b, site(...l[l.length - 1]), 0.3));

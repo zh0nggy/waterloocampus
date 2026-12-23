@@ -1,7 +1,7 @@
 import { addPrism } from "./a05Shell";
 import * as THREE from "three";
 import type { Path, Vec2, WorldData } from "@wc/shared";
-import { a05Refuges, LESTER_BAYS, LESTER_HATCHES, LESTER_WIDTH, lesterPoint, phillipPoint, site, toSite, UNIVERSITY_BLOCKS, UNIVERSITY_LINES, type Refuge } from "../a05Site";
+import { a05Refuges, LANE_EDGE, LESTER_BAYS, LESTER_HATCHES, LESTER_WIDTH, lesterPoint, phillipPoint, site, toSite, UNIVERSITY_BLOCKS, UNIVERSITY_LINES, type Refuge } from "../a05Site";
 import type { Terrain } from "../terrain";
 import { addRail } from "./a05Homes";
 import { addCar, addDrapedStripe, type EastBuckets } from "./eastShared";
@@ -9,7 +9,7 @@ import { addCar, addDrapedStripe, type EastBuckets } from "./eastShared";
 // Street details around A05: turn arrows, trail markings and refuge islands
 // on Phillip, parking on Lester, and the forecourts in front of Rez-One.
 const white = new THREE.Color(0xf0efe9), yellow = new THREE.Color(0xe5c247);
-const green = new THREE.Color(0x79a064), concrete = new THREE.Color(0xc4c0b5);
+const green = new THREE.Color(0x3f8468), concrete = new THREE.Color(0xc4c0b5);
 const tactile = new THREE.Color(0x955440), post = new THREE.Color(0x4a4e50);
 
 // Turn lane arrows: [station, offset from the road centre, heading north?]
@@ -144,7 +144,8 @@ export function buildA05Streets(b: EastBuckets, world: WorldData, terrain: Terra
     (along, across) => centre(z + (north ? -along : along), off + (north ? across : -across));
 
   for (const [z, off, north] of TURN_ARROWS) turnArrow(line, heading(z, off, north, phillipPoint));
-  // Green left-turn bike box at the University signal.
+  // Green left-turn bike box, up to the stop line at the University signal.
+  line(phillipPoint(158.7, -6.1), phillipPoint(158.7, -0.45), 0.2, white);
   line(phillipPoint(144.6, -4.45), phillipPoint(158.5, -4.45), 0.7, green);
   for (const off of [-5.15, -3.75]) line(phillipPoint(144.6, off), phillipPoint(158.5, off), 0.055, white);
 
@@ -169,6 +170,7 @@ export function buildA05Streets(b: EastBuckets, world: WorldData, terrain: Terra
   for (const r of a05Refuges) refuge(b, r, terrain, line);
   lesterParking(b, terrain, line);
   universityLanes(b, terrain, line);
+  line(...LANE_EDGE, 0.08, new THREE.Color(0x96938b));
 
   // Both sides of the terrace stairs have a handrail.
   for (const { origin: [e, n], dir: [u, v], half, length, top, foot } of terrain.a05Steps?.flights.slice(0, 5) ?? []) {

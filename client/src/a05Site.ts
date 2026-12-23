@@ -147,7 +147,23 @@ export const FORECOURTS: Vec2[][] = [
   // Straight walks along the court side of Elora and Blair, wider at each lobby.
   [[645.4, 26.6], [651.2, 26.6], [651.6, 43.4], [655.2, 43.3], [655.2, 48.8], [651.8, 48.9], [652.2, 65.5], [646, 65.5]],
   [[645.3, -35.65], [649.3, -35.65], [649.8, -15.5], [654.4, -11], [655.3, -4.9], [656.2, 3.4], [645.6, 3.4]],
+  // Gap between the walks at the corner shops' front pier.
+  [[592.6, 153.1], [593.3, 152.9], [594.6, 152.9], [594.6, 156], [592.6, 156]],
+  // Their walk with one straight edge along the trail, and the narrow strip between University's sidewalk and bike lane.
+  [[595.7, 138.2], [598.1, 138.2], [598.1, 153], [594.4, 153], [594.4, 143.2], [595.7, 142.4]],
+  [[572, 163], [605.4, 162.5], [605.4, 164.3], [599, 164.2], [589, 164.7], [572, 165]],
 ].map(ring => ring.map(([x, z]) => site(x, z)));
+
+/** The Phillip trail widens to the back of the sidewalk. */
+export const TRAIL_MOUTH: Vec2[] = ([[599.7, 158.5], [597.6, 161.7], [602.6, 161.5], [602.6, 158.5]] as Vec2[]).map(([x, z]) => site(x, z));
+/** University's sidewalk at the foot of that trail, with a straight edge across its end. */
+export const TRAIL_END: Vec2[] = ([[597.6, 161.45], [605, 161.05], [605, 164.2], [597.6, 164.2]] as Vec2[]).map(([x, z]) => site(x, z));
+/** The south bike lane opens onto University here, without a kerb through the crosswalk. */
+export const LANE_MOUTH: Vec2[] = ([[600.2, 182], [605.4, 182], [605.4, 183.6], [600.2, 183.6]] as Vec2[]).map(([x, z]) => site(x, z));
+/** The road is as wide as that lane up to the drive opposite Phillip. */
+export const LANE_KERB: Vec2[] = ([[605.2, 184.5], [608.9, 184.5], [608.9, 185.34], [605.2, 185.34]] as Vec2[]).map(([x, z]) => site(x, z));
+/** Straight edge between University's north sidewalk and bike lane, up to Phillip. */
+export const LANE_EDGE: [Vec2, Vec2] = [site(572, 164.75), site(604.8, 163.855)];
 
 /** Raised beds on the parking islands behind Elora and Blair, by their centres. */
 export const ISLAND_BEDS: Vec2[] = [[660.7, -23.6], [679.98, -24.08], [663.78, 56.48], [682.23, 55.92]];
@@ -199,14 +215,18 @@ export const LESTER_HATCHES: [number, number][] = [
 // along both curbs, behind a white line with precast blocks and posts.
 export const UNIVERSITY_WIDTH = 18.2;
 export const UNIVERSITY_LANE = 1.2;
+/** Where the north lane reaches Phillip's two kerbs. */
+export const UNIVERSITY_CROSSING: [Vec2, Vec2] = [site(617.2, 167.58), site(605.2, 165.24)];
 /** Mapped centreline nodes [x, z] and their surveyed z. */
 export const UNIVERSITY_NODES: [number, number, number][] = [
+  // East of Phillip the bike lane on the north side is on the road.
+  [623.4, 165.3, 167.55], [622.6, 165.2, 167.55],
   [653, 175.7, 175.4], [677.2, 175.6, 175.45], [692, 175.5, 175.5], [704.4, 175.5, 175.6],
   [715.2, 175.6, 175.8], [743.8, 175.8, 176.25], [777.9, 176.3, 176.7], [792.6, 176.8, 176.8],
 ];
 /** Bike lane centres between their two junctions. */
 export const UNIVERSITY_BIKES = {
-  north: [[806.8, 169.1], [790, 169], [761.6, 168.5], [739.4, 168.05], [714, 167.55], [691.9, 167.15], [660, 167], [638, 166.95], [624.6, 166.9], [623.4, 165.3]],
+  north: [[806.8, 169.1], [790, 169], [761.6, 168.5], [739.4, 168.05], [714, 167.55], [691.9, 167.15], [660, 167.1], [638, 167.3], [623.4, 167.55]],
   south: [[623.2, 183.7], [642, 183.9], [677.2, 183.95], [703.4, 184], [745.1, 184.2], [778.4, 184.4], [800, 184.4], [811.8, 183.8]],
 } as Record<"north" | "south", Vec2[]>;
 export const UNIVERSITY_LINES: { yellow?: boolean; dash?: [number, number]; line: Vec2[] }[] = [
@@ -215,7 +235,7 @@ export const UNIVERSITY_LINES: { yellow?: boolean; dash?: [number, number]; line
   { dash: [3.4, 6.9], line: [[627.9, 170.2], [696.9, 170.44], [716.6, 170.74], [743.2, 171.54], [771.9, 172.57], [801.4, 173.27]] },
   { dash: [3.4, 6.9], line: [[626.2, 179.8], [670.4, 180], [713.5, 180.14], [790.2, 180.23]] },
   { dash: [3.28, 5.44], line: [[665.9, 176.8], [725.6, 176.65], [790.1, 176.72]] },
-  { dash: [1.45, 2.75], line: [[632.1, 167.6], [675.2, 167.65], [696.2, 167.82]] },
+  { dash: [1.45, 2.75], line: [[627.9, 167.75], [632.1, 167.6], [675.2, 167.65], [696.2, 167.82]] },
   { line: [[696.2, 167.82], [714.1, 168.26], [739.4, 168.86], [761.6, 169.37], [778.4, 169.83], [803.6, 170.06]] },
   { line: [[624.7, 183.33], [642.2, 183.33]] },
   { dash: [1.21, 2.08], line: [[642.2, 183.33], [674.5, 183.41]] },
@@ -253,7 +273,7 @@ export const a05Refuges: Refuge[] = ([[595.5, -299.2, 5.3, 0.03], [598.6, -208.4
     return { half, opening, nose, at, rings: [-1, 1].map(side => outline.map(([s, w]) => at(side * s, w))) };
   });
 
-interface FlightSpec {
+export interface FlightSpec {
   /** Centre of the landing's outer edge, and the direction of descent. */
   x: number; z: number; dx: number; dz: number;
   width: number; landing: number; top: number;
@@ -322,6 +342,8 @@ const flightSpecs = (): FlightSpec[] => [
   { x: 728, z: -102.9 + 1.7, dx: -1, dz: 0, width: 1.9, landing: 0.1, top: CLAYFIELD_DECK },
   { x: 728, z: -84.2 - 1.7, dx: -1, dz: 0, width: 1.9, landing: 0.1, top: CLAYFIELD_DECK },
   ...wcriDoors,
+  // Between the plaza's service lane and the campus walk behind the shops.
+  { x: 479.2, z: 33.62, dx: -1, dz: 0.036, width: 1.7, landing: 2.2, top: 4.955 },
   ...a05Entries.filter(entry => entry.rise).map(({ id, door, sidewalk, width, rise }): FlightSpec => {
     // The porch at 245 runs along the front with steps at its south end.
     if (id === "w204014211") return { x: 800.1, z: 125.1, dx: 0, dz: 1, width: 1.6, landing: 7.2, top: rise!, door };
@@ -340,8 +362,8 @@ const RISER = 0.178, TREAD = 0.38;
 /** Outdoor steps shared by the pavement mesh, railings and walking height. */
 export class SiteSteps {
   readonly flights: Flight[];
-  constructor(private ground: (e: number, n: number) => number) {
-    this.flights = flightSpecs().map(f => {
+  constructor(private ground: (e: number, n: number) => number, beside: FlightSpec[] = []) {
+    this.flights = [...flightSpecs(), ...beside].map(f => {
       const origin = site(f.x, f.z);
       const [e, n] = site(f.x + f.dx, f.z + f.dz);
       const len = Math.hypot(e - origin[0], n - origin[1]);
@@ -376,7 +398,8 @@ export class SiteSteps {
       const [x, y] = r.at(0, 0);
       if (Math.hypot(e - x, n - y) < r.nose && r.rings.some(ring => pointInRing(e, n, ring))) return this.ground(e, n) + 0.15;
     }
-    if (e < 430 || e > 705 || n < 290 || n > 510) return;
+    const columbia = n > 640 && e > 0 && e < 580;
+    if (!columbia && (e < 340 || e > 705 || n < 236 || n > 790 || n < 510 && e < 430 && (e > 375 || n > 248))) return;
     for (const { origin: [x, y], dir: [u, v], half, steps } of this.flights) {
       const dx = e - x, dy = n - y;
       if (Math.abs(dy * u - dx * v) > half) continue;

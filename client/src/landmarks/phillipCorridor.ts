@@ -1,3 +1,10 @@
+import { buildIcon, buildSociety } from "./a06Towers";
+import { A06_HOMES } from "../a06Homes";
+import { inA04 } from "../a04Site";
+import { A06_LOTS, ICON_LOT, SOCIETY_LOT } from "../a06Site";
+import { buildA06Homes } from "./a06Buildings";
+import { buildA06Station } from "./a06Station";
+import { buildA06Grounds, inA06Planting, onA06Garden } from "./a06Grounds";
 import type { Obstacle } from "../collision";
 import * as THREE from "three";
 import type { Building, ParkingLot, Vec2, WorldData } from "@wc/shared";
@@ -14,25 +21,21 @@ import {
 } from "./a05Buildings";
 import { buildClayfieldShelters, buildLesterHome, buildWcriRow, isLesterHome } from "./a05Homes";
 import { buildPlaza, PLAZA_UNITS } from "./a05Plaza";
+import { buildRearLane } from "./a02Lane";
 import { buildA05Forecourt } from "./a05Forecourt";
 import { buildA05Streets } from "./a05Street";
 import { LESTER_LOTS } from "../a05Site";
 import { A05_MARKED_LOTS, buildA05Lots } from "./a05Lots";
 import { buildRezOneTower } from "./a05Towers";
 import {
-  addWallBox,
   buildDistrictEntrances,
   buildDistrictGrass,
   buildEastParkingLots,
-  buildGasStationCanopy,
   buildRoadLampposts,
   buildStyledBuilding,
   buildSurveyedTrees,
-  ensureCCW,
   finalizeEastBuckets,
   makeEastBuckets,
-  ringTerrainRange,
-  type EastBuckets,
   type SurveyedTree,
 } from "./eastShared";
 
@@ -54,7 +57,7 @@ const PHILLIP_BLDG_IDS = new Set<string>([
 const PHILLIP_PARKING_IDS = new Set<string>([
   "w219954673", "w267330447", "w267330457", "w267330463", "w362663477", "w362663478",
   "w362663479", "w406327161", "w406327162", "w406327163", "w421343244", "w466403499",
-  "w556551467", "w556551470", "w627460651", "w627460656", "w627460657", "w767464773",
+  "w556551467", "w556551470", ICON_LOT, SOCIETY_LOT, "w627460656", "w627460657", "w767464773",
   "w1206523415", "w1282470747", "w1282470749", "w1282470750", "w1282470751", "w1282470752",
   "w1455699343", "w1455699344",
 ]);
@@ -64,10 +67,6 @@ const REZONE_TOWERS = new Set<string>([
   "w718222610", // Fergus House
   "w760268547", // Hespeler House
   "w1061535234", // Elora House
-]);
-
-const WCRI_BRICK_BLOCKS = new Set<string>([
-  "w43250648", "w43250649", "w742358011", "w742358012", // A1-A4
 ]);
 
 const WCRI_STUCCO_BLOCKS = new Set<string>([
@@ -117,60 +116,6 @@ const PHILLIP_TREES: SurveyedTree[] = [
   { e: 575.0, n: 562.0, kind: "young", h: 6.2, note: "SQAaa8bKpKPFu0u158hpsw 2025-05" },
 ];
 
-/** Icon (w553423731) — 4-storey charcoal brick & glass podium + twin 25-storey off-white vertical pier & dark glass towers. */
-function buildIcon(b: Building, buckets: EastBuckets, terrain: Terrain): void {
-  const parts = b.parts && b.parts.length > 0 ? b.parts : [{ footprint: b.footprint, height: b.height, minHeight: b.minHeight }];
-  const pierCol = new THREE.Color(0xdfdcd2);
-  for (const part of parts) {
-    const h = part.height ?? b.height ?? 16;
-    const minH = part.minHeight ?? 0;
-    const isTower = h > 30;
-    if (isTower) {
-      buildStyledBuilding(part.footprint, [], {
-        wallBucket: "panel",
-        wallColor: 0x353b42,
-        accentColor: 0xdfdcd2,
-        trimColor: 0xdfdcd2,
-        glassColor: 0x2f4050,
-        roofColor: 0x5c6066,
-        floors: Math.max(12, Math.round((h - minH) / 3.2)),
-        height: h - minH,
-        windowStyle: "curtain",
-        penthouse: true,
-      }, buckets, terrain, minH);
-      // Icon's signature vertical off-white precast concrete piers running full height of both towers
-      const ccw = ensureCCW(part.footprint);
-      const { maxY } = ringTerrainRange(ccw, terrain);
-      const y0 = maxY + 0.04 + Math.max(minH, 16);
-      const y1 = maxY + 0.04 + h;
-      for (let i = 0; i < ccw.length; i++) {
-        const a = ccw[i], ptB = ccw[(i + 1) % ccw.length];
-        const dx = ptB[0] - a[0], dy = ptB[1] - a[1];
-        const len = Math.hypot(dx, dy);
-        if (len < 6) continue;
-        const nx = dy / len, ny = -dx / len;
-        const nPiers = Math.max(2, Math.floor(len / 4.2));
-        for (let k = 0; k <= nPiers; k++) {
-          const t = k / nPiers;
-          addWallBox(buckets.panel, a[0] + dx * t + nx * 0.22, a[1] + dy * t + ny * 0.22, nx, ny, y0, y1, 0.82, 0.44, pierCol);
-        }
-      }
-    } else {
-      buildStyledBuilding(part.footprint, [], {
-        wallBucket: "brick",
-        wallColor: 0x35383c, // Dark charcoal brick podium
-        accentColor: 0xe6e4de, // Crisp white retail canopy band
-        trimColor: 0xe2e0da,
-        glassColor: 0x344858,
-        roofColor: 0x62666c,
-        floors: Math.max(2, Math.round((h - minH) / 3.6)),
-        height: Math.max(12, h - minH),
-        windowStyle: "retail",
-      }, buckets, terrain, minH);
-    }
-  }
-}
-
 export interface PhillipCorridorResult {
   obstacles: Obstacle[];
   group: THREE.Group;
@@ -188,7 +133,7 @@ export function buildPhillipCorridorLandmarks(
   const group = new THREE.Group();
   group.name = "phillip-corridor-landmarks";
   const handledIds = new Set<string>(PHILLIP_BLDG_IDS);
-  const handledParkingIds = new Set<string>([...PHILLIP_PARKING_IDS, ...Object.keys(LESTER_LOTS)]);
+  const handledParkingIds = new Set<string>([...PHILLIP_PARKING_IDS, ...Object.keys(LESTER_LOTS), ...Object.keys(A06_LOTS)]);
   const buckets = makeEastBuckets();
   const firstEntryPad = pavement.concretePads.length;
 
@@ -202,29 +147,13 @@ export function buildPhillipCorridorLandmarks(
   for (const b of world.buildings) {
     if (!handledIds.has(b.id)) continue;
     if (buildA01Frontage(b, buckets, terrain)) continue;
+    if (b.id === "w553423731" || b.id === "w957225261") {
+      const build = b.id === "w553423731" ? buildIcon : buildSociety;
+      obstacles.push(...build(buckets, pavement, terrain));
+      continue;
+    }
+    if (b.id in A06_HOMES) continue;
     districtBuildings.push(b);
-
-    if (b.id === "w553423731") {
-      buildIcon(b, buckets, terrain);
-      continue;
-    }
-
-    if (b.id === "w957225261") {
-      // Society 145 — 23-storey dark charcoal brick & black-mullion glass tower (OSM had 10 m)
-      buildStyledBuilding(b.footprint, b.holes ?? [], {
-        wallBucket: "brick",
-        wallColor: 0x42464c,
-        accentColor: 0x222528,
-        trimColor: 0x26292e,
-        glassColor: 0x303c48,
-        roofColor: 0x585c62,
-        floors: 23,
-        height: 74.0,
-        windowStyle: "curtain",
-        penthouse: true,
-      }, buckets, terrain);
-      continue;
-    }
 
     if (REZONE_TOWERS.has(b.id)) {
       buildRezOneTower(b, buckets, terrain);
@@ -249,61 +178,7 @@ export function buildPhillipCorridorLandmarks(
       continue;
     }
 
-    if (b.id === "w718222524") {
-      // WCRI Fenwick — 10-storey modern light-gray & charcoal apartment tower
-      buildStyledBuilding(b.footprint, b.holes ?? [], {
-        wallBucket: "panel",
-        wallColor: 0xc2c4c0,
-        accentColor: 0x4a4e54,
-        trimColor: 0x50545a,
-        glassColor: 0x384a58,
-        roofColor: 0x6a6e74,
-        floors: 10,
-        height: 35.0,
-        windowStyle: "punched",
-        balconies: true,
-        penthouse: true,
-      }, buckets, terrain);
-      continue;
-    }
-
-    if (b.id === "w143670688") {
-      // Esso Gas Station open fuel canopy at SE corner of Columbia St W & Phillip St (pano wUO9Jfw0iGjfxg5sDJgb6A 2025-05)
-      buildGasStationCanopy(b.footprint, buckets, terrain, "esso");
-      continue;
-    }
-
-    if (b.id === "w143670689") {
-      // Tim Hortons / Esso retail building (1-storey warm cream/tan brick with dark brown cornice & red accent)
-      buildStyledBuilding(b.footprint, b.holes ?? [], {
-        wallBucket: "brick",
-        wallColor: 0xb69c84,
-        accentColor: 0x8e2824,
-        trimColor: 0x4c3a30,
-        glassColor: 0x384b5c,
-        roofColor: 0x6a6c70,
-        floors: 1,
-        height: 4.8,
-        windowStyle: "retail",
-      }, buckets, terrain);
-      continue;
-    }
-
-    if (WCRI_BRICK_BLOCKS.has(b.id)) {
-      // WCRI A1-A4 — 3-4 storey dusty terracotta-red & off-white vertical siding + dark teal gabled awnings (Hanzpo View 4!)
-      buildStyledBuilding(b.footprint, b.holes ?? [], {
-        wallBucket: "siding",
-        wallColor: 0xb6604e,
-        accentColor: 0xeeeae0,
-        trimColor: 0x265a52,
-        glassColor: 0x5c7c94,
-        roofColor: 0x5c5854,
-        floors: 4,
-        height: 14.0,
-        windowStyle: "residential",
-      }, buckets, terrain);
-      continue;
-    }
+    if (b.id === "w143670688") continue; // the fuel canopy, built with its yard
 
     if (WCRI_STUCCO_BLOCKS.has(b.id)) {
       obstacles.push(...buildWcriRow(b, buckets, terrain));
@@ -314,22 +189,6 @@ export function buildPhillipCorridorLandmarks(
 
     if (isLesterHome(b.id)) {
       buildLesterHome(b, buckets, terrain);
-      continue;
-    }
-
-    if (b.id === "w421349146") {
-      // 301 Lester: four brick storeys on the A01 side of the boundary.
-      buildStyledBuilding(b.footprint, b.holes ?? [], {
-        wallBucket: "brick",
-        wallColor: 0xa85642,
-        trimColor: 0xeeeae0,
-        glassColor: 0x6c8ea6,
-        roofColor: 0x585c60,
-        floors: 4,
-        height: 13.6,
-        windowStyle: "residential",
-        balconies: true,
-      }, buckets, terrain);
       continue;
     }
 
@@ -381,6 +240,7 @@ export function buildPhillipCorridorLandmarks(
     }
   }
 
+  obstacles.push(...buildA06Station(buckets, terrain), ...buildA06Homes(buckets, terrain), ...buildA06Grounds(buckets, pavement, terrain));
   // Rez-One full-size fenced basketball court (REZBB), WCRI courtyard boardwalk/lamps, and A05 green-space streetscape
   obstacles.push(...buildRezOneCourtyard(buckets, terrain, group));
   buildWcriCourtyard(buckets, terrain);
@@ -388,21 +248,21 @@ export function buildPhillipCorridorLandmarks(
   buildPlaza(districtBuildings, buckets, terrain, pavement);
   // Join the foot of each apartment stair to the nearest walk or drive.
   for (const { origin: [e, n], dir: [u, v], half, length } of terrain.a05Steps?.flights.slice(5) ?? []) {
-    if (e < 560 && n > 380) entrancePad(pavement, e + length * u, n + length * v, u, v, half);
+    if (e < 560 && n > 380 && !inA04(e, n)) entrancePad(pavement, e + length * u, n + length * v, u, v, half);
   }
   buildA05Streetscape(buckets, pavement, terrain);
   buildA05Streets(buckets, world, terrain);
-  obstacles.push(...buildA05Forecourt(buckets, terrain));
+  obstacles.push(...buildA05Forecourt(buckets, terrain), ...buildRearLane(buckets, terrain));
 
-  // Verified OSM entrances & walkway-terminating doorways (skip open Esso canopy)
+  // Verified OSM entrances & walkway-terminating doorways (skip the open fuel canopy)
   buildDistrictEntrances(districtBuildings.filter(b =>
     b.id !== "w143670688" && !isLesterHome(b.id) && !REZONE_TOWERS.has(b.id) &&
     !WCRI_STUCCO_BLOCKS.has(b.id) && !PLAZA_UNITS.has(b.id)), world, buckets, terrain, neighborRings);
 
   // Reserve the full width of the new approaches in the parking rows.
   const pcLots = parking.filter((l) => handledParkingIds.has(l.id));
-  buildEastParkingLots(pcLots, buckets, pavement, terrain, nearBuildings, 620307, 0.72,
-    pavement.concretePads.slice(firstEntryPad), A05_MARKED_LOTS);
+  buildEastParkingLots(pcLots, buckets, pavement, terrain, nearBuildings, 620307,
+    pavement.concretePads.slice(firstEntryPad), new Set([...A05_MARKED_LOTS, ...Object.keys(A06_LOTS), ICON_LOT, SOCIETY_LOT]));
   obstacles.push(...buildA05Lots(buckets, pavement, terrain, nearBuildings));
 
   // Lampposts along Phillip St east verge, Lester St, and University Ave W
@@ -414,7 +274,7 @@ export function buildPhillipCorridorLandmarks(
   buildRoadLampposts(lampSpots, buckets, world.paths, pavement, terrain, nearBuildings, PC_MIN_E, PC_MAX_E, PC_MIN_N, PC_MAX_N);
 
   // Surveyed Street View trees
-  buildSurveyedTrees(PHILLIP_TREES.filter(({ e, n }) => !onWcriBoardwalk(e, n) && !onRezOneCourt(e, n)), buckets, pavement, terrain, nearBuildings, pcLots, 52100);
+  buildSurveyedTrees(PHILLIP_TREES.filter(({ e, n }) => !onWcriBoardwalk(e, n) && !onRezOneCourt(e, n) && !inA06Planting(e, n)), buckets, pavement, terrain, nearBuildings, pcLots, 52100);
 
   finalizeEastBuckets(buckets, group, "phillip-corridor", maxAnisotropy);
 
@@ -424,7 +284,7 @@ export function buildPhillipCorridorLandmarks(
     1.15, 822341, world, nearBuildings, pcLots, pavement, terrain,
     (e, n) => {
       if (onA01Approach(e, n)) return true;
-      if (onRezOneCourt(e, n)) return true;
+      if (onRezOneCourt(e, n) || onA06Garden(e, n)) return true;
       if (onWcriBoardwalk(e, n)) return true;
       // Stay east of Phillip St west verge (don't overlap East Campus / Plaza / Engineering)
       if (e < 410 - (n - 305) * 0.42) return true;

@@ -17,6 +17,7 @@ import { isInColumbiaNorth } from "./columbiaNorth";
 import { isInRingRoadCore } from "./ringRoadCore";
 import { isInWestmountSouth } from "./westmountSouth";
 import { isInWestResidences } from "./westResidences";
+import { site } from "../a05Site";
 
 /**
  * Built-areas Streetscape & Transit Furniture across ALL 9 currently built districts:
@@ -26,9 +27,9 @@ import { isInWestResidences } from "./westResidences";
  * Ground-truthed against Google Maps Satellite, Roadmap, and May-July 2025 Street View:
  *   - Full roadside Waterloo streetlights (arterial 9.2 m cobra-head & collector/local 7.6 m davit poles)
  *   - Signalized Ontario intersections (galvanized cantilever mast arms, iconic yellow 3-aspect
- *     signal housings, pedestrian walk/don't-walk heads, green Waterloo overhead street-name signs)
- *   - Unsignalized / local intersections (red octagonal STOP signs + crossed green street-name blades)
- *   - Corridor regulatory & warning signs (Ontario MAXIMUM 50 speed limit + yellow trail crossing signs)
+ *     signal housings, pedestrian walk/don't-walk heads)
+ *   - Unsignalized / local intersections (red octagonal STOP signs)
+ *   - Corridor regulatory & warning signs (speed limit numbers + yellow trail crossing signs). No other sign carries words
  *   - All 18 Google-Maps-Roadmap-verified roadside GRT bus stops (blue/white GRT bus stop blades,
  *     concrete curb aprons, and Waterloo barrel-vaulted glass-and-aluminum shelters where confirmed)
  *   - Both ION LRT stations inside the built corridor (University of Waterloo Station &
@@ -132,10 +133,13 @@ interface SignalizedIntersectionSpec {
   dirA: Vec2; // Unit vector along street A
   dirB: Vec2; // Unit vector along street B
   note: string;
+  /** Posts set by hand, by their corner in the list below. */
+  posts?: Record<number, Vec2>;
 }
 
 const SIGNALIZED_INTERSECTIONS: SignalizedIntersectionSpec[] = [
-  { e: 544.0, n: 170.7, streetA: "UNIVERSITY AVE W", streetB: "PHILLIP ST", dirA: [0.89, 0.45], dirB: [-0.46, 0.89], note: "3ytcvmyJTvciRqCA-9X-Rw 2025-05" },
+  { e: 544.0, n: 170.7, streetA: "UNIVERSITY AVE W", streetB: "PHILLIP ST", dirA: [0.89, 0.45], dirB: [-0.46, 0.89], note: "3ytcvmyJTvciRqCA-9X-Rw 2025-05",
+    posts: { 0: site(620.2, 165), 2: site(602.9, 168.2) } }, // on the verges beside the bike lane
   { e: 726.0, n: 264.0, streetA: "UNIVERSITY AVE W", streetB: "LESTER ST", dirA: [0.89, 0.45], dirB: [-0.46, 0.89], note: "HdqIliVltos95gsBW3kPpQ 2025-05" },
   { e: 822.9, n: 308.3, streetA: "UNIVERSITY AVE W", streetB: "SUNVIEW ST", dirA: [0.89, 0.45], dirB: [-0.46, 0.89], note: "Google Maps + Street View 2025-05" },
   { e: 914.9, n: 358.3, streetA: "UNIVERSITY AVE W", streetB: "ALBERT ST", dirA: [0.89, 0.45], dirB: [-0.46, 0.89], note: "Google Maps 2026" },
@@ -259,23 +263,7 @@ function makeCanvasTex(key: string, w: number, h: number, draw: (ctx: CanvasRend
   return tex;
 }
 
-/** Iconic Region of Waterloo / City of Waterloo green street-name sign with white border & text. */
-function streetNameTexture(label: string): THREE.CanvasTexture {
-  return makeCanvasTex(`st:${label}`, 512, 128, (ctx) => {
-    ctx.fillStyle = "#166838";
-    ctx.fillRect(0, 0, 512, 128);
-    ctx.strokeStyle = "#f4f6f4";
-    ctx.lineWidth = 7;
-    ctx.strokeRect(8, 8, 496, 112);
-    ctx.fillStyle = "#ffffff";
-    ctx.font = label.length > 16 ? "bold 40px sans-serif" : "bold 50px sans-serif";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText(label, 256, 66);
-  });
-}
-
-/** Standard Ontario red octagonal STOP sign texture. */
+/** Red octagonal STOP sign with a white border, the only lettered sign on campus. */
 function stopSignTexture(): THREE.CanvasTexture {
   return makeCanvasTex("sign:STOP", 256, 256, (ctx) => {
     ctx.clearRect(0, 0, 256, 256);
@@ -304,7 +292,7 @@ function stopSignTexture(): THREE.CanvasTexture {
   });
 }
 
-/** Ontario MAXIMUM 50 speed limit regulatory sign (verified in Street View HdqIliVltos95gsBW3kPpQ). */
+/** Speed limit sign with its number alone (verified in Street View HdqIliVltos95gsBW3kPpQ). */
 function speedLimitTexture(limit = "50"): THREE.CanvasTexture {
   return makeCanvasTex(`sign:MAX${limit}`, 192, 256, (ctx) => {
     ctx.fillStyle = "#f4f5f6";
@@ -313,14 +301,10 @@ function speedLimitTexture(limit = "50"): THREE.CanvasTexture {
     ctx.lineWidth = 8;
     ctx.strokeRect(10, 10, 172, 236);
     ctx.fillStyle = "#181a1c";
-    ctx.font = "bold 28px sans-serif";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText("MAXIMUM", 96, 56);
-    ctx.font = "bold 96px sans-serif";
-    ctx.fillText(limit, 96, 148);
-    ctx.font = "bold 22px sans-serif";
-    ctx.fillText("km/h", 96, 214);
+    ctx.font = "bold 120px sans-serif";
+    ctx.fillText(limit, 96, 134);
   });
 }
 
@@ -348,8 +332,8 @@ function crossingWarnTexture(): THREE.CanvasTexture {
 }
 
 /** Grand River Transit (GRT) royal-blue & white bus stop blade (verified in 7v5dOujajZwuMY6rhmMw3A 2025-05). */
-function grtBusStopTexture(routes: string, stopId: string): THREE.CanvasTexture {
-  return makeCanvasTex(`grt:${stopId}`, 192, 384, (ctx) => {
+function grtBusStopTexture(): THREE.CanvasTexture {
+  return makeCanvasTex("sign:BUS", 192, 384, (ctx) => {
     ctx.fillStyle = "#f4f6f8";
     ctx.fillRect(0, 0, 192, 384);
     // Top royal-blue GRT header with bus silhouette
@@ -361,51 +345,27 @@ function grtBusStopTexture(routes: string, stopId: string): THREE.CanvasTexture 
     ctx.fillRect(66, 32, 60, 28);
     ctx.fillStyle = "#ffffff";
     ctx.beginPath(); ctx.arc(72, 92, 7, 0, Math.PI * 2); ctx.arc(120, 92, 7, 0, Math.PI * 2); ctx.fill();
-    // Middle white panel with route numbers
-    ctx.fillStyle = "#142230";
-    ctx.font = "bold 34px sans-serif";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    const parts = routes.split(" ");
-    if (parts.length <= 2) {
-      ctx.fillText(routes, 96, 186);
-    } else {
-      ctx.fillText(parts.slice(0, 2).join("  "), 96, 168);
-      ctx.fillText(parts.slice(2).join("  "), 96, 214);
-    }
-    ctx.font = "bold 20px sans-serif";
-    ctx.fillStyle = "#485460";
-    ctx.fillText(`STOP ${stopId}`, 96, 268);
     // Bottom royal-blue GRT stripe
     ctx.fillStyle = "#005daa";
     ctx.fillRect(0, 304, 192, 80);
-    ctx.fillStyle = "#ffffff";
-    ctx.font = "bold 36px sans-serif";
-    ctx.fillText("GRT", 96, 346);
   });
 }
 
-/** ION Light Rail station header pylon sign (dark charcoal + ION blue accent + station name). */
-function ionStationTexture(label: string): THREE.CanvasTexture {
-  return makeCanvasTex(`ion:${label}`, 512, 192, (ctx) => {
+/** ION Light Rail station header pylon sign (dark charcoal with an ION blue band). */
+function ionStationTexture(): THREE.CanvasTexture {
+  return makeCanvasTex("sign:ION", 512, 192, (ctx) => {
     ctx.fillStyle = "#262b30";
     ctx.fillRect(0, 0, 512, 192);
     ctx.fillStyle = "#0078c8";
     ctx.fillRect(0, 0, 512, 54);
-    ctx.fillStyle = "#ffffff";
-    ctx.font = "bold 34px sans-serif";
-    ctx.textAlign = "left";
-    ctx.textBaseline = "middle";
-    ctx.fillText("ION  301", 24, 28);
-    ctx.font = "bold 38px sans-serif";
-    ctx.textAlign = "center";
-    ctx.fillText(label, 256, 126);
   });
 }
 
 // ---------- Sign Plate Helper (Proper Non-Mirrored Two-Sided Sign Plates) ----------
 
 const backPlateMat = new THREE.MeshLambertMaterial({ color: 0x9aa0a6, side: THREE.FrontSide });
+const signMatCache = new Map<string, THREE.MeshLambertMaterial>();
+const signGeoCache = new Map<string, THREE.PlaneGeometry>();
 
 function addSignPlate(
   group: THREE.Group,
@@ -422,14 +382,24 @@ function addSignPlate(
 ): void {
   const fl = Math.hypot(faceE, faceN) || 1;
   const nx = faceE / fl, nn = faceN / fl;
-  const mat = new THREE.MeshLambertMaterial({
-    map: tex,
-    side: THREE.FrontSide,
-    transparent,
-    alphaTest: transparent ? 0.45 : 0,
-  });
+  const matKey = `${tex.uuid}:${transparent ? 1 : 0}`;
+  let mat = signMatCache.get(matKey);
+  if (!mat) {
+    mat = new THREE.MeshLambertMaterial({
+      map: tex,
+      side: THREE.FrontSide,
+      transparent,
+      alphaTest: transparent ? 0.45 : 0,
+    });
+    signMatCache.set(matKey, mat);
+  }
   const rotY = Math.atan2(nx, -nn);
-  const geo = new THREE.PlaneGeometry(w, h);
+  const geoKey = `${w}:${h}`;
+  let geo = signGeoCache.get(geoKey);
+  if (!geo) {
+    geo = new THREE.PlaneGeometry(w, h);
+    signGeoCache.set(geoKey, geo);
+  }
 
   // Front face (+normal)
   const front = new THREE.Mesh(geo, mat);
@@ -530,7 +500,6 @@ function addTrafficSignalPole(
   armDirN: number,
   faceDirE: number,
   faceDirN: number,
-  streetLabel: string,
   armLen = 7.4,
 ): void {
   const steelCol = new THREE.Color(0x9ea4aa);
@@ -571,12 +540,6 @@ function addTrafficSignalPole(
   const pedE = e + armDirE * 0.26, pedN = n + armDirN * 0.26;
   buckets.trim.box(pedE, y + 2.85, -pedN, 0.32, 0.44, 0.32, armYaw, darkCol);
   buckets.glow.box(pedE + armDirE * 0.16, y + 2.85, -(pedN + armDirN * 0.16), 0.03, 0.24, 0.22, armYaw, new THREE.Color(0xf4f6f8));
-
-  // Green Waterloo overhead street-name sign mounted right on the mast arm
-  const signE = e + armDirE * (armLen * 0.68);
-  const signN = n + armDirN * (armLen * 0.68);
-  const signW = Math.min(2.6, Math.max(1.55, streetLabel.length * 0.125));
-  addSignPlate(signGroup, signE, y + 6.52, signN, signW, 0.44, faceDirE, faceDirN, streetNameTexture(streetLabel));
 }
 
 // ---------- GRT Bus Stop (Blue/White Pole + Concrete Pad + Optional Barrel-Vaulted Glass Shelter) ----------
@@ -622,7 +585,7 @@ function addGrtBusStop(
     0.68,
     roadDirE,
     roadDirN,
-    grtBusStopTexture(spec.routes, spec.id),
+    grtBusStopTexture(),
   );
 
   if (!spec.shelter) return;
@@ -765,11 +728,11 @@ function buildIonLrtStation(
   const pyE = spec.startE + dx * 0.13, pyN = spec.startN + dn * 0.13;
   const pyY = terrain.heightAt(pyE, pyN) + platH;
   buckets.trim.box(pyE, pyY + 1.85, -pyN, 0.36, 3.7, 1.25, yaw, pylonCol);
-  addSignPlate(signGroup, pyE + ux * 0.20, pyY + 3.05, pyN + un * 0.20, 1.22, 0.46, ux, un, ionStationTexture(spec.shortLabel));
-  addSignPlate(signGroup, pyE - ux * 0.20, pyY + 3.05, pyN - un * 0.20, 1.22, 0.46, -ux, -un, ionStationTexture(spec.shortLabel));
+  addSignPlate(signGroup, pyE + ux * 0.20, pyY + 3.05, pyN + un * 0.20, 1.22, 0.46, ux, un, ionStationTexture());
+  addSignPlate(signGroup, pyE - ux * 0.20, pyY + 3.05, pyN - un * 0.20, 1.22, 0.46, -ux, -un, ionStationTexture());
   // Overhead station name sign mounted on both sides of the canopy fascia
-  addSignPlate(signGroup, ce + vx * (spec.width * 0.41), cy + roofH, cn + vn * (spec.width * 0.41), 3.6, 0.68, vx, vn, ionStationTexture(spec.shortLabel));
-  addSignPlate(signGroup, ce - vx * (spec.width * 0.41), cy + roofH, cn - vn * (spec.width * 0.41), 3.6, 0.68, -vx, -vn, ionStationTexture(spec.shortLabel));
+  addSignPlate(signGroup, ce + vx * (spec.width * 0.41), cy + roofH, cn + vn * (spec.width * 0.41), 3.6, 0.68, vx, vn, ionStationTexture());
+  addSignPlate(signGroup, ce - vx * (spec.width * 0.41), cy + roofH, cn - vn * (spec.width * 0.41), 3.6, 0.68, -vx, -vn, ionStationTexture());
 
   // 4. Slim dark charcoal modern ION platform LED lamp posts at both ends (seen in B1yX9cMWJW2dZOlUFfqLOw)
   for (const f of [0.05, 0.85, 0.96]) {
@@ -953,18 +916,19 @@ export function buildStreetscape(
   // =========================================================================
   for (const ix of SIGNALIZED_INTERSECTIONS) {
     // Place two diagonally opposite signal masts + pedestrian/street-name signs at each major intersection
-    const corners: { signA: number; signB: number; armAlong: Vec2; face: Vec2; label: string }[] = [
-      { signA: 1, signB: 1, armAlong: [-ix.dirB[0], -ix.dirB[1]], face: [-ix.dirA[0], -ix.dirA[1]], label: ix.streetB },
-      { signA: -1, signB: -1, armAlong: [ix.dirB[0], ix.dirB[1]], face: [ix.dirA[0], ix.dirA[1]], label: ix.streetB },
-      { signA: -1, signB: 1, armAlong: [ix.dirA[0], ix.dirA[1]], face: [-ix.dirB[0], -ix.dirB[1]], label: ix.streetA },
-      { signA: 1, signB: -1, armAlong: [-ix.dirA[0], -ix.dirA[1]], face: [ix.dirB[0], ix.dirB[1]], label: ix.streetA },
+    const corners: { signA: number; signB: number; armAlong: Vec2; face: Vec2 }[] = [
+      { signA: 1, signB: 1, armAlong: [-ix.dirB[0], -ix.dirB[1]], face: [-ix.dirA[0], -ix.dirA[1]] },
+      { signA: -1, signB: -1, armAlong: [ix.dirB[0], ix.dirB[1]], face: [ix.dirA[0], ix.dirA[1]] },
+      { signA: -1, signB: 1, armAlong: [ix.dirA[0], ix.dirA[1]], face: [-ix.dirB[0], -ix.dirB[1]] },
+      { signA: 1, signB: -1, armAlong: [-ix.dirA[0], -ix.dirA[1]], face: [ix.dirB[0], ix.dirB[1]] },
     ];
-    for (const c of corners) {
+    for (const [k, c] of corners.entries()) {
       let placed = false;
-      for (const rad of [8.2, 9.6, 11.2, 12.8, 14.5, 16.2, 18.0, 19.8]) {
-        const pe = ix.e + (ix.dirA[0] * c.signA + ix.dirB[0] * c.signB) * rad;
-        const pn = ix.n + (ix.dirA[1] * c.signA + ix.dirB[1] * c.signB) * rad;
-        if (!isPoleClear(pe, pn, 0.55, 0.35) || tooCloseToPole(pe, pn, 4.5)) continue;
+      const post = ix.posts?.[k];
+      for (const rad of post ? [0] : [8.2, 9.6, 11.2, 12.8, 14.5, 16.2, 18.0, 19.8]) {
+        const pe = post?.[0] ?? ix.e + (ix.dirA[0] * c.signA + ix.dirB[0] * c.signB) * rad;
+        const pn = post?.[1] ?? ix.n + (ix.dirA[1] * c.signA + ix.dirB[1] * c.signB) * rad;
+        if (!post && !isPoleClear(pe, pn, 0.55, 0.35) || tooCloseToPole(pe, pn, 4.5)) continue;
         addTrafficSignalPole(
           buckets,
           signGroup,
@@ -975,7 +939,6 @@ export function buildStreetscape(
           c.armAlong[1],
           c.face[0],
           c.face[1],
-          c.label,
           7.2,
         );
         placedPoles.push([pe, pn]);
@@ -987,32 +950,11 @@ export function buildStreetscape(
   }
 
   // =========================================================================
-  // 4. LOCAL / STOP-CONTROLLED INTERSECTIONS (RED STOP SIGNS + CROSSED GREEN STREET BLADES)
+  // 4. LOCAL / STOP-CONTROLLED INTERSECTIONS (RED STOP SIGNS)
   // =========================================================================
   const postCol = new THREE.Color(0x9ca2a8);
   const stopTex = stopSignTexture();
   for (const lx of LOCAL_INTERSECTIONS) {
-    // Place crossed green street-name sign post at one clear corner
-    for (const [sA, sB] of [[1, 1], [-1, 1], [1, -1], [-1, -1]] as [number, number][]) {
-      let ok = false;
-      for (const rad of [6.4, 7.6, 9.0, 10.6]) {
-        const pe = lx.e + (lx.mainDir[0] * sA + lx.minorDir[0] * sB) * rad;
-        const pn = lx.n + (lx.mainDir[1] * sA + lx.minorDir[1] * sB) * rad;
-        if (!isPoleClear(pe, pn, 0.50, 0.30) || tooCloseToPole(pe, pn, 3.0)) continue;
-        const py = terrain.heightAt(pe, pn);
-        buckets.trim.prism(pe, pn, py - 0.1, py + 3.25, 0.04, 0.04, 6, postCol, true);
-        // Crossed Waterloo green street-name blades at top of pole
-        const wMain = Math.min(1.45, Math.max(0.88, lx.mainStreet.length * 0.082));
-        const wMin = Math.min(1.45, Math.max(0.88, lx.minorStreet.length * 0.082));
-        addSignPlate(signGroup, pe, py + 3.12, pn, wMain, 0.24, -lx.mainDir[1], lx.mainDir[0], streetNameTexture(lx.mainStreet));
-        addSignPlate(signGroup, pe, py + 2.86, pn, wMin, 0.24, -lx.minorDir[1], lx.minorDir[0], streetNameTexture(lx.minorStreet));
-        placedPoles.push([pe, pn]);
-        ok = true;
-        break;
-      }
-      if (ok) break;
-    }
-
     // Place red octagonal STOP signs facing approaching minor-street traffic
     if (lx.stopSigns) {
       for (const side of [-1, 1]) {

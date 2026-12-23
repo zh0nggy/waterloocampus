@@ -26,6 +26,21 @@ export const stationBounds = [
   tprToEN(-11, 14), tprToEN(214, 14), tprToEN(214, -14), tprToEN(-11, -14),
 ];
 
+export interface ParkedBus { e: number; n: number; yaw: number; len: number; wid: number; livery: "grt" | "go"; }
+const cityBus = (u: number, v: number): ParkedBus => {
+  const [e, n] = tprToEN(u, v);
+  return { e, n, yaw: v < 0 ? TPR_YAW : TPR_YAW + Math.PI, len: 12.1, wid: 2.55, livery: "grt" };
+};
+// The straight part of the layover lane north of the station, heading for the plaza road.
+const LAYOVER: [Vec2, Vec2] = [[194.5, 472.1], [211.7, 437.2]];
+/** A GO coach `along` metres down that lane, pulled toward its right-hand kerb. */
+const coach = (along: number): ParkedBus => {
+  const [[x, y], [u, v]] = LAYOVER, len = Math.hypot(u - x, v - y), dx = (u - x) / len, dy = (v - y) / len;
+  return { e: x + dx * along + dy * 0.7, n: y + dy * along - dx * 0.7, yaw: Math.atan2(dy, dx), len: 13.4, wid: 2.55, livery: "go" };
+};
+/** Three city buses at their bays and two GO coaches laying over. */
+export const parkedBuses: ParkedBus[] = [cityBus(185, -2.45), cityBus(56, 2.45), cityBus(45, -2.45), coach(26), coach(9)];
+
 // University of Waterloo Station Bus Terminus (Transit Plaza) OSM building IDs
 export const CANOPY_IDS = new Set<string>([
   "w1035250376", // West-North-West bay canopy

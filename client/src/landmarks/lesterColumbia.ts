@@ -1,3 +1,6 @@
+import { inA04 } from "../a04Site";
+import { A06_HOMES } from "../a06Homes";
+import { inA06Planting } from "./a06Grounds";
 import * as THREE from "three";
 import type { Building, ParkingLot, Vec2, WorldData } from "@wc/shared";
 import type { PavementIndex } from "../pavement";
@@ -7,7 +10,6 @@ import {
   buildDistrictEntrances,
   buildDistrictGrass,
   buildEastParkingLots,
-  buildGasStationCanopy,
   buildRoadLampposts,
   buildStyledBuilding,
   buildSurveyedTrees,
@@ -18,8 +20,7 @@ import {
 } from "./eastShared";
 
 const LC_BLDG_IDS = new Set<string>([
-  "w133938877", "w133938879", "w133938882", "w133938883", "w133938885", "w133938886",
-  "w140247907", "w157491219", "w170098021", "w181220347", "w204014204",
+  "w140247907", "w157491219", "w181220347", "w204014204",
   "w204014208", "w204014210", "w204016365", "w219954650", "w219954651", "w219954652",
   "w219955604", "w219955605", "w219955608", "w219955609", "w219955610", "w219955615",
   "w219955616", "w219955617", "w219955619", "w219955621", "w219956313", "w219956314",
@@ -33,7 +34,7 @@ const LC_BLDG_IDS = new Set<string>([
   "w219962489", "w219962490", "w219962491", "w219962492", "w219962493", "w219962495",
   "w219962502", "w219963672", "w219963674", "w219963676", "w219963678", "w219963679",
   "w219963682", "w219963684", "w219963685", "w309843501", "w438272086", "w438272609",
-  "w451913512", "w553423730", "w553423732", "w563363874", "w627465175", "w693974822",
+  "w451913512", "w553423730", "w553423732", "w563363874", "w627465175",
   "w729397106", "w729397108", "w741764663", "w741764664", "w741764665", "w741767824",
   "w741767825", "w741767827", "w741767828", "w741767829", "w760090111", "w760090112",
   "w760090113", "w760090114", "w760090115", "w760622228", "w760622229", "w760622230",
@@ -42,8 +43,8 @@ const LC_BLDG_IDS = new Set<string>([
 ]);
 
 const LC_PARKING_IDS = new Set<string>([
-  "w175813240", "w219954676", "w219963702", "w309843460", "w421343148", "w451913525",
-  "w466402629", "w515630601", "w556537851", "w556537852", "w556541571", "w556551479",
+  "w219963702", "w309843460", "w421343148", "w451913525",
+  "w515630601", "w556537851", "w556537852", "w556541571", "w556551479",
   "w627465176", "w627465182", "w760671021", "w1255802513", "w1383473302", "w1383473303",
   "w1383473305", "w1383473359", "w1583730156", "w1583730157",
 ]);
@@ -68,10 +69,6 @@ const BATAVIA_UNMAPPED_RESIDENCE = {
 
 /** Street-View-surveyed trees across Lester, Sunview, Hickory, Hemlock, Albert, and Columbia. */
 const LC_TREES: SurveyedTree[] = [
-  // RIM 21 Columbia St front lawn (pano TtfC4K2fbca0YUvBaPBz3A 2018-10)
-  { e: 300.0, n: 818.0, kind: "columnar", h: 9.5, note: "TtfC4K2fbca0YUvBaPBz3A 2018-10" },
-  { e: 318.0, n: 822.0, kind: "young", h: 6.5, note: "TtfC4K2fbca0YUvBaPBz3A 2018-10" },
-  { e: 344.0, n: 825.0, kind: "young", h: 6.5, note: "TtfC4K2fbca0YUvBaPBz3A 2018-10" },
   // Sunview & VIP Housing streetscape (pano YFQWiugp99QrNYb0bhPKKA 2025-05)
   { e: 738.0, n: 292.0, kind: "broad", h: 10.2, note: "YFQWiugp99QrNYb0bhPKKA 2025-05" },
   { e: 758.0, n: 282.0, kind: "broad", h: 9.4, note: "YFQWiugp99QrNYb0bhPKKA 2025-05" },
@@ -88,8 +85,6 @@ const LC_TREES: SurveyedTree[] = [
   { e: 848.0, n: 632.0, kind: "broad", h: 11.6, note: "f9WAV2uWG-1b-0nXrTnzAg 2025-05" },
   { e: 858.0, n: 668.0, kind: "broad", h: 12.0, note: "f9WAV2uWG-1b-0nXrTnzAg 2025-05" },
   { e: 785.0, n: 685.0, kind: "broad", h: 10.5, note: "f9WAV2uWG-1b-0nXrTnzAg 2025-05" },
-  { e: 665.0, n: 795.0, kind: "broad", h: 10.2, note: "CAoSF0NJSE0wb2dLRUlDQWdJRHFpNUtGa1FF 2018-09" },
-  { e: 590.0, n: 805.0, kind: "broad", h: 11.0, note: "CAoSF0NJSE0wb2dLRUlDQWdJRHFpNUtGa1FF 2018-09" },
 ];
 
 export interface LesterColumbiaResult {
@@ -122,23 +117,8 @@ export function buildLesterColumbiaLandmarks(
   for (const b of world.buildings) {
     if (!handledIds.has(b.id)) continue;
     if (buildA01Frontage(b, buckets, terrain)) continue;
+    if (b.id in A06_HOMES) continue; // drawn with the Phillip corridor
     districtBuildings.push(b);
-
-    if (b.id === "w170098021") {
-      // RIM 21 (Columbia Place) — 4-storey dark-gray & white composite panel office building
-      buildStyledBuilding(b.footprint, b.holes ?? [], {
-        wallBucket: "panel",
-        wallColor: 0x5c6168,
-        accentColor: 0xe2e4e6,
-        trimColor: 0xd8dce0,
-        glassColor: 0x3b4d5c,
-        roofColor: 0x666a70,
-        floors: 4,
-        height: 15.6,
-        windowStyle: "ribbon",
-      }, buckets, terrain);
-      continue;
-    }
 
     if (b.id === "w219955619") {
       // V.I.P Student Housing — 6-storey red brick + dark charcoal corrugated siding + cream accents
@@ -228,44 +208,6 @@ export function buildLesterColumbiaLandmarks(
       continue;
     }
 
-    if (b.id === "w133938883") {
-      // Shell Gas Station open fuel canopy at Columbia St W & Phillip St (pano wUO9Jfw0iGjfxg5sDJgb6A 2025-05)
-      buildGasStationCanopy(b.footprint, buckets, terrain, "shell");
-      continue;
-    }
-
-    if (b.id === "w133938882" || b.id === "w133938885") {
-      // Shell convenience store & car wash (1-storey white precast with yellow/red accent trim)
-      buildStyledBuilding(b.footprint, b.holes ?? [], {
-        wallBucket: "panel",
-        wallColor: 0xe6e4de,
-        accentColor: 0xf2c629,
-        trimColor: 0xd42b24,
-        glassColor: 0x364856,
-        roofColor: 0x74767a,
-        floors: 1,
-        height: 4.5,
-        windowStyle: "retail",
-      }, buckets, terrain);
-      continue;
-    }
-
-    if (b.id === "w767464772") {
-      // U-Haul Neighborhood Dealer — 1-storey light precast with orange fascia
-      buildStyledBuilding(b.footprint, b.holes ?? [], {
-        wallBucket: "panel",
-        wallColor: 0xdcd8ce,
-        accentColor: 0xc85c28,
-        trimColor: 0x54585e,
-        glassColor: 0x364652,
-        roofColor: 0x74767a,
-        floors: 1,
-        height: 4.8,
-        windowStyle: "retail",
-      }, buckets, terrain);
-      continue;
-    }
-
     // Classify remaining buildings by height & deterministic architectural variety
     const h = b.height ?? 10.0;
     const hash = b.id.charCodeAt(b.id.length - 1) + b.id.charCodeAt(b.id.length - 2) * 7;
@@ -346,12 +288,12 @@ export function buildLesterColumbiaLandmarks(
     balconies: true,
   }, buckets, terrain);
 
-  // Verified OSM entrances & walkway-terminating doorways (skip open fuel canopy)
-  buildDistrictEntrances(districtBuildings.filter((b) => b.id !== "w133938883"), world, buckets, terrain, neighborRings);
+  // Verified OSM entrances & walkway-terminating doorways
+  buildDistrictEntrances(districtBuildings, world, buckets, terrain, neighborRings);
 
-  // All 22 parking lots in Lester-Columbia
+  // Parking lots in Lester-Columbia
   const lcLots = parking.filter((l) => handledParkingIds.has(l.id));
-  buildEastParkingLots(lcLots, buckets, pavement, terrain, nearBuildings, 630409, 0.34);
+  buildEastParkingLots(lcLots, buckets, pavement, terrain, nearBuildings, 630409);
 
   // Lampposts along Columbia St W, Albert St, Hemlock St, Hickory St W, and Sunview St
   const lampSpots: Vec2[] = [
@@ -363,7 +305,7 @@ export function buildLesterColumbiaLandmarks(
   buildRoadLampposts(lampSpots, buckets, world.paths, pavement, terrain, nearBuildings, LC_MIN_E, LC_MAX_E, LC_MIN_N, LC_MAX_N);
 
   // Surveyed Street View trees
-  buildSurveyedTrees(LC_TREES, buckets, pavement, terrain, nearBuildings, lcLots, 63200);
+  buildSurveyedTrees(LC_TREES.filter(({ e, n }) => !inA06Planting(e, n)), buckets, pavement, terrain, nearBuildings, lcLots, 63200);
 
   finalizeEastBuckets(buckets, group, "lester-columbia", maxAnisotropy);
 
@@ -372,7 +314,7 @@ export function buildLesterColumbiaLandmarks(
     LC_MIN_E, LC_MAX_E, LC_MIN_N, LC_MAX_N,
     1.35, 833451, world, nearBuildings, lcLots, pavement, terrain,
     (e, n) => {
-      if (onA01Approach(e, n)) return true;
+      if (onA01Approach(e, n) || inA04(e, n)) return true;
       // Avoid overlapping Phillip Corridor & East Campus grass
       if (e < 645 && n < 715) return true;
       if (e < 715 && n < 310) return true;

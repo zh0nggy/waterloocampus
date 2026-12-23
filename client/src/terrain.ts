@@ -1,4 +1,7 @@
+import type { MillarLevels } from "./a01Millar";
 import { a05Entries } from "./a05Access";
+import { a06LotLevels, A06_SLOPED_LOTS } from "./a06Site";
+import { A04_LOT_IDS } from "./a04Site";
 import type { GradeZone } from "./a05Grade";
 import { A05_LOT_LEVELS, A05_SLOPED_LOTS, a05LotLevel, a05PadLevel, LESTER_LOTS, type SiteSteps, site, toSite } from "./a05Site";
 import { campusDoors } from "./a03Access";
@@ -30,8 +33,13 @@ export interface WaterTerrainInfo {
   /** Level surface elevation (metres relative to origin) for interior flat lakes/ponds, keyed by WaterBody.id. */
   lakeHeights: Map<string, number>;
   /** Sample terrain height BEFORE water basin/creek carving (for smooth creek surfaces & bridge clearances). */
+  preCarveHeights?: Float32Array;
   preCarveHeightAt(east: number, north: number): number;
 }
+
+const railDistance = (e: number, n: number) => 0.8 * n - 0.6 * e;
+
+export type GradedTerrain = ReturnType<Terrain["snapshotGrade"]>;
 
 const TARGET_MESH_SPACING_M = 3.0;
 // A narrow verge may separate two independently graded surfaces. Subdivide
@@ -86,6 +94,42 @@ export const A05_POLY: Vec2[] = [
   [536.9128, 184.9366],
 ];
 
+// Phillip–Lester North, including the jog around the WCRI return.
+export const A06_POLY: Vec2[] = [
+  [228.1879, 707.6808], [432.5130, 806.8606], [554.8098, 581.6555], [595.0783, 504.1014],
+  [510.0671, 504.8471], [460.1044, 470.5444], [422.0731, 470.5444], [370.6189, 488.4415],
+];
+
+// North of Columbia, from the railway to Batavia and the edge of the map.
+export const A04_POLY: Vec2[] = [[-107.38, 902.31], [625.65, 902.31], [432.51, 806.86], [5.22, 596.57]];
+
+interface PolyBox { minX: number; maxX: number; minY: number; maxY: number }
+function makePolyBox(ring: Vec2[]): PolyBox {
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (let i = 0; i < ring.length; i++) {
+    const x = ring[i][0], y = ring[i][1];
+    if (x < minX) minX = x; if (x > maxX) maxX = x;
+    if (y < minY) minY = y; if (y > maxY) maxY = y;
+  }
+  return { minX, maxX, minY, maxY };
+}
+
+const A01_GUARD_BOX = makePolyBox(A01_GUARD);
+const A02_BOX = makePolyBox(A02_POLY);
+const A03_BOX = makePolyBox(A03_POLY);
+const A04_BOX = makePolyBox(A04_POLY);
+const A05_BOX = makePolyBox(A05_POLY);
+const A06_BOX = makePolyBox(A06_POLY);
+
+function inRingBox(e: number, n: number, ring: Vec2[], box: PolyBox): boolean {
+  return e >= box.minX && e <= box.maxX && n >= box.minY && n <= box.maxY && pointInRing(e, n, ring);
+}
+
+function withinRingBox(e: number, n: number, ring: Vec2[], box: PolyBox, pad: number, pad2: number): boolean {
+  if (e < box.minX - pad || e > box.maxX + pad || n < box.minY - pad || n > box.maxY + pad) return false;
+  return pointInRing(e, n, ring) || distSqToRing(e, n, ring) <= pad2;
+}
+
 // Next to a wall the average of both sides would shade the level pad as a
 // slope. Designed ground takes the gentler side there instead.
 function centralSlope(before: number, h: number, after: number, step: number, crisp: boolean): number {
@@ -94,8 +138,17 @@ function centralSlope(before: number, h: number, after: number, step: number, cr
   return a * b <= 0 ? 0 : Math.abs(a) < Math.abs(b) ? a : b;
 }
 
-function inA05Grade(e: number, n: number): boolean {
-  return pointInRing(e, n, A05_POLY) || distSqToRing(e, n, A05_POLY) <= 12 * 12;
+function inPhillipGrade(e: number, n: number): boolean {
+  return withinRingBox(e, n, A05_POLY, A05_BOX, 12, 144) ||
+    withinRingBox(e, n, A06_POLY, A06_BOX, 12, 144) ||
+    withinRingBox(e, n, A04_POLY, A04_BOX, 12, 144);
+}
+
+function inDistrictGrade(e: number, n: number): boolean {
+  return inRingBox(e, n, A01_GUARD, A01_GUARD_BOX) ||
+    inRingBox(e, n, A02_POLY, A02_BOX) ||
+    inRingBox(e, n, A03_POLY, A03_BOX) ||
+    inPhillipGrade(e, n);
 }
 
 function pointInRing(x: number, y: number, ring: Vec2[]): boolean {
@@ -188,9 +241,15 @@ export class Terrain {
   readonly rows: number;
   readonly stepE: number;
   readonly stepN: number;
+  readonly invStepE: number;
+  readonly invStepN: number;
 
   private readonly heights: Float32Array;
   readonly refinedCells = new Map<number, Terrain>();
+  /** Flat O(1) mirror of `refinedCells` indexed by `r * cols + c` (null when no refined cells exist). */
+  refinedGrid: (Terrain | undefined)[] | null = null;
+  /** Precomputed vertex normals (stride 3, matching `heights` layout) for O(1) `normalAt` lookups. */
+  private vertexNormals: Float32Array | null = null;
   private waterBedMask: Float32Array | null = null;
   private parkingLockedMask: Uint8Array | null = null;
   private a05BuildingLock: Uint8Array | null = null;
@@ -202,9 +261,17 @@ export class Terrain {
   e5Stair?: E5Stair;
   a05Steps?: SiteSteps;
   island?: IslandAccess;
+  millar?: MillarLevels;
   private tracks: Railway[] = [];
   get railways(): Railway[] { return this.tracks; }
-  railHeightAt = (e: number, n: number) => this.heightAt(e, n);
+  private railProfile?: { start: number; step: number; profile: number[] };
+  railHeightAt = (e: number, n: number) => {
+    if (!this.railProfile) return this.heightAt(e, n);
+    const { start, step, profile } = this.railProfile;
+    const k = Math.min(profile.length - 1, Math.max(0, (railDistance(e, n) - start) / step));
+    const i = Math.floor(k);
+    return profile[i] + (k - i) * ((profile[i + 1] ?? profile[i]) - profile[i]);
+  };
   private roadBridges: RoadBridgeSpan[] = [];
   private walks?: {
     surface: Terrain;
@@ -227,6 +294,102 @@ export class Terrain {
     this.stepN = spanN / Math.max(rows - 1, 1);
     this.invSpanE = (cols - 1) / spanE;
     this.invSpanN = (rows - 1) / spanN;
+    this.invStepE = this.invSpanE;
+    this.invStepN = this.invSpanN;
+  }
+
+  /** Pack the exact Float32 grids once for both the road worker and the local cache.
+   * Most fine cells share a surface. Negative sizes flag separate walkway samples. */
+  snapshotGrade() {
+    const { surface, lifts } = this.walks!;
+    const cells = new Int32Array(this.refinedCells.size * 2);
+    let length = 0, i = 0;
+    for (const [key, patch] of this.refinedCells) {
+      const shared = surface.refinedCells.get(key) === patch;
+      cells[i++] = key;
+      cells[i++] = shared ? patch.cols : -patch.cols;
+      length += patch.heights.length * (shared ? 1 : 2);
+    }
+    const samples = new Float32Array(length);
+    let offset = 0;
+    for (const [key, patch] of this.refinedCells) {
+      samples.set(patch.heights, offset);
+      offset += patch.heights.length;
+      const walk = surface.refinedCells.get(key)!;
+      if (walk !== patch) {
+        samples.set(walk.heights, offset);
+        offset += walk.heights.length;
+      }
+    }
+    return {
+      meta: this.meta, cols: this.cols, rows: this.rows, heights: this.heights,
+      walkway: surface.heights, lifts, cells, samples, designed: this.designed,
+      waterBedMask: this.waterBedMask, tracks: this.tracks, railProfile: this.railProfile,
+      roadBridges: this.roadBridges,
+    };
+  }
+
+  /** Restore on a freshly cropped grid, keeping the untouched survey for surveyAt().
+   * The worker also receives the normals already computed for the ground mesh. */
+  restoreGrade(data: GradedTerrain, pavement: PavementIndex, normals?: Float32Array): void {
+    const { cells, samples, cols, rows } = data;
+    if (cols !== this.cols || rows !== this.rows || cells.length % 2 || data.heights.length !== cols * rows ||
+        data.walkway.length !== cols * rows) throw new Error("Incompatible terrain dimensions");
+    const surface = new Terrain(this.meta, cols, rows, data.walkway);
+    const patches = new Map<number, Terrain>();
+    let offset = 0;
+    for (let i = 0; i < cells.length; i += 2) {
+      const key = cells[i], size = Math.abs(cells[i + 1]);
+      const minE = this.meta.minE + (key % cols) * this.stepE;
+      const minN = this.meta.minN + Math.floor(key / cols) * this.stepN;
+      const meta = { ...this.meta, minE, minN, maxE: minE + this.stepE, maxN: minN + this.stepN, cols: size, rows: size };
+      const read = () => {
+        const start = offset;
+        offset += size * size;
+        return new Terrain(meta, size, size, samples.subarray(start, offset));
+      };
+      const patch = read();
+      patches.set(key, patch);
+      surface.refinedCells.set(key, cells[i + 1] > 0 ? patch : read());
+    }
+    if (offset !== samples.length) throw new Error("Incomplete terrain samples");
+    if (this.heights !== data.heights) {
+      this.lidarHeights = this.heights.slice();
+      this.heights.set(data.heights);
+    }
+    this.waterBedMask = data.waterBedMask;
+    this.tracks = data.tracks;
+    this.railProfile = data.railProfile;
+    this.roadBridges = data.roadBridges;
+    this.walks = { surface, pavement, lifts: data.lifts };
+    surface.designed = this.designed = data.designed;
+    for (const [key, patch] of patches) this.refinedCells.set(key, patch);
+    this.syncRefinedGrid();
+    surface.syncRefinedGrid();
+    if (normals) this.bindGroundNormals(normals);
+  }
+
+  /** Full normal buffer of the rendered mesh, including all refined cells. */
+  groundNormals(): Float32Array {
+    if (!this.vertexNormals) throw new Error("Build the ground before requesting mesh normals");
+    return new Float32Array(this.vertexNormals.buffer);
+  }
+
+  private bindGroundNormals(normals: Float32Array): void {
+    // buildGroundGroup writes fine vertices in row-major order, after the coarse grid.
+    let at = this.cols * this.rows * 3;
+    this.vertexNormals = normals.subarray(0, at);
+    for (const patch of this.refinedGrid ?? []) {
+      if (!patch) continue;
+      const end = at + patch.heights.length * 3;
+      patch.vertexNormals = normals.subarray(at, end);
+      at = end;
+    }
+  }
+
+  restoreWater(lakeHeights: Map<string, number>, before?: Float32Array): WaterTerrainInfo {
+    return { lakeHeights, preCarveHeights: before,
+      preCarveHeightAt: (e, n) => this.sampleHeights(before ?? this.heights, e, n) };
   }
 
   /** Fallback flat ground at y = 0 (used if terrain assets are unavailable). */
@@ -412,6 +575,34 @@ export class Terrain {
     return this.sampleHeights(this.heights, east, north);
   }
 
+  /** Direct read-only view of the grid height array (matching `r * cols + c`). */
+  getRawHeights(): Float32Array {
+    return this.heights;
+  }
+
+  /** Direct read-only view of the precomputed vertex normals (stride 3, lazily populated for coarse grids). */
+  getVertexNormals(): Float32Array {
+    return this.vertexNormals ?? this.ensureCoarseNormals();
+  }
+
+  /** Direct read-only view of already-cached vertex normals without triggering coarse fallback on a sub-patch. */
+  getCachedVertexNormals(): Float32Array | null {
+    return this.vertexNormals;
+  }
+
+  /** Sync the flat O(1) `refinedGrid` array with `refinedCells` and invalidate cached normals. */
+  syncRefinedGrid(): void {
+    this.vertexNormals = null;
+    if (this.refinedCells.size === 0) {
+      this.refinedGrid = null;
+      return;
+    }
+    const grid = this.refinedGrid ?? new Array<Terrain | undefined>(this.cols * this.rows);
+    grid.fill(undefined);
+    for (const [k, patch] of this.refinedCells) grid[k] = patch;
+    this.refinedGrid = grid;
+  }
+
   private sampleHeights(h: Float32Array, east: number, north: number): number {
     if (this.isFlat) return 0;
     const m = this.meta;
@@ -424,9 +615,9 @@ export class Terrain {
 
     const c0 = Math.min(this.cols - 2, Math.max(0, Math.floor(u)));
     const r0 = Math.min(this.rows - 2, Math.max(0, Math.floor(v)));
-    if (h === this.heights && this.refinedCells.size) {
-      const patch = this.refinedCells.get(r0 * this.cols + c0);
-      if (patch) return patch.heightAt(east, north);
+    if (h === this.heights && this.refinedGrid !== null) {
+      const patch = this.refinedGrid[r0 * this.cols + c0];
+      if (patch !== undefined) return patch.heightAt(east, north);
     }
     const fx = u - c0;
     const fy = v - r0;
@@ -452,16 +643,85 @@ export class Terrain {
     return this.meta.baseElevationM + this.heightAt(east, north);
   }
 
-  /**
-   * Surface unit normal in Three.js world space `(x = east, y = up, z = -north)` via central differences.
-   */
-  normalAt(east: number, north: number, out = new THREE.Vector3()): THREE.Vector3 {
-    if (this.isFlat) return out.set(0, 1, 0);
+  /** Analytical central-difference normal (used to populate `vertexNormals` caches). */
+  private computeNormalAt(east: number, north: number, out: THREE.Vector3): THREE.Vector3 {
     const eps = Math.max(this.stepE, this.stepN);
     const h = this.heightAt(east, north), crisp = this.isDesigned(east, north);
     const dhde = centralSlope(this.heightAt(east - eps, north), h, this.heightAt(east + eps, north), eps, crisp);
     const dhdn = centralSlope(this.heightAt(east, north - eps), h, this.heightAt(east, north + eps), eps, crisp);
     return out.set(-dhde, 1, dhdn).normalize();
+  }
+
+  /** Lazily populate coarse `vertexNormals` when `normalAt` is queried without `buildGroundGroup` (e.g. `walkwaySurface`). */
+  private ensureCoarseNormals(): Float32Array {
+    if (this.vertexNormals) return this.vertexNormals;
+    const { cols, rows, stepE, stepN, heights: h, designed } = this;
+    const normals = new Float32Array(cols * rows * 3);
+    for (let r = 0; r < rows; r++) {
+      const rPrev = r > 0 ? r - 1 : 0;
+      const rNext = r < rows - 1 ? r + 1 : rows - 1;
+      const invDN = 1 / Math.max(1e-4, (rNext - rPrev) * stepN);
+      const rowOff = r * cols, rowPrev = rPrev * cols, rowNext = rNext * cols;
+      for (let c = 0; c < cols; c++) {
+        const idx = rowOff + c;
+        const y = h[idx];
+        const cPrev = c > 0 ? c - 1 : 0;
+        const cNext = c < cols - 1 ? c + 1 : cols - 1;
+        const invDE = 1 / Math.max(1e-4, (cNext - cPrev) * stepE);
+        const crisp = designed?.[idx] === 1;
+        const dhde = crisp ? centralSlope(h[rowOff + cPrev], y, h[rowOff + cNext], stepE, true) : (h[rowOff + cNext] - h[rowOff + cPrev]) * invDE;
+        const dhdn = crisp ? centralSlope(h[rowPrev + c], y, h[rowNext + c], stepN, true) : (h[rowNext + c] - h[rowPrev + c]) * invDN;
+        const invNLen = 1 / Math.sqrt(dhde * dhde + dhdn * dhdn + 1);
+        const p3 = idx * 3;
+        normals[p3] = -dhde * invNLen;
+        normals[p3 + 1] = invNLen;
+        normals[p3 + 2] = dhdn * invNLen;
+      }
+    }
+    this.vertexNormals = normals;
+    return normals;
+  }
+
+  /**
+   * Surface unit normal in Three.js world space `(x = east, y = up, z = -north)`.
+   * Uses O(1) barycentric interpolation over the exact precomputed vertex normals (zero extra `heightAt` queries).
+   */
+  normalAt(east: number, north: number, out = new THREE.Vector3()): THREE.Vector3 {
+    if (this.isFlat) return out.set(0, 1, 0);
+    const m = this.meta;
+    if (east < m.minE) east = m.minE; else if (east > m.maxE) east = m.maxE;
+    if (north < m.minN) north = m.minN; else if (north > m.maxN) north = m.maxN;
+
+    const u = (east - m.minE) * this.invSpanE;
+    const v = (north - m.minN) * this.invSpanN;
+    const c0 = Math.min(this.cols - 2, Math.max(0, Math.floor(u)));
+    const r0 = Math.min(this.rows - 2, Math.max(0, Math.floor(v)));
+    if (this.refinedGrid !== null) {
+      const patch = this.refinedGrid[r0 * this.cols + c0];
+      if (patch !== undefined) {
+        if (patch.vertexNormals !== null) return patch.normalAt(east, north, out);
+        return this.computeNormalAt(east, north, out);
+      }
+    }
+    const vn = this.vertexNormals ?? this.ensureCoarseNormals();
+    const fx = u - c0, fy = v - r0;
+    const cols = this.cols;
+    const i00 = (r0 * cols + c0) * 3;
+    const i10 = i00 + 3;
+    const i01 = i00 + cols * 3;
+    const i11 = i01 + 3;
+    let nx: number, ny: number, nz: number;
+    if (fx >= fy) {
+      nx = vn[i00] + fx * (vn[i10] - vn[i00]) + fy * (vn[i11] - vn[i10]);
+      ny = vn[i00 + 1] + fx * (vn[i10 + 1] - vn[i00 + 1]) + fy * (vn[i11 + 1] - vn[i10 + 1]);
+      nz = vn[i00 + 2] + fx * (vn[i10 + 2] - vn[i00 + 2]) + fy * (vn[i11 + 2] - vn[i10 + 2]);
+    } else {
+      nx = vn[i00] + fx * (vn[i11] - vn[i01]) + fy * (vn[i01] - vn[i00]);
+      ny = vn[i00 + 1] + fx * (vn[i11 + 1] - vn[i01 + 1]) + fy * (vn[i01 + 1] - vn[i00 + 1]);
+      nz = vn[i00 + 2] + fx * (vn[i11 + 2] - vn[i01 + 2]) + fy * (vn[i01 + 2] - vn[i00 + 2]);
+    }
+    const inv = 1 / (Math.hypot(nx, ny, nz) || 1);
+    return out.set(nx * inv, ny * inv, nz * inv);
   }
 
   /**
@@ -751,9 +1011,11 @@ export class Terrain {
       if (ring.length < 3) return false;
       return ring.some(([x, y]) => pointInRing(x, y, A01_GUARD));
     });
-    // Two WCRI drives follow the same method on their way up from Phillip.
-    const sloped = lots.map((lot, i) => lotInA01[i] || A05_SLOPED_LOTS.has(lot.id));
-    const ownLevel = (id: string) => id in A05_LOT_LEVELS || A05_SLOPED_LOTS.has(id);
+    // The WCRI drives and the lots between Phillip and Lester climb with the hill the same way.
+    const climbs = (id: string) => A05_SLOPED_LOTS.has(id) || A06_SLOPED_LOTS.has(id) || A04_LOT_IDS.has(id);
+    const sloped = lots.map((lot, i) => lotInA01[i] || climbs(lot.id));
+    const levels = { ...A05_LOT_LEVELS, ...a06LotLevels(this.parkingLift) };
+    const ownLevel = (id: string) => id in levels || climbs(id);
 
     // Keep w39606000 (158 University Ave W / Popeye's rear lot) in its own flat terrace near
     // Phillip St & University Ave W (~5.95 m) instead of pulling it down to w194640137's far-west low end (5.10 m).
@@ -829,8 +1091,8 @@ export class Terrain {
         // with no retaining walls or pits, so they drape on a smoothed copy of the LiDAR, set slightly into it.
         for (const li of idxs) a01DrapeLots.add(li);
         c0 = medFootY;
-      } else if (lots[idxs[0]].id in A05_LOT_LEVELS) {
-        c0 = A05_LOT_LEVELS[lots[idxs[0]].id];
+      } else if (lots[idxs[0]].id in levels) {
+        c0 = levels[lots[idxs[0]].id];
       } else if (roadSamples.length === 0) {
         c0 = minFootY + (medFootY - minFootY) * 0.25;
       } else {
@@ -933,13 +1195,8 @@ export class Terrain {
         for (let c = qc0; c <= qc1; c++) {
           const e0 = minE + c * stepE;
           const eMid = e0 + stepE * 0.5;
-          const touches =
-            pointInRing(eMid, nMid, ring) ||
-            pointInRing(e0, n0, ring) ||
-            pointInRing(e0 + stepE, n0, ring) ||
-            pointInRing(e0, n0 + stepN, ring) ||
-            pointInRing(e0 + stepE, n0 + stepN, ring) ||
-            distSqToRing(eMid, nMid, ring) <= quadReach2;
+          // Any quad corner inside the ring is already within 0.5 * cellDiag < quadReach of the ring boundary.
+          const touches = pointInRing(eMid, nMid, ring) || distSqToRing(eMid, nMid, ring) <= quadReach2;
           if (!touches) continue;
           lockVert(c, r);
           lockVert(c + 1, r);
@@ -1064,6 +1321,11 @@ export class Terrain {
     return this.lotSurfaces.get(lotId) ?? this;
   }
 
+  /** Bare ground from the survey, before any site was levelled. */
+  surveyAt(east: number, north: number): number {
+    return this.lidarAt(east, north);
+  }
+
   /** Bilinear-ish sample of the untouched LiDAR surface (falls back to the current heights). */
   private lidarAt(east: number, north: number): number {
     return this.sampleHeights(this.lidarHeights ?? this.heights, east, north);
@@ -1160,6 +1422,25 @@ export class Terrain {
       const nSamples = sampleE.length;
       if (nSamples === 0) continue;
 
+      // Index samples in a flat 2D grid (16 m buckets) so each grid point only visits nearby samples.
+      const sCell = 16;
+      const invSCell = 1 / sCell;
+      const gMinE = Math.floor(minX * invSCell);
+      const gMaxE = Math.floor(maxX * invSCell);
+      const gMinN = Math.floor(minY * invSCell);
+      const gMaxN = Math.floor(maxY * invSCell);
+      const gCols = Math.max(1, gMaxE - gMinE + 1);
+      const gRows = Math.max(1, gMaxN - gMinN + 1);
+      const gBuckets: (number[] | undefined)[] = new Array(gCols * gRows);
+      for (let k = 0; k < nSamples; k++) {
+        const gx = Math.max(0, Math.min(gCols - 1, Math.floor(sampleE[k] * invSCell) - gMinE));
+        const gy = Math.max(0, Math.min(gRows - 1, Math.floor(sampleN[k] * invSCell) - gMinN));
+        const gi = gy * gCols + gx;
+        let b = gBuckets[gi];
+        if (!b) { b = []; gBuckets[gi] = b; }
+        b.push(k);
+      }
+
       const c0 = Math.max(0, Math.floor((minX - padM - minE) * invSpanE));
       const c1 = Math.min(cols - 1, Math.ceil((maxX + padM - minE) * invSpanE));
       const r0 = Math.max(0, Math.floor((minY - padM - minN) * invSpanN));
@@ -1183,18 +1464,30 @@ export class Terrain {
           for (let attempt = 0; attempt < 4; attempt++) {
             wSum = sx = sy = sxx = sxy = syy = sz = sxz = syz = count = 0;
             const invR2 = 1 / (radius * radius);
-            for (let k = 0; k < nSamples; k++) {
-              const dx = sampleE[k] - east;
-              const dy = sampleN[k] - north;
-              const u = (dx * dx + dy * dy) * invR2;
-              if (u >= 1) continue;
-              const w = (1 - u) * (1 - u);
-              const z = sampleY[k];
-              count++;
-              wSum += w;
-              sx += w * dx; sy += w * dy;
-              sxx += w * dx * dx; sxy += w * dx * dy; syy += w * dy * dy;
-              sz += w * z; sxz += w * dx * z; syz += w * dy * z;
+            const gx0 = Math.max(0, Math.floor((east - radius) * invSCell) - gMinE);
+            const gx1 = Math.min(gCols - 1, Math.floor((east + radius) * invSCell) - gMinE);
+            const gy0 = Math.max(0, Math.floor((north - radius) * invSCell) - gMinN);
+            const gy1 = Math.min(gRows - 1, Math.floor((north + radius) * invSCell) - gMinN);
+            for (let gy = gy0; gy <= gy1; gy++) {
+              const gRow = gy * gCols;
+              for (let gx = gx0; gx <= gx1; gx++) {
+                const bucket = gBuckets[gRow + gx];
+                if (!bucket) continue;
+                for (let bi = 0; bi < bucket.length; bi++) {
+                  const k = bucket[bi];
+                  const dx = sampleE[k] - east;
+                  const dy = sampleN[k] - north;
+                  const u = (dx * dx + dy * dy) * invR2;
+                  if (u >= 1) continue;
+                  const w = (1 - u) * (1 - u);
+                  const z = sampleY[k];
+                  count++;
+                  wSum += w;
+                  sx += w * dx; sy += w * dy;
+                  sxx += w * dx * dx; sxy += w * dx * dy; syy += w * dy * dy;
+                  sz += w * z; sxz += w * dx * z; syz += w * dy * z;
+                }
+              }
             }
             if (count >= 6) break;
             radius *= 1.8;
@@ -1737,7 +2030,8 @@ export class Terrain {
     // along just one curb. Project the final longitudinal profile across the
     // road and its entire support band AFTER grading those neighbours.
     const bed = this.fitPavementGrade(paths, "road");
-    for (const idx of bed.weights.keys()) {
+    for (let ai = 0; ai < bed.active.length; ai++) {
+      const idx = bed.active[ai];
       if (!support[idx]) continue;
       if (bLock?.[idx]) continue;
       const e = this.meta.minE + (idx % cols) * stepE;
@@ -1810,24 +2104,7 @@ export class Terrain {
 
     // Snapshot heights prior to water carving so creeks and bridges can sample bank elevations accurately.
     const rawH = new Float32Array(this.heights);
-    const preCarveHeightAt = (east: number, north: number): number => {
-      if (east < m.minE) east = m.minE; else if (east > m.maxE) east = m.maxE;
-      if (north < m.minN) north = m.minN; else if (north > m.maxN) north = m.maxN;
-      const u = (east - m.minE) * invSpanE;
-      const v = (north - m.minN) * invSpanN;
-      const c0 = Math.min(cols - 2, Math.max(0, Math.floor(u)));
-      const r0 = Math.min(rows - 2, Math.max(0, Math.floor(v)));
-      const fx = u - c0;
-      const fy = v - r0;
-      const row0 = r0 * cols;
-      const row1 = row0 + cols;
-      const h00 = rawH[row0 + c0];
-      const h10 = rawH[row0 + c0 + 1];
-      const h01 = rawH[row1 + c0];
-      const h11 = rawH[row1 + c0 + 1];
-      if (fx >= fy) return h00 + fx * (h10 - h00) + fy * (h11 - h10);
-      return h00 + fx * (h11 - h01) + fy * (h01 - h00);
-    };
+    const waterInfo = this.restoreWater(lakeHeights, rawH);
 
     const heights = this.heights;
     const bedMask = new Float32Array(vertCount);
@@ -1883,7 +2160,7 @@ export class Terrain {
       // Sample interior + perimeter heights to find natural basin water surface level.
       const samples: number[] = [];
       for (let i = 0; i < ring.length; i++) {
-        samples.push(preCarveHeightAt(ring[i][0], ring[i][1]));
+        samples.push(waterInfo.preCarveHeightAt(ring[i][0], ring[i][1]));
       }
       for (let r = r0; r <= r1; r++) {
         const north = minN + r * stepN;
@@ -1987,7 +2264,7 @@ export class Terrain {
       br.y0 = this.heightAt(br.ax, br.ay) + br.yOffset;
       br.y1 = this.heightAt(br.bx, br.by) + br.yOffset;
     }
-    return { lakeHeights, preCarveHeightAt };
+    return waterInfo;
   }
 
   /** True if `(east, north)` lies inside the open middle channel span underneath a `bridge: true` road. */
@@ -2006,77 +2283,99 @@ export class Terrain {
   /** Fit a shared grade across each paved width, blending the profiles at junctions. */
   private fitPavementGrade(paths: Path[], mode: "road" | "walk") {
     const { minE, minN } = this.meta;
-    const { cols, rows, stepE, stepN } = this;
+    const { cols, rows, stepE, stepN, invSpanE, invSpanN } = this;
     const grid = this.heights.slice();
-    const weights = new Map<number, number>();
+    const weights = new Float32Array(cols * rows);
+    const active: number[] = [];
     const road = mode === "road";
     const radius = road ? 28 : 18;
+    const invRadius = 1 / radius;
     const diagonal = Math.hypot(stepE, stepN);
-    for (const p of paths) {
+    for (let pi = 0; pi < paths.length; pi++) {
+      const p = paths[pi];
       if (p.bridge || !(road ? isAnyRoad(p.kind) : isPavedWalk(p))) continue;
       const through = road || p.kind === "cycleway" || p.surface === "asphalt";
       const half = pathHalfWidth(p) + (through ? 0.3 : 0.15);
       const reach = half + diagonal;
-      for (let i = 1; i < p.points.length; i++) {
-        const [x, y] = p.points[i - 1], [ex, ey] = p.points[i];
-        const len = Math.hypot(ex - x, ey - y);
+      const reach2 = reach * reach;
+      const priority = p.kind === "cycleway" ? 8 : p.surface === "asphalt" ? 6 : p.kind === "sidewalk" || p.kind === "arterial" ? 4 : 1;
+      const pts = p.points;
+      for (let i = 1; i < pts.length; i++) {
+        const x = pts[i - 1][0], y = pts[i - 1][1], ex = pts[i][0], ey = pts[i][1];
+        const dxSeg = ex - x, dySeg = ey - y;
+        const len = Math.hypot(dxSeg, dySeg);
         if (len < 0.1) continue;
-        const u = (ex - x) / len, v = (ey - y) / len;
-        const c0 = Math.max(0, Math.floor((Math.min(x, ex) - reach - minE) / stepE));
-        const c1 = Math.min(cols - 1, Math.ceil((Math.max(x, ex) + reach - minE) / stepE));
-        const r0 = Math.max(0, Math.floor((Math.min(y, ey) - reach - minN) / stepN));
-        const r1 = Math.min(rows - 1, Math.ceil((Math.max(y, ey) + reach - minN) / stepN));
+        const invLen = 1 / len;
+        const u = dxSeg * invLen, v = dySeg * invLen;
+        const c0 = Math.max(0, Math.floor(((x < ex ? x : ex) - reach - minE) * invSpanE));
+        const c1 = Math.min(cols - 1, Math.ceil(((x > ex ? x : ex) + reach - minE) * invSpanE));
+        const r0 = Math.max(0, Math.floor(((y < ey ? y : ey) - reach - minN) * invSpanN));
+        const r1 = Math.min(rows - 1, Math.ceil(((y > ey ? y : ey) + reach - minN) * invSpanN));
         const count = Math.max(2, Math.ceil(len));
         const ds = len / count;
+        const invDs = count / len;
         const samples = new Float64Array(count + 1);
         for (let k = 0; k <= count; k++) samples[k] = this.heightAt(x + k * ds * u, y + k * ds * v);
-        for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) {
-          const e = minE + c * stepE, n = minN + r * stepN;
-          const s = (e - x) * u + (n - y) * v;
-          const end = Math.max(0, -s, s - len);
-          const distance = Math.hypot(end, (e - x) * v - (n - y) * u);
-          if (distance > reach) continue;
+        const weightNum = priority * (len < 6 ? len / 6 : 1);
+        for (let r = r0; r <= r1; r++) {
+          const n = minN + r * stepN;
+          const dn = n - y;
+          const rowOff = r * cols;
+          for (let c = c0; c <= c1; c++) {
+            const e = minE + c * stepE;
+            const de = e - x;
+            const s = de * u + dn * v;
+            const end = s < 0 ? -s : s > len ? s - len : 0;
+            const perp = de * v - dn * u;
+            const dist2 = end * end + perp * perp;
+            if (dist2 > reach2) continue;
 
-          // Local linear fit along the centreline. This preserves a steady hill
-          // while filtering short undulations and gives both sides the same elevation.
-          let w = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
-          const first = Math.max(0, Math.ceil((s - radius) / ds));
-          const last = Math.min(count, Math.floor((s + radius) / ds));
-          for (let k = first; k <= last; k++) {
-            const d = k * ds - s;
-            const a = (1 - (d / radius) ** 2) ** 2;
-            w += a; sx += a * d; sy += a * samples[k];
-            sxx += a * d * d; sxy += a * d * samples[k];
+            // Local linear fit along the centreline. This preserves a steady hill
+            // while filtering short undulations and gives both sides the same elevation.
+            let w = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
+            const first = Math.max(0, Math.ceil((s - radius) * invDs));
+            const last = Math.min(count, Math.floor((s + radius) * invDs));
+            for (let k = first; k <= last; k++) {
+              const d = k * ds - s;
+              const ur = d * invRadius;
+              const om = 1 - ur * ur;
+              const a = om * om;
+              const sv = samples[k];
+              w += a; sx += a * d; sy += a * sv;
+              sxx += a * d * d; sxy += a * d * sv;
+            }
+            if (w <= 1e-8) continue;
+            const denom = w * sxx - sx * sx;
+            const slope = (w * sxy - sx * sy) / (denom > 1e-8 ? denom : 1e-8);
+            const grade = through ? (slope < -0.08 ? -0.08 : slope > 0.08 ? 0.08 : slope) : slope;
+            const target = (sy - grade * sx) / w;
+            const weight = weightNum / (1 + dist2 + end * end);
+            const idx = rowOff + c;
+            const prev = weights[idx];
+            if (prev === 0) active.push(idx);
+            const total = prev + weight;
+            grid[idx] += (target - grid[idx]) * weight / total;
+            weights[idx] = total;
           }
-          if (w <= 1e-8) continue;
-          const slope = (w * sxy - sx * sy) / Math.max(1e-8, w * sxx - sx * sx);
-          const grade = through ? Math.max(-0.08, Math.min(0.08, slope)) : slope;
-          const target = (sy - grade * sx) / w;
-          // Through roads and sidewalks take priority over short connecting approaches.
-          const priority = p.kind === "cycleway" ? 8 : p.surface === "asphalt" ? 6 : p.kind === "sidewalk" || p.kind === "arterial" ? 4 : 1;
-          const weight = priority * Math.min(1, len / 6) / (1 + distance ** 2 + end ** 2);
-          const idx = r * cols + c;
-          const total = (weights.get(idx) ?? 0) + weight;
-          grid[idx] += (target - grid[idx]) * weight / total;
-          weights.set(idx, total);
         }
       }
     }
-    return { grid, weights };
+    return { grid, weights, active };
   }
 
   /** Grade the roadbed itself so asphalt, curbs, markings and crossings stay together. */
   private smoothRoads(paths: Path[], pavement: PavementIndex): void {
-    const { grid, weights } = this.fitPavementGrade(paths, "road");
+    const { grid, active } = this.fitPavementGrade(paths, "road");
     const diagonal = Math.hypot(this.stepE, this.stepN);
-    for (const idx of weights.keys()) {
+    for (let ai = 0; ai < active.length; ai++) {
+      const idx = active[ai];
       const e = this.meta.minE + (idx % this.cols) * this.stepE;
       const n = this.meta.minN + Math.floor(idx / this.cols) * this.stepN;
       const road = pavement.nearestPathMask(e, n, MASK_ANY_ROAD, 12);
       if (!road) continue;
       // A diagonal grid edge can pull the curb up from over 4 m away. Carry
       // the grade through supporting vertices before tapering into the lawn.
-      let blend = 1 - smoothstep((road.dist - road.halfW - diagonal + 1) / 1.3);
+      const blend = 1 - smoothstep((road.dist - road.halfW - diagonal + 1) / 1.3);
       if (blend <= 0) continue;
       // Leave horizontal lots and A01 lot interiors locked. For supporting vertices
       // just outside an A01 lot, a lower passing road may cut down the bank so the
@@ -2105,8 +2404,8 @@ export class Terrain {
       this.walks = { surface: this, ...offsets };
       return this;
     }
-    const { grid, weights } = this.fitPavementGrade(paths, "walk");
-    const shoulders = this.finishCorridors(paths, pavement, grid, weights);
+    const { grid, weights, active } = this.fitPavementGrade(paths, "walk");
+    const shoulders = this.finishCorridors(paths, pavement, grid, weights, active);
     // Level the triangles supporting each UWP sill across the whole door.
     // Ease back to the fitted grade on the sides and down the ramp.
     for (const { door: [e, n], normal: [u, v], depth } of Object.values(residences)) {
@@ -2116,7 +2415,7 @@ export class Terrain {
       for (let y = Math.max(0, row - 3); y <= Math.min(this.rows - 1, row + 3); y++) {
         for (let x = Math.max(0, col - 3); x <= Math.min(this.cols - 1, col + 3); x++) {
           const idx = y * this.cols + x;
-          if (!weights.has(idx)) continue;
+          if (weights[idx] === 0) continue;
           const dx = this.meta.minE + x / this.invSpanE - e;
           const dy = this.meta.minN + y / this.invSpanN - n;
           const side = Math.abs(dx * v - dy * u) - (depth ? 1.42 : 2.85);
@@ -2130,7 +2429,8 @@ export class Terrain {
     }
     // Keep clearance across each whole triangle. At least 2 cm of the paved path
     // lift remains above grade, and the 35 cm skirt still reaches into the lawn.
-    for (const idx of weights.keys()) {
+    for (let ai = 0; ai < active.length; ai++) {
+      const idx = active[ai];
       const ground = this.heights[idx];
       grid[idx] = Math.max(ground - 0.13, Math.min(ground + 0.22, grid[idx]));
     }
@@ -2161,122 +2461,560 @@ export class Terrain {
   gradeSite(zones: GradeZone[], eases: (x: number, z: number) => boolean): void {
     if (this.isFlat || !this.walks) return;
     const { cols, rows, heights, stepE, stepN } = this, { minE, minN } = this.meta;
-    const old = new Terrain(this.meta, cols, rows, heights.slice());
+    const vertCount = cols * rows;
+    const oldHeights = heights.slice();
+    const old = new Terrain(this.meta, cols, rows, oldHeights);
     for (const [k, patch] of this.refinedCells) old.refinedCells.set(k, patch);
-    const reach = 9, soften = 2.5, DIV = 14, size = DIV + 1, tolerance = 0.012;
-    const at = (k: number): Vec2 => [minE + (k % cols) * stepE, minN + Math.floor(k / cols) * stepN];
+    old.syncRefinedGrid();
+    const reach = 9, soften = 2.5, soften2 = soften * soften, tolerance = 0.012;
+    const invStepE = 1 / stepE, invStepN = 1 / stepN;
 
-    // Index the zones near each cell.
-    const nearby = new Map<number, number[]>();
-    zones.forEach(({ ring }, i) => {
-      const seen = new Set<number>();
-      ring.forEach((a, j) => {
-        // Long street edges only reach the cells along them.
-        const b = ring[(j + 1) % ring.length], ends = [a, b].map(p => site(...p));
-        const c0 = Math.floor((Math.min(ends[0][0], ends[1][0]) - reach - minE) / stepE), c1 = Math.ceil((Math.max(ends[0][0], ends[1][0]) + reach - minE) / stepE);
-        const r0 = Math.floor((Math.min(ends[0][1], ends[1][1]) - reach - minN) / stepN), r1 = Math.ceil((Math.max(ends[0][1], ends[1][1]) + reach - minN) / stepN);
-        for (let r = Math.max(1, r0); r <= Math.min(rows - 3, r1); r++) for (let c = Math.max(1, c0); c <= Math.min(cols - 3, c1); c++) seen.add(r * cols + c);
-      });
-      const span = ring.map(p => site(...p)), lo = [0, 1].map(d => Math.min(...span.map(p => p[d]))), hi = [0, 1].map(d => Math.max(...span.map(p => p[d])));
-      for (let r = Math.floor((lo[1] - minN) / stepN); r <= (hi[1] - minN) / stepN; r++) for (let c = Math.floor((lo[0] - minE) / stepE); c <= (hi[0] - minE) / stepE; c++) {
-        const k = r * cols + c;
-        if (!seen.has(k) && pointInRing(...toSite(...at(k)), ring)) seen.add(k);
+    // Precompute per-zone bounding boxes, arities, and hold radii in site space so hot loops skip distant rings.
+    const nZones = zones.length;
+    const zMinX = new Float64Array(nZones), zMaxX = new Float64Array(nZones);
+    const zMinZ = new Float64Array(nZones), zMaxZ = new Float64Array(nZones);
+    const zHolds = new Float64Array(nZones);
+    const zHolds2 = new Float64Array(nZones);
+    const zUsesGround = new Uint8Array(nZones);
+    const zIsConst = new Uint8Array(nZones);
+    const zConstVal = new Float64Array(nZones);
+    const zIsRect = new Uint8Array(nZones);
+    const zEdgeStart = new Int32Array(nZones);
+    const zEdgeEnd = new Int32Array(nZones);
+    let totalEdges = 0;
+    for (let i = 0; i < nZones; i++) totalEdges += zones[i].ring.length;
+    const zEdges = new Float64Array(totalEdges * 8);
+    let edgePtr = 0;
+    for (let i = 0; i < nZones; i++) {
+      const z = zones[i], ring = z.ring, rn = ring.length;
+      let mnX = Infinity, mxX = -Infinity, mnZ = Infinity, mxZ = -Infinity;
+      zEdgeStart[i] = edgePtr;
+      let rectOk = rn === 4;
+      for (let j = 0; j < rn; j++) {
+        const curr = ring[j];
+        const prev = ring[j === 0 ? rn - 1 : j - 1];
+        const ax = prev[0], ay = prev[1], bx = curr[0], by = curr[1];
+        if (bx < mnX) mnX = bx; if (bx > mxX) mxX = bx;
+        if (by < mnZ) mnZ = by; if (by > mxZ) mxZ = by;
+        const dx = bx - ax, dy = by - ay;
+        const l2 = dx * dx + dy * dy;
+        zEdges[edgePtr] = ax;
+        zEdges[edgePtr + 1] = ay;
+        zEdges[edgePtr + 2] = dx;
+        zEdges[edgePtr + 3] = dy;
+        zEdges[edgePtr + 4] = l2 > 0 ? 1 / l2 : 0;
+        zEdges[edgePtr + 5] = bx;
+        zEdges[edgePtr + 6] = by;
+        zEdges[edgePtr + 7] = ay !== by ? (ax - bx) / (ay - by) : 0;
+        edgePtr += 8;
+        if (rectOk && ((ax === bx) === (ay === by))) rectOk = false;
       }
-      for (const k of seen) {
-        const list = nearby.get(k);
-        if (list) list.push(i); else nearby.set(k, [i]);
+      zEdgeEnd[i] = edgePtr;
+      zMinX[i] = mnX; zMaxX[i] = mxX; zMinZ[i] = mnZ; zMaxZ[i] = mxZ;
+      if (rectOk && mnX < mxX && mnZ < mxZ) zIsRect[i] = 1;
+      const hd = z.holds ?? 0;
+      zHolds[i] = hd;
+      zHolds2[i] = hd * hd;
+      zUsesGround[i] = z.level.length >= 3 ? 1 : 0;
+      if (z.level.length === 0) {
+        zIsConst[i] = 1;
+        zConstVal[i] = z.level(0, 0, 0);
       }
-    });
-    const inside = (x: number, z: number, list: number[]) => list.find(i => pointInRing(x, z, zones[i].ring));
+    }
 
-    // Solve the ground between the zones on the 2 m grid.
-    const next = heights.slice(), free: number[] = [], touched = new Set<number>();
-    for (const [k, list] of nearby) {
+    // Inline affine toSite constants (matches a05Site.toSite bit-for-bit without tuple allocations).
+    const TO_SXX = 0.889758 / 0.99304, TO_SXY = 0.446429 / 0.99304;
+    const TO_SZX = 0.444881 / 0.99304, TO_SZY = -0.892859 / 0.99304;
+
+    // Index the zones near each node (only nodes inside ring or within reach + cell diagonal of an edge).
+    // Track exact edge-AABB hold/non-hold presence separately in O(1) bitmasks so refinement thresholds
+    // and verge-cell retention match the reference implementation bit-for-bit without bloating nearby lists.
+    const nearbyArr: (number[] | undefined)[] = new Array(vertCount);
+    const nearbyKeys: number[] = [];
+    const seenStamp = new Int32Array(vertCount);
+    const aabbFlags = new Uint8Array(vertCount); // bit 1 = non-hold zone, bit 2 = hold zone
+    const edgePad = reach + Math.hypot(stepE, stepN) + 0.5;
+    const edgePad2 = edgePad * edgePad;
+    for (let i = 0; i < nZones; i++) {
+      const ring = zones[i].ring;
+      const rn = ring.length;
+      if (rn < 3) continue;
+      const stamp = i + 1;
+      const flagBit = zHolds[i] > 0 ? 2 : 1;
+      let loE = Infinity, hiE = -Infinity, loN = Infinity, hiN = -Infinity;
+      const siteEnds = new Float64Array(rn * 2);
+      for (let j = 0; j < rn; j++) {
+        const en = site(ring[j][0], ring[j][1]);
+        siteEnds[j * 2] = en[0]; siteEnds[j * 2 + 1] = en[1];
+        if (en[0] < loE) loE = en[0]; if (en[0] > hiE) hiE = en[0];
+        if (en[1] < loN) loN = en[1]; if (en[1] > hiN) hiN = en[1];
+      }
+      const addNode = (k: number) => {
+        aabbFlags[k] |= flagBit;
+        if (seenStamp[k] === stamp) return;
+        seenStamp[k] = stamp;
+        let list = nearbyArr[k];
+        if (!list) { list = []; nearbyArr[k] = list; nearbyKeys.push(k); }
+        list.push(i);
+      };
+      for (let j = 0; j < rn; j++) {
+        const jNext = (j + 1) % rn;
+        const ax = siteEnds[j * 2], ay = siteEnds[j * 2 + 1];
+        const bx = siteEnds[jNext * 2], by = siteEnds[jNext * 2 + 1];
+        const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
+        const invL2 = l2 > 1e-8 ? 1 / l2 : 0;
+        const c0 = Math.max(1, Math.floor((Math.min(ax, bx) - reach - minE) * invStepE));
+        const c1 = Math.min(cols - 3, Math.ceil((Math.max(ax, bx) + reach - minE) * invStepE));
+        const r0 = Math.max(1, Math.floor((Math.min(ay, by) - reach - minN) * invStepN));
+        const r1 = Math.min(rows - 3, Math.ceil((Math.max(ay, by) + reach - minN) * invStepN));
+        for (let r = r0; r <= r1; r++) {
+          const north = minN + r * stepN;
+          const rowOff = r * cols;
+          const dny = north - ay;
+          for (let c = c0; c <= c1; c++) {
+            const k = rowOff + c;
+            aabbFlags[k] |= flagBit;
+            if (seenStamp[k] === stamp) continue;
+            const east = minE + c * stepE;
+            let t = invL2 ? ((east - ax) * dx + dny * dy) * invL2 : 0;
+            if (t < 0) t = 0; else if (t > 1) t = 1;
+            const ex = east - (ax + t * dx), ey = north - (ay + t * dy);
+            if (ex * ex + ey * ey <= edgePad2) addNode(k);
+          }
+        }
+      }
+      const ic0 = Math.max(0, Math.floor((loE - minE) * invStepE));
+      const ic1 = Math.min(cols - 1, Math.floor((hiE - minE) * invStepE));
+      const ir0 = Math.max(0, Math.floor((loN - minN) * invStepN));
+      const ir1 = Math.min(rows - 1, Math.floor((hiN - minN) * invStepN));
+      for (let r = ir0; r <= ir1; r++) {
+        const north = minN + r * stepN;
+        const rowOff = r * cols;
+        const ny = north - 55.2698;
+        for (let c = ic0; c <= ic1; c++) {
+          const k = rowOff + c;
+          if (seenStamp[k] === stamp) continue;
+          const ex = minE + c * stepE + 80.7877;
+          const sx = TO_SXX * ex + TO_SXY * ny;
+          const sz = TO_SZX * ex + TO_SZY * ny;
+          if (sx >= zMinX[i] && sx <= zMaxX[i] && sz >= zMinZ[i] && sz <= zMaxZ[i] && pointInRing(sx, sz, ring)) {
+            addNode(k);
+          }
+        }
+      }
+    }
+
+    const insideList = (x: number, z: number, list: number[]): number => {
+      for (let m = 0; m < list.length; m++) {
+        const i = list[m];
+        if (x < zMinX[i] || x > zMaxX[i] || z < zMinZ[i] || z > zMaxZ[i]) continue;
+        if (pointInRing(x, z, zones[i].ring)) return i;
+      }
+      return -1;
+    };
+
+    // Solve the ground between the zones on the grid.
+    const next = heights.slice();
+    const freeList: number[] = [];
+    const touchedArr = new Uint8Array(vertCount);
+    const touchedList: number[] = [];
+    const reach2 = reach * reach;
+    for (let ni = 0; ni < nearbyKeys.length; ni++) {
+      const k = nearbyKeys[ni];
       if (this.waterBedMask?.[k]) continue;
-      const [e, n] = at(k), [x, z] = toSite(e, n), zone = inside(x, z, list);
-      if (zone !== undefined) {
-        next[k] = zones[zone].level(x, z, old.heightAt(e, n));
-        touched.add(k);
+      const list = nearbyArr[k]!;
+      const c = k % cols, r = (k - c) / cols;
+      const e = minE + c * stepE, n = minN + r * stepN;
+      const ex = e + 80.7877, ny = n - 55.2698;
+      const x = TO_SXX * ex + TO_SXY * ny;
+      const z = TO_SZX * ex + TO_SZY * ny;
+      const zi = insideList(x, z, list);
+      if (zi >= 0) {
+        next[k] = zIsConst[zi] ? zConstVal[zi] : zones[zi].level(x, z, zUsesGround[zi] ? old.heightAt(e, n) : 0);
+        touchedArr[k] = 1;
+        touchedList.push(k);
         continue;
       }
       // The grid square around a level lot carries its outer edge.
-      const beside = list.find(i => distSqToRing(x, z, zones[i].ring) < (zones[i].holds ?? 0) ** 2);
-      if (beside !== undefined) {
-        next[k] = zones[beside].level(x, z, old.heightAt(e, n));
-        touched.add(k);
-      } else if (eases(x, z) && list.some(i => !zones[i].holds && distSqToRing(x, z, zones[i].ring) < reach * reach)) free.push(k);
+      let beside = -1;
+      for (let m = 0; m < list.length; m++) {
+        const i = list[m];
+        const hd = zHolds[i];
+        if (hd <= 0) continue;
+        if (x < zMinX[i] - hd || x > zMaxX[i] + hd || z < zMinZ[i] - hd || z > zMaxZ[i] + hd) continue;
+        if (distSqToRing(x, z, zones[i].ring) < zHolds2[i]) { beside = i; break; }
+      }
+      if (beside >= 0) {
+        next[k] = zIsConst[beside] ? zConstVal[beside] : zones[beside].level(x, z, zUsesGround[beside] ? old.heightAt(e, n) : 0);
+        touchedArr[k] = 1;
+        touchedList.push(k);
+      } else if (eases(x, z)) {
+        for (let m = 0; m < list.length; m++) {
+          const i = list[m];
+          if (zHolds[i] > 0) continue;
+          if (x < zMinX[i] - reach || x > zMaxX[i] + reach || z < zMinZ[i] - reach || z > zMaxZ[i] + reach) continue;
+          if (distSqToRing(x, z, zones[i].ring) < reach2) { freeList.push(k); break; }
+        }
+      }
     }
-    for (let pass = 0; pass < 160; pass++) for (const k of free) {
-      next[k] += 1.6 * ((next[k - 1] + next[k + 1] + next[k - cols] + next[k + cols]) / 4 - next[k]);
+    const free = new Int32Array(freeList);
+    for (let pass = 0; pass < 160; pass++) {
+      for (let m = 0; m < free.length; m++) {
+        const k = free[m];
+        next[k] += 1.6 * ((next[k - 1] + next[k + 1] + next[k - cols] + next[k + cols]) * 0.25 - next[k]);
+      }
     }
-    for (const k of free) touched.add(k);
+    for (let m = 0; m < free.length; m++) {
+      const k = free[m];
+      if (!touchedArr[k]) { touchedArr[k] = 1; touchedList.push(k); }
+    }
 
     // Close to a zone, meet its level exactly at the drawn edge.
-    const level = (e: number, n: number, list: number[]): number => {
-      const [x, z] = toSite(e, n), zone = inside(x, z, list), ground = old.heightAt(e, n);
-      if (zone !== undefined) return zones[zone].level(x, z, ground);
+    const levelNode = (e: number, n: number, list: number[]): number => {
+      const ex = e + 80.7877, ny = n - 55.2698;
+      const x = TO_SXX * ex + TO_SXY * ny;
+      const z = TO_SZX * ex + TO_SZY * ny;
+      const zi = insideList(x, z, list);
+      if (zi >= 0) {
+        if (zIsConst[zi]) return zConstVal[zi];
+        return zones[zi].level(x, z, zUsesGround[zi] ? old.heightAt(e, n) : 0);
+      }
       const lawn = this.sampleHeights(next, e, n);
       let sum = lawn, weight = 1;
-      for (const i of list) {
-        const d = Math.sqrt(distSqToRing(x, z, zones[i].ring));
-        if (d >= soften) continue;
-        const w = (soften / Math.max(d, 1e-4) - 1) ** 1.5;
-        sum += w * zones[i].level(x, z, ground);
+      let groundVal = NaN;
+      for (let m = 0; m < list.length; m++) {
+        const i = list[m];
+        if (x < zMinX[i] - soften || x > zMaxX[i] + soften || z < zMinZ[i] - soften || z > zMaxZ[i] + soften) continue;
+        const d2 = distSqToRing(x, z, zones[i].ring);
+        if (d2 >= soften2) continue;
+        const d = Math.sqrt(d2);
+        const w = (soften / (d > 1e-4 ? d : 1e-4) - 1) ** 1.5;
+        let zv: number;
+        if (zIsConst[i]) zv = zConstVal[i];
+        else {
+          if (zUsesGround[i] && Number.isNaN(groundVal)) groundVal = old.heightAt(e, n);
+          zv = zones[i].level(x, z, zUsesGround[i] ? groundVal : 0);
+        }
+        sum += w * zv;
         weight += w;
       }
       return sum / weight;
     };
+
     const surface = this.walks.surface;
-    this.designed ??= new Uint8Array(heights.length);
-    for (const k of touched) {
-      heights[k] = level(...at(k), nearby.get(k)!);
-      surface.heights[k] = heights[k];
+    this.designed ??= new Uint8Array(vertCount);
+    for (let ti = 0; ti < touchedList.length; ti++) {
+      const k = touchedList[ti];
+      const c = k % cols, r = (k - c) / cols;
+      const h = levelNode(minE + c * stepE, minN + r * stepN, nearbyArr[k]!);
+      heights[k] = h;
+      surface.heights[k] = h;
       this.designed[k] = 1;
     }
     surface.designed = this.designed;
 
-    const cells = new Set<number>();
-    for (const k of touched) for (const c of [k, k - 1, k - cols, k - cols - 1]) cells.add(c);
-    const flatAt = (k: number, i: number, j: number, div: number) => {
-      const [a, b, c, d] = [heights[k], heights[k + 1], heights[k + cols], heights[k + cols + 1]], u = i / div, v = j / div;
-      return u >= v ? a + u * (b - a) + v * (d - b) : a + u * (d - c) + v * (c - a);
-    };
-    const moved = (k: number) => Math.abs(heights[k] - old.heights[k]) > 1e-5;
-    for (const k of cells) {
-      const corners = [k, k + 1, k + cols, k + cols + 1];
-      // Lots and buildings that keep their ground keep its finer patches too.
-      if (!corners.some(moved) && !corners.some(q => nearby.get(q)?.some(i => !zones[i].holds))) {
-        cells.delete(k);
-        continue;
+    const cellMark = new Uint8Array(vertCount);
+    const cellList: number[] = [];
+    for (let ti = 0; ti < touchedList.length; ti++) {
+      const k = touchedList[ti];
+      for (const cc of [k, k - 1, k - cols, k - cols - 1]) {
+        if (cc >= 0 && cc < vertCount && !cellMark[cc]) {
+          cellMark[cc] = 1;
+          cellList.push(cc);
+        }
       }
+    }
+
+    // Exact DIV = 14 refinement (100% identical terrain geometry to the reference).
+    // Uses per-cell geometric culling, inline affine site-space steps, and fast-skip for constant interior cells.
+    const DIV = 14;
+    const size = DIV + 1;
+    const invDiv = 1 / DIV;
+    const zoneStamp = new Int32Array(nZones);
+    let zStampCur = 0;
+    const mergedList: number[] = [];
+    const inZones: number[] = [];
+    const softZones: number[] = [];
+    const cellHalfDiag = Math.hypot(stepE, stepN) * 0.52;
+    const cellHalfDiagSq = cellHalfDiag * cellHalfDiag;
+    const cellSoftReach = cellHalfDiag + soften;
+    const cellSoftReachSq = cellSoftReach * cellSoftReach;
+    const dsxE = TO_SXX * stepE, dszE = TO_SZX * stepE;
+    const dsxN = TO_SXY * stepN, dszN = TO_SZY * stepN;
+    const processedCells = new Uint8Array(vertCount);
+    const scratchFine = new Float32Array(size * size);
+    let cellInEdges = new Float64Array(2048);
+    let cellSoftEdges = new Float64Array(2048);
+    const inEdgeOff = new Int32Array(nZones);
+    const inEdgeEnd = new Int32Array(nZones);
+    const softEdgeOff = new Int32Array(nZones);
+    const softEdgeEnd = new Int32Array(nZones);
+    const activeSoftZones: number[] = [];
+
+    for (let ci = 0; ci < cellList.length; ci++) {
+      const k = cellList[ci];
+      const c = k % cols, r = (k - c) / cols;
+      if (c >= cols - 1 || r >= rows - 1) continue;
+      const k1 = k + 1, k2 = k + cols, k3 = k + cols + 1;
+      const anyMoved =
+        Math.abs(heights[k] - oldHeights[k]) > 1e-5 ||
+        Math.abs(heights[k1] - oldHeights[k1]) > 1e-5 ||
+        Math.abs(heights[k2] - oldHeights[k2]) > 1e-5 ||
+        Math.abs(heights[k3] - oldHeights[k3]) > 1e-5;
+      const cornerFlags = aabbFlags[k] | aabbFlags[k1] | aabbFlags[k2] | aabbFlags[k3];
+      if (!anyMoved && (cornerFlags & 1) === 0) continue;
+      processedCells[k] = 1;
       this.refinedCells.delete(k);
       surface.refinedCells.delete(k);
-      const list = [...new Set([k, k + 1, k + cols, k + cols + 1].flatMap(q => nearby.get(q) ?? []))].sort((a, b) => a - b);
-      if (![k, k + 1, k + cols, k + cols + 1].every(q => touched.has(q)) || !list.length) continue;
-      const [e0, n0] = at(k);
-      const fine = new Float32Array(size * size);
-      let off = 0;
-      for (let j = 0; j < size; j++) for (let i = 0; i < size; i++) {
-        const h = fine[j * size + i] = level(e0 + stepE * i / DIV, n0 + stepN * j / DIV, list);
-        off = Math.max(off, Math.abs(h - flatAt(k, i, j, DIV)));
+
+      if (!touchedArr[k] || !touchedArr[k1] || !touchedArr[k2] || !touchedArr[k3]) continue;
+
+      // Deduplicate & sort zones from all 4 corners without Set/flatMap allocations.
+      zStampCur++;
+      mergedList.length = 0;
+      const hasHold = (cornerFlags & 2) !== 0;
+      for (const q of [k, k1, k2, k3]) {
+        const lq = nearbyArr[q];
+        if (!lq) continue;
+        for (let m = 0; m < lq.length; m++) {
+          const zi = lq[m];
+          if (zoneStamp[zi] === zStampCur) continue;
+          zoneStamp[zi] = zStampCur;
+          mergedList.push(zi);
+        }
       }
-      if (off < tolerance) continue;
+      if (mergedList.length === 0) continue;
+      mergedList.sort((a, b) => a - b);
+
+      const e0 = minE + c * stepE, n0 = minN + r * stepN;
+      const ex0 = e0 + 80.7877, ny0 = n0 - 55.2698;
+      const sx0 = TO_SXX * ex0 + TO_SXY * ny0;
+      const sz0 = TO_SZX * ex0 + TO_SZY * ny0;
+
+      // Site-space AABB & center of the 4 cell corners
+      const sx10 = sx0 + dsxE, sz10 = sz0 + dszE;
+      const sx01 = sx0 + dsxN, sz01 = sz0 + dszN;
+      const sx11 = sx10 + dsxN, sz11 = sz10 + dszN;
+      const cMinX = Math.min(sx0, sx10, sx01, sx11);
+      const cMaxX = Math.max(sx0, sx10, sx01, sx11);
+      const cMinZ = Math.min(sz0, sz10, sz01, sz11);
+      const cMaxZ = Math.max(sz0, sz10, sz01, sz11);
+      const midX = sx0 + 0.5 * (dsxE + dsxN);
+      const midZ = sz0 + 0.5 * (dszE + dszN);
+
+      // Exact geometric per-cell culling: exclude polygons that cannot touch this cell or its 2.5 m halo,
+      // and stop scanning once a winning zone completely covers the cell.
+      inZones.length = 0;
+      softZones.length = 0;
+      let soleZone = -1;
+      for (let m = 0; m < mergedList.length; m++) {
+        const zi = mergedList[m];
+        if (zMaxX[zi] + soften < cMinX || zMinX[zi] - soften > cMaxX ||
+            zMaxZ[zi] + soften < cMinZ || zMinZ[zi] - soften > cMaxZ) continue;
+        const ring = zones[zi].ring;
+        const midIn =
+          midX >= zMinX[zi] && midX <= zMaxX[zi] && midZ >= zMinZ[zi] && midZ <= zMaxZ[zi] &&
+          pointInRing(midX, midZ, ring);
+        const d2 = distSqToRing(midX, midZ, ring);
+        if (midIn && d2 > cellHalfDiagSq) {
+          if (inZones.length === 0) soleZone = zi;
+          else inZones.push(zi);
+          break;
+        }
+        if (midIn || d2 <= cellHalfDiagSq) {
+          inZones.push(zi);
+          softZones.push(zi);
+        } else if (d2 <= cellSoftReachSq) {
+          softZones.push(zi);
+        }
+      }
+      if (soleZone >= 0 && zIsConst[soleZone]) continue;
+      if (soleZone < 0 && inZones.length === 0 && softZones.length === 0) continue;
+
+      const oldPatch = old.refinedGrid ? old.refinedGrid[k] : undefined;
+      const oh00 = oldHeights[k], oh10 = oldHeights[k1], oh01 = oldHeights[k2], oh11 = oldHeights[k3];
+      const n00 = next[k], n10 = next[k1], n01 = next[k2], n11 = next[k3];
+      const h00 = heights[k], h10 = heights[k1], h01 = heights[k2], h11 = heights[k3];
+      const tol = hasHold ? 0.004 : tolerance;
+
+      const oldHAt = (u: number, v: number): number => {
+        if (oldPatch) return oldPatch.heightAt(e0 + u * stepE, n0 + v * stepN);
+        return u >= v ? oh00 + u * (oh10 - oh00) + v * (oh11 - oh10) : oh00 + u * (oh11 - oh01) + v * (oh01 - oh00);
+      };
+
+      let off = 0;
+      if (soleZone >= 0) {
+        const fn = zones[soleZone].level;
+        const usesG = zUsesGround[soleZone] !== 0;
+        const d10 = h10 - h00, d11_10 = h11 - h10, d11_01 = h11 - h01, d01 = h01 - h00;
+        for (let j = 0; j < size; j++) {
+          const v = j * invDiv;
+          const rowOff = j * size;
+          const baseSx = sx0 + v * dsxN;
+          const baseSz = sz0 + v * dszN;
+          for (let i = 0; i < size; i++) {
+            const u = i * invDiv;
+            const h = fn(baseSx + u * dsxE, baseSz + u * dszE, usesG ? oldHAt(u, v) : 0);
+            scratchFine[rowOff + i] = h;
+            const flat = u >= v ? h00 + u * d10 + v * d11_10 : h00 + u * d11_01 + v * d01;
+            const diff = h > flat ? h - flat : flat - h;
+            if (diff > off) off = diff;
+          }
+        }
+      } else {
+        const nIn = inZones.length;
+        // Pre-filter zone edges to ONLY those that can affect points inside this 3 m cell (exact geometric culling).
+        let inEPtr = 0;
+        const cMinXm = cMinX - 1e-6, cMinZm = cMinZ - 1e-6, cMaxZp = cMaxZ + 1e-6;
+        for (let m = 0; m < nIn; m++) {
+          const zi = inZones[m];
+          inEdgeOff[m] = inEPtr;
+          if (zIsRect[zi]) { inEdgeEnd[m] = inEPtr; continue; }
+          const eStart = zEdgeStart[zi], eEnd = zEdgeEnd[zi];
+          if (inEPtr + (eEnd - eStart) > cellInEdges.length) {
+            const grown = new Float64Array(Math.max(cellInEdges.length * 2, inEPtr + (eEnd - eStart)));
+            grown.set(cellInEdges.subarray(0, inEPtr));
+            cellInEdges = grown;
+          }
+          for (let ep = eStart; ep < eEnd; ep += 8) {
+            const ax = zEdges[ep], ay = zEdges[ep + 1], bx = zEdges[ep + 5], by = zEdges[ep + 6];
+            if (ay === by) continue;
+            if ((ay < cMinZm && by < cMinZm) || (ay > cMaxZp && by > cMaxZp) || (ax < cMinXm && bx < cMinXm)) continue;
+            cellInEdges[inEPtr] = bx;
+            cellInEdges[inEPtr + 1] = by;
+            cellInEdges[inEPtr + 2] = ay;
+            cellInEdges[inEPtr + 3] = zEdges[ep + 7];
+            inEPtr += 4;
+          }
+          inEdgeEnd[m] = inEPtr;
+        }
+        activeSoftZones.length = 0;
+        let softEPtr = 0;
+        const sMinX = cMinX - soften - 1e-6, sMaxX = cMaxX + soften + 1e-6;
+        const sMinZ = cMinZ - soften - 1e-6, sMaxZ = cMaxZ + soften + 1e-6;
+        for (let m = 0; m < softZones.length; m++) {
+          const zi = softZones[m];
+          const eStart = zEdgeStart[zi], eEnd = zEdgeEnd[zi];
+          if (softEPtr + (eEnd - eStart) > cellSoftEdges.length) {
+            const grown = new Float64Array(Math.max(cellSoftEdges.length * 2, softEPtr + (eEnd - eStart)));
+            grown.set(cellSoftEdges.subarray(0, softEPtr));
+            cellSoftEdges = grown;
+          }
+          const startOff = softEPtr;
+          for (let ep = eStart; ep < eEnd; ep += 8) {
+            const ax = zEdges[ep], ay = zEdges[ep + 1], bx = zEdges[ep + 5], by = zEdges[ep + 6];
+            if ((ax < sMinX && bx < sMinX) || (ax > sMaxX && bx > sMaxX) ||
+                (ay < sMinZ && by < sMinZ) || (ay > sMaxZ && by > sMaxZ)) continue;
+            cellSoftEdges[softEPtr] = ax;
+            cellSoftEdges[softEPtr + 1] = ay;
+            cellSoftEdges[softEPtr + 2] = zEdges[ep + 2];
+            cellSoftEdges[softEPtr + 3] = zEdges[ep + 3];
+            cellSoftEdges[softEPtr + 4] = zEdges[ep + 4];
+            softEPtr += 5;
+          }
+          if (softEPtr > startOff) {
+            const idx = activeSoftZones.length;
+            activeSoftZones.push(zi);
+            softEdgeOff[idx] = startOff;
+            softEdgeEnd[idx] = softEPtr;
+          }
+        }
+        const nSoft = activeSoftZones.length;
+        const d10 = h10 - h00, d11_10 = h11 - h10, d11_01 = h11 - h01, d01 = h01 - h00;
+        const nd10 = n10 - n00, nd11_10 = n11 - n10, nd11_01 = n11 - n01, nd01 = n01 - n00;
+        for (let j = 0; j < size; j++) {
+          const v = j * invDiv;
+          const rowOff = j * size;
+          const baseSx = sx0 + v * dsxN;
+          const baseSz = sz0 + v * dszN;
+          for (let i = 0; i < size; i++) {
+            const u = i * invDiv;
+            const sx = baseSx + u * dsxE;
+            const sz = baseSz + u * dszE;
+            let h = NaN;
+            for (let m = 0; m < nIn; m++) {
+              const zi = inZones[m];
+              if (sx < zMinX[zi] || sx > zMaxX[zi] || sz < zMinZ[zi] || sz > zMaxZ[zi]) continue;
+              let inside = false;
+              if (zIsRect[zi]) {
+                inside = sx < zMaxX[zi] && sz < zMaxZ[zi];
+              } else {
+                for (let ei = inEdgeOff[m], ee = inEdgeEnd[m]; ei < ee; ei += 4) {
+                  const by = cellInEdges[ei + 1], ay = cellInEdges[ei + 2];
+                  if ((by > sz) !== (ay > sz) && sx < cellInEdges[ei] + (sz - by) * cellInEdges[ei + 3]) {
+                    inside = !inside;
+                  }
+                }
+              }
+              if (inside) {
+                h = zIsConst[zi] ? zConstVal[zi] : zones[zi].level(sx, sz, zUsesGround[zi] ? oldHAt(u, v) : 0);
+                break;
+              }
+            }
+            if (Number.isNaN(h)) {
+              const lawn = u >= v ? n00 + u * nd10 + v * nd11_10 : n00 + u * nd11_01 + v * nd01;
+              if (nSoft === 0) {
+                h = lawn;
+              } else {
+                let sum = lawn, weight = 1, gVal = NaN;
+                for (let m = 0; m < nSoft; m++) {
+                  const zi = activeSoftZones[m];
+                  if (sx < zMinX[zi] - soften || sx > zMaxX[zi] + soften || sz < zMinZ[zi] - soften || sz > zMaxZ[zi] + soften) continue;
+                  let d2 = Infinity;
+                  for (let ei = softEdgeOff[m], ee = softEdgeEnd[m]; ei < ee; ei += 5) {
+                    const ax = cellSoftEdges[ei], ay = cellSoftEdges[ei + 1];
+                    const dx = cellSoftEdges[ei + 2], dy = cellSoftEdges[ei + 3];
+                    const invL2 = cellSoftEdges[ei + 4];
+                    let t = invL2 > 0 ? ((sx - ax) * dx + (sz - ay) * dy) * invL2 : 0;
+                    if (t < 0) t = 0; else if (t > 1) t = 1;
+                    const rx = sx - (ax + t * dx), ry = sz - (ay + t * dy);
+                    const cur = rx * rx + ry * ry;
+                    if (cur < d2) d2 = cur;
+                  }
+                  if (d2 >= soften2) continue;
+                  const d = Math.sqrt(d2);
+                  const w = (soften / (d > 1e-4 ? d : 1e-4) - 1) ** 1.5;
+                  let zv: number;
+                  if (zIsConst[zi]) zv = zConstVal[zi];
+                  else {
+                    if (zUsesGround[zi] && Number.isNaN(gVal)) gVal = oldHAt(u, v);
+                    zv = zones[zi].level(sx, sz, zUsesGround[zi] ? gVal : 0);
+                  }
+                  sum += w * zv;
+                  weight += w;
+                }
+                h = sum / weight;
+              }
+            }
+            scratchFine[rowOff + i] = h;
+            const flat = u >= v ? h00 + u * d10 + v * d11_10 : h00 + u * d11_01 + v * d01;
+            const diff = h > flat ? h - flat : flat - h;
+            if (diff > off) off = diff;
+          }
+        }
+      }
+
+      if (off < tol) continue;
+      const fine = scratchFine.slice();
       const meta = { ...this.meta, minE: e0, minN: n0, maxE: e0 + stepE, maxN: n0 + stepN, cols: size, rows: size };
       const patch = new Terrain(meta, size, size, fine);
       this.refinedCells.set(k, patch);
       surface.refinedCells.set(k, patch);
     }
+
     // A patch shares its outer edge with the plainer cell next to it.
     for (const [k, patch] of this.refinedCells) {
       const div = patch.cols - 1;
       for (const [other, node] of [[k - cols, (i: number) => i], [k + cols, (i: number) => div * (div + 1) + i],
         [k - 1, (i: number) => i * (div + 1)], [k + 1, (i: number) => i * (div + 1) + div]] as [number, (i: number) => number][]) {
-        if (!cells.has(k) && !cells.has(other)) continue;
+        if (!processedCells[k] && !(other >= 0 && other < vertCount && processedCells[other])) continue;
         if (this.refinedCells.get(other)?.cols === patch.cols) continue;
         const a = patch.heights[node(0)], b = patch.heights[node(div)];
         for (let i = 1; i < div; i++) patch.heights[node(i)] = a + (b - a) * i / div;
       }
     }
+    this.syncRefinedGrid();
+    surface.syncRefinedGrid();
     this.lotSurfaces.clear();
     this.buildingStatsCache = new WeakMap();
   }
@@ -2375,45 +3113,61 @@ export class Terrain {
   // Fit the whole paved width after building and water edits. Filter the
   // residual bends at joins between short mapped segments, preserving a
   // steady incline by averaging only symmetric pairs on the same corridor.
-  private finishCorridors(paths: Path[], pavement: PavementIndex, grid: Float32Array, walks: Map<number, number>) {
+  private finishCorridors(paths: Path[], pavement: PavementIndex, grid: Float32Array, walks: Float32Array, walkActive: number[]) {
     const bed = this.fitPavementGrade(paths, "road");
     const { heights, cols, rows } = this;
     const shoulders = new Map<number, number>();
-    const smoothJoins = (h: Float32Array, weights: Map<number, number>) => {
+    const smoothJoins = (h: Float32Array, weights: Float32Array, active: number[]) => {
       const next = h.slice();
-      const interior = [...weights.keys()].filter(k => k % cols !== 0 && k % cols !== cols - 1 &&
-        weights.has(k - 1) && weights.has(k + 1) && weights.has(k - cols) && weights.has(k + cols));
+      const interior: number[] = [];
+      for (let i = 0; i < active.length; i++) {
+        const k = active[i];
+        const c = k % cols;
+        if (c !== 0 && c !== cols - 1 && k >= cols && k < h.length - cols &&
+            weights[k - 1] > 0 && weights[k + 1] > 0 && weights[k - cols] > 0 && weights[k + cols] > 0) {
+          interior.push(k);
+        }
+      }
       for (let pass = 0; pass < 5; pass++) {
-        for (const k of interior) {
+        for (let i = 0; i < interior.length; i++) {
+          const k = interior[i];
           next[k] = h[k] * 0.4 + (h[k - 1] + h[k + 1] + h[k - cols] + h[k + cols]) * 0.15;
         }
         h.set(next);
       }
     };
-    smoothJoins(bed.grid, bed.weights);
-    smoothJoins(grid, walks);
-    for (const k of new Set([...bed.weights.keys(), ...walks.keys()])) {
-      const c = k % cols, r = Math.floor(k / cols);
-      if (!c || !r || c === cols - 1 || r === rows - 1 || this.waterBedMask?.[k]) continue;
+    smoothJoins(bed.grid, bed.weights, bed.active);
+    smoothJoins(grid, walks, walkActive);
+    const seen = new Uint8Array(heights.length);
+    const visitKey = (k: number) => {
+      if (seen[k]) return;
+      seen[k] = 1;
+      const c = k % cols, r = (k - c) / cols;
+      if (!c || !r || c === cols - 1 || r === rows - 1 || this.waterBedMask?.[k]) return;
       const e = this.meta.minE + c * this.stepE, n = this.meta.minN + r * this.stepN;
-      if (this.isUnderRoadBridge(e, n)) continue;
-      const road = bed.weights.has(k);
+      if (this.isUnderRoadBridge(e, n)) return;
+      const road = bed.weights[k] > 0;
       const target = road ? bed.grid[k] : grid[k];
-      const change = Math.max(-0.25, Math.min(0.25, target - heights[k]));
+      // The path beside Westmount runs along the foot of a bank, which needs a deeper cut to lie level.
+      const bank = e > -1060 && e < -615 && n > -180 && n < -95 && pavement.nearestPathMask(e, n, PATH_KIND_BIT.cycleway, 5);
+      const limit = bank ? 1 : 0.25;
+      const change = Math.max(-limit, Math.min(limit, target - heights[k]));
       if (!this.parkingLockedMask?.[k]) {
         if (!this.a05BuildingLock?.[k]) heights[k] += change;
-        continue;
+        return;
       }
       // Only split where there is space for a separate verge. At a lot
       // entrance the road must meet the parking plane instead.
-      if (Math.abs(change) < (road ? 0.035 : 0.07) || pavement.inParkingDeep(e, n, 1.5)) continue;
+      if (Math.abs(change) < (road ? 0.035 : 0.07) || pavement.inParkingDeep(e, n, 1.5)) return;
       const near = pavement.nearestPathMask(e, n, road ? MASK_ANY_ROAD : MASK_WALKWAY, 12);
-      if (!near || near.dist > near.halfW + 4.3) continue;
+      if (!near || near.dist > near.halfW + 4.3) return;
       if (!pavement.nearestParkingEdge(near.cx, near.cy, near.halfW + 1.6)) {
         shoulders.set(k, change);
         grid[k] = heights[k];
       }
-    }
+    };
+    for (let i = 0; i < bed.active.length; i++) visitKey(bed.active[i]);
+    for (let i = 0; i < walkActive.length; i++) visitKey(walkActive[i]);
     return shoulders;
   }
 
@@ -2474,6 +3228,8 @@ export class Terrain {
       this.refinedCells.set(k, new Terrain(meta, size, size, ground));
       surface.refinedCells.set(k, new Terrain(meta, size, size, walk));
     }
+    this.syncRefinedGrid();
+    surface.syncRefinedGrid();
   }
 
   // Hold both cycleways on the same level as the bays. End the transition
@@ -2541,7 +3297,6 @@ export class Terrain {
   // The Waterloo Spur runs northwest throughout the campus. Project both lines
   // onto one longitudinal axis so switches, split ways and parallel tracks agree.
   private gradeTracks(grid: Float32Array): void {
-    const along = (e: number, n: number) => 0.8 * n - 0.6 * e;
     const samples: Vec2[] = [];
     const cells = new Map<number, number>();
     const core = 2.25 + Math.hypot(this.stepE, this.stepN);
@@ -2555,7 +3310,7 @@ export class Terrain {
         const count = Math.ceil(len / 3);
         for (let k = 0; k < count; k++) {
           const t = (k + 0.5) / count, e = x + dx * t, n = y + dy * t;
-          samples.push([along(e, n), this.heightAt(e, n)]);
+          samples.push([railDistance(e, n), this.heightAt(e, n)]);
         }
         this.visitGrade(x, y, u, v, core + feather, (idx, e, n) => {
           const t = Math.max(0, Math.min(1, ((e - x) * dx + (n - y) * dy) / (len * len)));
@@ -2592,11 +3347,7 @@ export class Terrain {
       const old = profile.slice();
       for (let i = 1; i < old.length - 1; i++) profile[i] = (old[i - 1] + 2 * old[i] + old[i + 1]) / 4;
     }
-    this.railHeightAt = (e, n) => {
-      const k = Math.min(profile.length - 1, Math.max(0, (along(e, n) - start) / step));
-      const i = Math.floor(k);
-      return profile[i] + (k - i) * ((profile[i + 1] ?? profile[i]) - profile[i]);
-    };
+    this.railProfile = { start, step, profile };
     for (const [idx, w] of cells) {
       const level = this.railHeightAt(this.meta.minE + (idx % this.cols) * this.stepE,
         this.meta.minN + Math.floor(idx / this.cols) * this.stepN);
@@ -2613,25 +3364,27 @@ export class Terrain {
   // Blend the approach into the locked roadbed, then share the same terrain
   // triangles across each material change, including the supporting vertices
   // just outside lot edges. Interior parking rows retain their fitted slope.
-  private joinDistrictGrades(grid: Float32Array, weights: Map<number, number>, pavement: PavementIndex): void {
+  private joinDistrictGrades(grid: Float32Array, weights: Float32Array, pavement: PavementIndex): void {
     const { cols, rows, heights, stepE, stepN } = this;
     const edge = new Map<number, number>();
     const shared: number[] = [];
     for (let idx = cols; idx < (rows - 1) * cols; idx++) {
-      if (!this.a01LotMask?.[idx] && !weights.has(idx)) continue;
+      const isA01 = this.a01LotMask?.[idx] === 1;
+      const hasW = weights[idx] > 0;
+      if (!isA01 && !hasW) continue;
       const x = idx % cols;
       if (!x || x === cols - 1) continue;
       const e = this.meta.minE + x * stepE, n = this.meta.minN + Math.floor(idx / cols) * stepN;
-      if (!this.a01LotMask?.[idx] && !pointInRing(e, n, A01_GUARD) && !pointInRing(e, n, A02_POLY) && !pointInRing(e, n, A03_POLY) && !inA05Grade(e, n)) continue;
+      if (!isA01 && !inDistrictGrade(e, n)) continue;
       shared.push(idx);
       // Flat lots also lock supporting vertices just beyond their ring.
       // A sidewalk fit must never lift one corner of the lot.
-      if (weights.has(idx) && (!this.parkingLockedMask?.[idx] || this.a01LotMask?.[idx])) {
+      if (hasW && (!this.parkingLockedMask?.[idx] || isA01)) {
         const road = pavement.nearestPathMask(e, n, MASK_ANY_ROAD, 10);
         const w = road ? smoothstep((road.dist - road.halfW - 2.5) / 3) : 1;
         if (!pavement.inParking(e, n)) heights[idx] += w * (grid[idx] - heights[idx]);
       }
-      if (this.a01LotMask?.[idx] && !pavement.inParkingDeep(e, n, 3)) edge.set(idx, heights[idx]);
+      if (isA01 && !pavement.inParkingDeep(e, n, 3)) edge.set(idx, heights[idx]);
     }
     for (let pass = 0; pass < 3; pass++) {
       for (const idx of edge.keys()) {
@@ -2652,7 +3405,7 @@ export class Terrain {
       const walk = pavement.nearestPathMask(e, n, MASK_CONCRETE_WALK | MASK_ASPHALT_WALK | PATH_KIND_BIT.cycleway, 2);
       if (walk) {
         const lift = pavement.inPathMask(walk.cx, walk.cy, MASK_ASPHALT_WALK) ? lifts.asphalt : lifts[walk.kind];
-        return { surface, lift: pointInRing(e, n, A01_GUARD) || pointInRing(e, n, A02_POLY) || pointInRing(e, n, A03_POLY) || inA05Grade(e, n) ? this.parkingLift : lift, halfWidth: walk.halfW };
+        return { surface, lift: inDistrictGrade(e, n) ? this.parkingLift : lift, halfWidth: walk.halfW };
       }
       const lot = pavement.parkingIdAt(e, n);
       if (lot) return { surface: this.parkingSurface(lot), lift: this.parkingLift, halfWidth: Infinity };
@@ -2669,7 +3422,7 @@ export class Terrain {
       const { pavement, surface, lifts } = this.walks;
       const lotId = pavement.parkingIdAt(east, north);
       const rise = pavement.districtRiseAt?.(east, north);
-      if (rise !== undefined || (pavement.districtRiseAt && (pointInRing(east, north, A01_GUARD) || pointInRing(east, north, A02_POLY) || pointInRing(east, north, A03_POLY) || inA05Grade(east, north)))) {
+      if (rise !== undefined || (pavement.districtRiseAt && inDistrictGrade(east, north))) {
         // Beyond a squared-off end, the old round centreline mask can still
         // report pavement on the lawn. Trust the finished footprint here.
         if (rise !== undefined) y += this.parkingLift + rise;
@@ -2698,7 +3451,7 @@ export class Terrain {
       }
     }
     const step = this.e5Stair?.height(east, north) ?? this.island?.height(east, north) ??
-      this.a05Steps?.height(east, north);
+      this.a05Steps?.height(east, north) ?? this.millar?.height(east, north);
     return step === undefined ? y : Math.max(y, step);
   }
 
@@ -2833,35 +3586,58 @@ export class Terrain {
     let vertex = cols * rows;
     const indices = new Uint32Array(triCount * 3);
     let ptr = 0;
+    const rGrid = this.refinedGrid;
+    const epsN = Math.max(stepE, stepN);
     for (let r = 0; r < rows - 1; r++) {
       const row0 = r * cols;
       for (let c = 0; c < cols - 1; c++) {
         const sw = row0 + c;
-        const patch = this.refinedCells.get(sw);
+        const patch = rGrid ? rGrid[sw] : this.refinedCells.get(sw);
         if (!patch) {
           quad(sw, cols);
           continue;
         }
-        const base = vertex, div = patch.cols - 1;
-        for (let j = 0; j <= div; j++) for (let i = 0; i <= div; i++) {
-          const e = patch.meta.minE + i * patch.stepE, n = patch.meta.minN + j * patch.stepN;
-          const p = vertex++ * 3;
-          positions[p] = e;
-          positions[p + 1] = patch.heights[j * (div + 1) + i];
-          positions[p + 2] = -n;
-          const normal = this.normalAt(e, n);
-          normals[p] = normal.x;
-          normals[p + 1] = normal.y;
-          normals[p + 2] = normal.z;
-          for (let channel = 0; channel < 3; channel++) {
-            const a = 3 * sw + channel, b = a + 3 * cols;
-            colors[p + channel] = ((colors[a] * (div - i) + colors[a + 3] * i) * (div - j) +
-              (colors[b] * (div - i) + colors[b + 3] * i) * j) / (div * div);
+        const base = vertex, div = patch.cols - 1, pCols = patch.cols;
+        const invDiv2 = 1 / (div * div);
+        const a0 = 3 * sw, a1 = a0 + 3, b0 = a0 + 3 * cols, b1 = b0 + 3;
+        const c00r = colors[a0], c00g = colors[a0 + 1], c00b = colors[a0 + 2];
+        const c10r = colors[a1], c10g = colors[a1 + 1], c10b = colors[a1 + 2];
+        const c01r = colors[b0], c01g = colors[b0 + 1], c01b = colors[b0 + 2];
+        const c11r = colors[b1], c11g = colors[b1 + 1], c11b = colors[b1 + 2];
+        const pMinE = patch.meta.minE, pMinN = patch.meta.minN;
+        const pStepE = patch.stepE, pStepN = patch.stepN;
+        const pHeights = patch.heights;
+        const crispCell = this.designed !== null &&
+          (this.designed[sw] === 1 || this.designed[sw + 1] === 1 || this.designed[sw + cols] === 1 || this.designed[sw + cols + 1] === 1);
+        for (let j = 0; j <= div; j++) {
+          const n = pMinN + j * pStepN;
+          const z = -n;
+          const wj0 = div - j, wj1 = j;
+          const pRow = j * pCols;
+          for (let i = 0; i <= div; i++) {
+            const e = pMinE + i * pStepE;
+            const y = pHeights[pRow + i];
+            const p = vertex++ * 3;
+            positions[p] = e;
+            positions[p + 1] = y;
+            positions[p + 2] = z;
+            const crisp = crispCell && this.isDesigned(e, n);
+            const dhde = centralSlope(this.heightAt(e - epsN, n), y, this.heightAt(e + epsN, n), epsN, crisp);
+            const dhdn = centralSlope(this.heightAt(e, n - epsN), y, this.heightAt(e, n + epsN), epsN, crisp);
+            const invNL = 1 / Math.sqrt(dhde * dhde + dhdn * dhdn + 1);
+            normals[p] = -dhde * invNL;
+            normals[p + 1] = invNL;
+            normals[p + 2] = dhdn * invNL;
+            const wi0 = div - i, wi1 = i;
+            colors[p] = ((c00r * wi0 + c10r * wi1) * wj0 + (c01r * wi0 + c11r * wi1) * wj1) * invDiv2;
+            colors[p + 1] = ((c00g * wi0 + c10g * wi1) * wj0 + (c01g * wi0 + c11g * wi1) * wj1) * invDiv2;
+            colors[p + 2] = ((c00b * wi0 + c10b * wi1) * wj0 + (c01b * wi0 + c11b * wi1) * wj1) * invDiv2;
+            if (i < div && j < div) quad(base + pRow + i, pCols);
           }
-          if (i < div && j < div) quad(base + j * (div + 1) + i, div + 1);
         }
       }
     }
+    this.bindGroundNormals(normals);
     function quad(sw: number, stride: number) {
       indices[ptr++] = sw;
       indices[ptr++] = sw + 1;

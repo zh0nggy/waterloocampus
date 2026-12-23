@@ -248,9 +248,14 @@ function clipInto(to: Accum, from: Accum, centre: Vec2, normal: Vec2, limit: num
   type Point = { p: number[]; n: number[]; t: number[]; c: number[] };
   const side = ({ p }: Point) => (p[0] - centre[0]) * normal[0] + (-p[2] - centre[1]) * normal[1] - limit;
   const mix = (a: number[], b: number[], t: number) => a.map((v, i) => v + (b[i] - v) * t);
-  for (let i = 0; i < from.pos.length / 3; i += 3) {
-    const tri = [i, i + 1, i + 2].map((k): Point => ({ p: from.pos.slice(3 * k, 3 * k + 3), n: from.norm.slice(3 * k, 3 * k + 3),
-      t: from.uv.slice(2 * k, 2 * k + 2), c: from.col.slice(3 * k, 3 * k + 3) }));
+  const fPos = from.pos, fNorm = from.norm, fUv = from.uv, fCol = from.col;
+  for (let i = 0; i < from.count; i += 3) {
+    const tri = [i, i + 1, i + 2].map((k): Point => ({
+      p: [fPos[3 * k], fPos[3 * k + 1], fPos[3 * k + 2]],
+      n: [fNorm[3 * k], fNorm[3 * k + 1], fNorm[3 * k + 2]],
+      t: [fUv[2 * k], fUv[2 * k + 1]],
+      c: [fCol[3 * k], fCol[3 * k + 1], fCol[3 * k + 2]],
+    }));
     const kept: Point[] = [];
     tri.forEach((q, k) => {
       const r = tri[(k + 1) % 3], a = side(q), d = side(r);
@@ -258,7 +263,7 @@ function clipInto(to: Accum, from: Accum, centre: Vec2, normal: Vec2, limit: num
       if (a * d < 0) { const f = a / (a - d); kept.push({ p: mix(q.p, r.p, f), n: q.n, t: mix(q.t, r.t, f), c: q.c }); }
     });
     for (let k = 1; k < kept.length - 1; k++) for (const q of [kept[0], kept[k], kept[k + 1]]) {
-      to.pos.push(...q.p); to.norm.push(...q.n); to.uv.push(...q.t); to.col.push(...q.c);
+      to.v(q.p[0], q.p[1], q.p[2], q.n[0], q.n[1], q.n[2], q.t[0], q.t[1], q.c[0], q.c[1], q.c[2]);
     }
   }
 }

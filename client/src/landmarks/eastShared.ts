@@ -1,10 +1,13 @@
+import { fillLot, type OpenBay } from "../parkedCars";
 import * as THREE from "three";
 import type { Building, ParkingLot, Path, Vec2, WorldData } from "@wc/shared";
 import { forEachCurbRun, isAnyRoad, MASK_ALL_PATHS, MASK_ANY_ROAD, type PavementIndex } from "../pavement";
 import { addLotSurface } from "./lotSurface";
+import { A04_LOT_IDS } from "../a04Site";
+import { A06_JOINED_LOTS } from "../a06Site";
 import { districtLot } from "../districtPaving";
 import { Terrain } from "../terrain";
-import { forEachConformalTri } from "../conformal";
+import { forEachConformalTriLeaf } from "../conformal";
 
 export type TreeKind = "pine" | "spruce" | "columnar" | "broad" | "young";
 
@@ -28,11 +31,38 @@ export function rng(seed: number): () => number {
 }
 
 export class Accum {
-  pos: number[] = [];
-  norm: number[] = [];
-  uv: number[] = [];
-  col: number[] = [];
+  private cap: number;
+  count = 0;
+  pos: Float32Array;
+  norm: Float32Array;
+  uv: Float32Array;
+  col: Float32Array;
   yOffset = 0;
+
+  constructor(initialVerts = 512) {
+    this.cap = initialVerts;
+    this.pos = new Float32Array(initialVerts * 3);
+    this.norm = new Float32Array(initialVerts * 3);
+    this.uv = new Float32Array(initialVerts * 2);
+    this.col = new Float32Array(initialVerts * 3);
+  }
+
+  private ensure(extraVerts: number): void {
+    const needed = this.count + extraVerts;
+    if (needed <= this.cap) return;
+    let nextCap = this.cap;
+    while (nextCap < needed) nextCap *= 2;
+    const grow = (src: Float32Array, stride: number) => {
+      const dst = new Float32Array(nextCap * stride);
+      dst.set(src.subarray(0, this.count * stride));
+      return dst;
+    };
+    this.pos = grow(this.pos, 3);
+    this.norm = grow(this.norm, 3);
+    this.uv = grow(this.uv, 2);
+    this.col = grow(this.col, 3);
+    this.cap = nextCap;
+  }
 
   v(
     x: number, y: number, z: number,
@@ -40,10 +70,110 @@ export class Accum {
     u: number, v: number,
     r: number, g: number, b: number,
   ): void {
-    this.pos.push(x, y + this.yOffset, z);
-    this.norm.push(nx, ny, nz);
-    this.uv.push(u, v);
-    this.col.push(r, g, b);
+    this.ensure(1);
+    const i3 = this.count * 3;
+    const i2 = this.count * 2;
+    this.pos[i3] = x; this.pos[i3 + 1] = y + this.yOffset; this.pos[i3 + 2] = z;
+    this.norm[i3] = nx; this.norm[i3 + 1] = ny; this.norm[i3 + 2] = nz;
+    this.uv[i2] = u; this.uv[i2 + 1] = v;
+    this.col[i3] = r; this.col[i3 + 1] = g; this.col[i3 + 2] = b;
+    this.count++;
+  }
+
+  triXYZ(
+    ax: number, ay: number, az: number,
+    bx: number, by: number, bz: number,
+    cx: number, cy: number, cz: number,
+    r: number, g: number, b: number,
+    ua0 = 0, ua1 = 0,
+    ub0 = 1, ub1 = 0,
+    uc0 = 0, uc1 = 1,
+  ): void {
+    const abx = bx - ax, aby = by - ay, abz = bz - az;
+    const acx = cx - ax, acy = cy - ay, acz = cz - az;
+    let nx = aby * acz - abz * acy;
+    let ny = abz * acx - abx * acz;
+    let nz = abx * acy - aby * acx;
+    const lenSq = nx * nx + ny * ny + nz * nz;
+    if (lenSq < 1e-12) return;
+    const invLen = 1 / Math.sqrt(lenSq);
+    nx *= invLen; ny *= invLen; nz *= invLen;
+
+    this.ensure(3);
+    const yo = this.yOffset;
+    let i3 = this.count * 3;
+    let i2 = this.count * 2;
+    const pos = this.pos, norm = this.norm, uv = this.uv, col = this.col;
+
+    pos[i3] = ax; pos[i3 + 1] = ay + yo; pos[i3 + 2] = az;
+    norm[i3] = nx; norm[i3 + 1] = ny; norm[i3 + 2] = nz;
+    col[i3] = r; col[i3 + 1] = g; col[i3 + 2] = b;
+    uv[i2] = ua0; uv[i2 + 1] = ua1;
+
+    i3 += 3; i2 += 2;
+    pos[i3] = bx; pos[i3 + 1] = by + yo; pos[i3 + 2] = bz;
+    norm[i3] = nx; norm[i3 + 1] = ny; norm[i3 + 2] = nz;
+    col[i3] = r; col[i3 + 1] = g; col[i3 + 2] = b;
+    uv[i2] = ub0; uv[i2 + 1] = ub1;
+
+    i3 += 3; i2 += 2;
+    pos[i3] = cx; pos[i3 + 1] = cy + yo; pos[i3 + 2] = cz;
+    norm[i3] = nx; norm[i3 + 1] = ny; norm[i3 + 2] = nz;
+    col[i3] = r; col[i3 + 1] = g; col[i3 + 2] = b;
+    uv[i2] = uc0; uv[i2 + 1] = uc1;
+
+    this.count += 3;
+  }
+
+  quadXYZ(
+    ax: number, ay: number, az: number,
+    bx: number, by: number, bz: number,
+    cx: number, cy: number, cz: number,
+    dx: number, dy: number, dz: number,
+    r: number, g: number, b: number,
+    uSpan = 1, vSpan = 1, uOff = 0, vOff = 0,
+  ): void {
+    const u1 = uOff + uSpan, v1 = vOff + vSpan;
+    this.triXYZ(ax, ay, az, bx, by, bz, cx, cy, cz, r, g, b, uOff, vOff, u1, vOff, u1, v1);
+    this.triXYZ(ax, ay, az, cx, cy, cz, dx, dy, dz, r, g, b, uOff, vOff, u1, v1, uOff, v1);
+  }
+
+  smoothTriXYZ(
+    ax: number, ay: number, az: number, nax: number, nay: number, naz: number,
+    bx: number, by: number, bz: number, nbx: number, nby: number, nbz: number,
+    cx: number, cy: number, cz: number, ncx: number, ncy: number, ncz: number,
+    r: number, g: number, b: number,
+    ua0 = 0, ua1 = 0,
+    ub0 = 1, ub1 = 0,
+    uc0 = 0, uc1 = 1,
+  ): void {
+    const abx = bx - ax, abz = bz - az;
+    const acx = cx - ax, acz = cz - az;
+    if (Math.abs(abx * acz - abz * acx) < 1e-6) return;
+    this.ensure(3);
+    const yo = this.yOffset;
+    let i3 = this.count * 3;
+    let i2 = this.count * 2;
+    const pos = this.pos, norm = this.norm, uv = this.uv, col = this.col;
+
+    pos[i3] = ax; pos[i3 + 1] = ay + yo; pos[i3 + 2] = az;
+    norm[i3] = nax; norm[i3 + 1] = nay; norm[i3 + 2] = naz;
+    col[i3] = r; col[i3 + 1] = g; col[i3 + 2] = b;
+    uv[i2] = ua0; uv[i2 + 1] = ua1;
+
+    i3 += 3; i2 += 2;
+    pos[i3] = bx; pos[i3 + 1] = by + yo; pos[i3 + 2] = bz;
+    norm[i3] = nbx; norm[i3 + 1] = nby; norm[i3 + 2] = nbz;
+    col[i3] = r; col[i3 + 1] = g; col[i3 + 2] = b;
+    uv[i2] = ub0; uv[i2 + 1] = ub1;
+
+    i3 += 3; i2 += 2;
+    pos[i3] = cx; pos[i3 + 1] = cy + yo; pos[i3 + 2] = cz;
+    norm[i3] = ncx; norm[i3 + 1] = ncy; norm[i3 + 2] = ncz;
+    col[i3] = r; col[i3 + 1] = g; col[i3 + 2] = b;
+    uv[i2] = uc0; uv[i2 + 1] = uc1;
+
+    this.count += 3;
   }
 
   tri(
@@ -55,17 +185,11 @@ export class Accum {
     ub: [number, number] = [1, 0],
     uc: [number, number] = [0, 1],
   ): void {
-    const abx = b[0] - a[0], aby = b[1] - a[1], abz = b[2] - a[2];
-    const acx = c[0] - a[0], acy = c[1] - a[1], acz = c[2] - a[2];
-    let nx = aby * acz - abz * acy;
-    let ny = abz * acx - abx * acz;
-    let nz = abx * acy - aby * acx;
-    const len = Math.hypot(nx, ny, nz);
-    if (len < 1e-6) return;
-    nx /= len; ny /= len; nz /= len;
-    this.v(a[0], a[1], a[2], nx, ny, nz, ua[0], ua[1], col.r, col.g, col.b);
-    this.v(b[0], b[1], b[2], nx, ny, nz, ub[0], ub[1], col.r, col.g, col.b);
-    this.v(c[0], c[1], c[2], nx, ny, nz, uc[0], uc[1], col.r, col.g, col.b);
+    this.triXYZ(
+      a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2],
+      col.r, col.g, col.b,
+      ua[0], ua[1], ub[0], ub[1], uc[0], uc[1],
+    );
   }
 
   smoothTri(
@@ -80,12 +204,13 @@ export class Accum {
     ub: [number, number] = [1, 0],
     uc: [number, number] = [0, 1],
   ): void {
-    const abx = b[0] - a[0], abz = b[2] - a[2];
-    const acx = c[0] - a[0], acz = c[2] - a[2];
-    if (Math.abs(abx * acz - abz * acx) < 1e-6) return;
-    this.v(a[0], a[1], a[2], na[0], na[1], na[2], ua[0], ua[1], col.r, col.g, col.b);
-    this.v(b[0], b[1], b[2], nb[0], nb[1], nb[2], ub[0], ub[1], col.r, col.g, col.b);
-    this.v(c[0], c[1], c[2], nc[0], nc[1], nc[2], uc[0], uc[1], col.r, col.g, col.b);
+    this.smoothTriXYZ(
+      a[0], a[1], a[2], na[0], na[1], na[2],
+      b[0], b[1], b[2], nb[0], nb[1], nb[2],
+      c[0], c[1], c[2], nc[0], nc[1], nc[2],
+      col.r, col.g, col.b,
+      ua[0], ua[1], ub[0], ub[1], uc[0], uc[1],
+    );
   }
 
   quad(
@@ -99,8 +224,11 @@ export class Accum {
     uOff = 0,
     vOff = 0,
   ): void {
-    this.tri(a, b, c, col, [uOff, vOff], [uOff + uSpan, vOff], [uOff + uSpan, vOff + vSpan]);
-    this.tri(a, c, d, col, [uOff, vOff], [uOff + uSpan, vOff + vSpan], [uOff, vOff + vSpan]);
+    this.quadXYZ(
+      a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], d[0], d[1], d[2],
+      col.r, col.g, col.b,
+      uSpan, vSpan, uOff, vOff,
+    );
   }
 
   box(
@@ -113,21 +241,20 @@ export class Accum {
   ): void {
     const hx = sx * 0.5, hy = sy * 0.5, hz = sz * 0.5;
     const c = Math.cos(yaw), s = Math.sin(yaw);
-    const pt = (lx: number, ly: number, lz: number): [number, number, number] => [
-      cx + lx * c + lz * s,
-      cy + ly,
-      cz - lx * s + lz * c,
-    ];
-    const p000 = pt(-hx, -hy, -hz), p100 = pt(hx, -hy, -hz);
-    const p110 = pt(hx, hy, -hz), p010 = pt(-hx, hy, -hz);
-    const p001 = pt(-hx, -hy, hz), p101 = pt(hx, -hy, hz);
-    const p111 = pt(hx, hy, hz), p011 = pt(-hx, hy, hz);
-    this.quad(p001, p101, p111, p011, col, sx / uScale, sy / vScale);
-    this.quad(p100, p000, p010, p110, col, sx / uScale, sy / vScale);
-    this.quad(p101, p100, p110, p111, col, sz / uScale, sy / vScale);
-    this.quad(p000, p001, p011, p010, col, sz / uScale, sy / vScale);
-    this.quad(p011, p111, p110, p010, col, sx / uScale, sz / vScale);
-    this.quad(p000, p100, p101, p001, col, sx / uScale, sz / vScale);
+    const xc = hx * c, xs = hx * s, zc = hz * c, zs = hz * s;
+    const y0 = cy - hy, y1 = cy + hy;
+    const x000 = cx - xc - zs, z000 = cz + xs - zc;
+    const x100 = cx + xc - zs, z100 = cz - xs - zc;
+    const x001 = cx - xc + zs, z001 = cz + xs + zc;
+    const x101 = cx + xc + zs, z101 = cz - xs + zc;
+    const r = col.r, g = col.g, b = col.b;
+    const su = sx / uScale, sv = sy / vScale, szu = sz / uScale, szv = sz / vScale;
+    this.quadXYZ(x001, y0, z001, x101, y0, z101, x101, y1, z101, x001, y1, z001, r, g, b, su, sv);
+    this.quadXYZ(x100, y0, z100, x000, y0, z000, x000, y1, z000, x100, y1, z100, r, g, b, su, sv);
+    this.quadXYZ(x101, y0, z101, x100, y0, z100, x100, y1, z100, x101, y1, z101, r, g, b, szu, sv);
+    this.quadXYZ(x000, y0, z000, x001, y0, z001, x001, y1, z001, x000, y1, z000, r, g, b, szu, sv);
+    this.quadXYZ(x001, y1, z001, x101, y1, z101, x100, y1, z100, x000, y1, z000, r, g, b, su, szv);
+    this.quadXYZ(x000, y0, z000, x100, y0, z100, x101, y0, z101, x001, y0, z001, r, g, b, su, szv);
   }
 
   prism(
@@ -139,29 +266,32 @@ export class Accum {
     capTop = true,
   ): void {
     const z = -n;
+    const r = col.r, g = col.g, b = col.b;
+    const step = (Math.PI * 2) / sides;
+    let c0 = 1, s0 = 0;
+    const cosS = Math.cos(step), sinS = Math.sin(step);
     for (let i = 0; i < sides; i++) {
-      const a0 = (i / sides) * Math.PI * 2;
-      const a1 = ((i + 1) / sides) * Math.PI * 2;
-      const c0 = Math.cos(a0), s0 = Math.sin(a0);
-      const c1 = Math.cos(a1), s1 = Math.sin(a1);
-      const b0: [number, number, number] = [e + c0 * r0, y0, z + s0 * r0];
-      const b1: [number, number, number] = [e + c1 * r0, y0, z + s1 * r0];
-      const t1: [number, number, number] = [e + c1 * r1, y1, z + s1 * r1];
-      const t0: [number, number, number] = [e + c0 * r1, y1, z + s0 * r1];
-      this.quad(b0, b1, t1, t0, col);
+      const c1 = i + 1 === sides ? 1 : c0 * cosS - s0 * sinS;
+      const s1 = i + 1 === sides ? 0 : s0 * cosS + c0 * sinS;
+      const b0x = e + c0 * r0, b0z = z + s0 * r0;
+      const b1x = e + c1 * r0, b1z = z + s1 * r0;
+      const t1x = e + c1 * r1, t1z = z + s1 * r1;
+      const t0x = e + c0 * r1, t0z = z + s0 * r1;
+      this.quadXYZ(b0x, y0, b0z, b1x, y0, b1z, t1x, y1, t1z, t0x, y1, t0z, r, g, b);
       if (capTop && r1 > 0.005) {
-        this.tri(t0, t1, [e, y1, z], col);
+        this.triXYZ(t0x, y1, t0z, t1x, y1, t1z, e, y1, z, r, g, b);
       }
+      c0 = c1; s0 = s1;
     }
   }
 
   toGeometry(): THREE.BufferGeometry | null {
-    if (this.pos.length === 0) return null;
+    if (this.count === 0) return null;
     const g = new THREE.BufferGeometry();
-    g.setAttribute("position", new THREE.Float32BufferAttribute(this.pos, 3));
-    g.setAttribute("normal", new THREE.Float32BufferAttribute(this.norm, 3));
-    g.setAttribute("uv", new THREE.Float32BufferAttribute(this.uv, 2));
-    g.setAttribute("color", new THREE.Float32BufferAttribute(this.col, 3));
+    g.setAttribute("position", new THREE.BufferAttribute(this.pos.subarray(0, this.count * 3), 3));
+    g.setAttribute("normal", new THREE.BufferAttribute(this.norm.subarray(0, this.count * 3), 3));
+    g.setAttribute("uv", new THREE.BufferAttribute(this.uv.subarray(0, this.count * 2), 2));
+    g.setAttribute("color", new THREE.BufferAttribute(this.col.subarray(0, this.count * 3), 3));
     return g;
   }
 }
@@ -825,6 +955,105 @@ const _eastNA = new THREE.Vector3();
 const _eastNB = new THREE.Vector3();
 const _eastNC = new THREE.Vector3();
 
+function emitDrapedTri(
+  acc: Accum,
+  ax: number, ay: number,
+  bx: number, by: number,
+  cx: number, cy: number,
+  terrain: Terrain,
+  yOff: number,
+  cr: number, cg: number, cb: number,
+  uvScale: number,
+): void {
+  const invUv = uvScale > 0 ? 1 / uvScale : 0;
+  forEachConformalTriLeaf(ax, ay, bx, by, cx, cy, terrain, (x0, y0, x1, y1, x2, y2, leaf, colIdx, rowIdx, isLowerRight) => {
+    if (Math.abs((x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0)) < 1e-6) return;
+    let h0: number, h1: number, h2: number;
+    let n0x: number, n0y: number, n0z: number;
+    let n1x: number, n1y: number, n1z: number;
+    let n2x: number, n2y: number, n2z: number;
+
+    if (colIdx >= 0) {
+      const m = leaf.meta;
+      const invE = leaf.invStepE, invN = leaf.invStepN;
+      const lCols = leaf.cols;
+      const lh = leaf.getRawHeights();
+      const i00 = rowIdx * lCols + colIdx;
+      const h00 = lh[i00], h10 = lh[i00 + 1], h01 = lh[i00 + lCols], h11 = lh[i00 + lCols + 1];
+      let u0 = (x0 - m.minE) * invE - colIdx, v0 = (y0 - m.minN) * invN - rowIdx;
+      let u1 = (x1 - m.minE) * invE - colIdx, v1 = (y1 - m.minN) * invN - rowIdx;
+      let u2 = (x2 - m.minE) * invE - colIdx, v2 = (y2 - m.minN) * invN - rowIdx;
+      if (u0 < 0) u0 = 0; else if (u0 > 1) u0 = 1;
+      if (v0 < 0) v0 = 0; else if (v0 > 1) v0 = 1;
+      if (u1 < 0) u1 = 0; else if (u1 > 1) u1 = 1;
+      if (v1 < 0) v1 = 0; else if (v1 > 1) v1 = 1;
+      if (u2 < 0) u2 = 0; else if (u2 > 1) u2 = 1;
+      if (v2 < 0) v2 = 0; else if (v2 > 1) v2 = 1;
+      if (isLowerRight) {
+        const d10 = h10 - h00, d11_10 = h11 - h10;
+        h0 = h00 + u0 * d10 + v0 * d11_10 + yOff;
+        h1 = h00 + u1 * d10 + v1 * d11_10 + yOff;
+        h2 = h00 + u2 * d10 + v2 * d11_10 + yOff;
+      } else {
+        const d11_01 = h11 - h01, d01 = h01 - h00;
+        h0 = h00 + u0 * d11_01 + v0 * d01 + yOff;
+        h1 = h00 + u1 * d11_01 + v1 * d01 + yOff;
+        h2 = h00 + u2 * d11_01 + v2 * d01 + yOff;
+      }
+      const vn = leaf === terrain ? leaf.getVertexNormals() : leaf.getCachedVertexNormals();
+      if (vn !== null) {
+        const p00 = i00 * 3, p10 = p00 + 3, p01 = (i00 + lCols) * 3, p11 = p01 + 3;
+        const n00x = vn[p00], n00y = vn[p00 + 1], n00z = vn[p00 + 2];
+        let dux: number, duy: number, duz: number, dvx: number, dvy: number, dvz: number;
+        if (isLowerRight) {
+          dux = vn[p10] - n00x; duy = vn[p10 + 1] - n00y; duz = vn[p10 + 2] - n00z;
+          dvx = vn[p11] - vn[p10]; dvy = vn[p11 + 1] - vn[p10 + 1]; dvz = vn[p11 + 2] - vn[p10 + 2];
+        } else {
+          dux = vn[p11] - vn[p01]; duy = vn[p11 + 1] - vn[p01 + 1]; duz = vn[p11 + 2] - vn[p01 + 2];
+          dvx = vn[p01] - n00x; dvy = vn[p01 + 1] - n00y; dvz = vn[p01 + 2] - n00z;
+        }
+        n0x = n00x + u0 * dux + v0 * dvx; n0y = n00y + u0 * duy + v0 * dvy; n0z = n00z + u0 * duz + v0 * dvz;
+        const l0 = 1 / (Math.sqrt(n0x * n0x + n0y * n0y + n0z * n0z) || 1);
+        n0x *= l0; n0y *= l0; n0z *= l0;
+        n1x = n00x + u1 * dux + v1 * dvx; n1y = n00y + u1 * duy + v1 * dvy; n1z = n00z + u1 * duz + v1 * dvz;
+        const l1 = 1 / (Math.sqrt(n1x * n1x + n1y * n1y + n1z * n1z) || 1);
+        n1x *= l1; n1y *= l1; n1z *= l1;
+        n2x = n00x + u2 * dux + v2 * dvx; n2y = n00y + u2 * duy + v2 * dvy; n2z = n00z + u2 * duz + v2 * dvz;
+        const l2 = 1 / (Math.sqrt(n2x * n2x + n2y * n2y + n2z * n2z) || 1);
+        n2x *= l2; n2y *= l2; n2z *= l2;
+      } else {
+        terrain.normalAt(x0, y0, _eastNA); n0x = _eastNA.x; n0y = _eastNA.y; n0z = _eastNA.z;
+        terrain.normalAt(x1, y1, _eastNB); n1x = _eastNB.x; n1y = _eastNB.y; n1z = _eastNB.z;
+        terrain.normalAt(x2, y2, _eastNC); n2x = _eastNC.x; n2y = _eastNC.y; n2z = _eastNC.z;
+      }
+    } else {
+      h0 = terrain.heightAt(x0, y0) + yOff;
+      h1 = terrain.heightAt(x1, y1) + yOff;
+      h2 = terrain.heightAt(x2, y2) + yOff;
+      terrain.normalAt(x0, y0, _eastNA); n0x = _eastNA.x; n0y = _eastNA.y; n0z = _eastNA.z;
+      terrain.normalAt(x1, y1, _eastNB); n1x = _eastNB.x; n1y = _eastNB.y; n1z = _eastNB.z;
+      terrain.normalAt(x2, y2, _eastNC); n2x = _eastNC.x; n2y = _eastNC.y; n2z = _eastNC.z;
+    }
+
+    if (invUv > 0) {
+      acc.smoothTriXYZ(
+        x0, h0, -y0, n0x, n0y, n0z,
+        x1, h1, -y1, n1x, n1y, n1z,
+        x2, h2, -y2, n2x, n2y, n2z,
+        cr, cg, cb,
+        x0 * invUv, y0 * invUv, x1 * invUv, y1 * invUv, x2 * invUv, y2 * invUv,
+      );
+    } else {
+      acc.smoothTriXYZ(
+        x0, h0, -y0, n0x, n0y, n0z,
+        x1, h1, -y1, n1x, n1y, n1z,
+        x2, h2, -y2, n2x, n2y, n2z,
+        cr, cg, cb,
+      );
+    }
+  });
+}
+
 export function addDrapedCap(
   acc: Accum,
   ring: Vec2[],
@@ -840,28 +1069,11 @@ export function addDrapedCap(
   }
   const contour = ccw.map(([x, ny]) => new THREE.Vector2(x, ny));
   const faces = THREE.ShapeUtils.triangulateShape(contour, []);
-
-  for (const [ia, ib, ic] of faces) {
-    forEachConformalTri(ccw[ia], ccw[ib], ccw[ic], terrain, (p0, p1, p2) => {
-      const y0 = terrain.heightAt(p0[0], p0[1]) + yOff;
-      const y1 = terrain.heightAt(p1[0], p1[1]) + yOff;
-      const y2 = terrain.heightAt(p2[0], p2[1]) + yOff;
-      terrain.normalAt(p0[0], p0[1], _eastNA);
-      terrain.normalAt(p1[0], p1[1], _eastNB);
-      terrain.normalAt(p2[0], p2[1], _eastNC);
-      acc.smoothTri(
-        [p0[0], y0, -p0[1]],
-        [p1[0], y1, -p1[1]],
-        [p2[0], y2, -p2[1]],
-        [_eastNA.x, _eastNA.y, _eastNA.z],
-        [_eastNB.x, _eastNB.y, _eastNB.z],
-        [_eastNC.x, _eastNC.y, _eastNC.z],
-        col,
-        [p0[0] / 8, p0[1] / 8],
-        [p1[0] / 8, p1[1] / 8],
-        [p2[0] / 8, p2[1] / 8],
-      );
-    });
+  const cr = col.r, cg = col.g, cb = col.b;
+  for (let i = 0; i < faces.length; i++) {
+    const [ia, ib, ic] = faces[i];
+    const pa = ccw[ia], pb = ccw[ib], pc = ccw[ic];
+    emitDrapedTri(acc, pa[0], pa[1], pb[0], pb[1], pc[0], pc[1], terrain, yOff, cr, cg, cb, 8);
   }
 }
 
@@ -878,29 +1090,13 @@ export function addDrapedStripe(
   const dx = e1 - e0, dn = n1 - n0, len = Math.hypot(dx, dn);
   if (len < 0.05) return;
   const px = (-dn / len) * halfW, pn = (dx / len) * halfW;
-  const a: Vec2 = [e0 + px, n0 + pn];
-  const b: Vec2 = [e0 - px, n0 - pn];
-  const c: Vec2 = [e1 - px, n1 - pn];
-  const d: Vec2 = [e1 + px, n1 + pn];
-  const emit = (p0: Vec2, p1: Vec2, p2: Vec2) => {
-    const y0 = terrain.heightAt(p0[0], p0[1]) + yOff;
-    const y1 = terrain.heightAt(p1[0], p1[1]) + yOff;
-    const y2 = terrain.heightAt(p2[0], p2[1]) + yOff;
-    terrain.normalAt(p0[0], p0[1], _eastNA);
-    terrain.normalAt(p1[0], p1[1], _eastNB);
-    terrain.normalAt(p2[0], p2[1], _eastNC);
-    acc.smoothTri(
-      [p0[0], y0, -p0[1]],
-      [p1[0], y1, -p1[1]],
-      [p2[0], y2, -p2[1]],
-      [_eastNA.x, _eastNA.y, _eastNA.z],
-      [_eastNB.x, _eastNB.y, _eastNB.z],
-      [_eastNC.x, _eastNC.y, _eastNC.z],
-      col,
-    );
-  };
-  forEachConformalTri(a, b, c, terrain, emit);
-  forEachConformalTri(a, c, d, terrain, emit);
+  const ax = e0 + px, ay = n0 + pn;
+  const bx = e0 - px, by = n0 - pn;
+  const cx = e1 - px, cy = n1 - pn;
+  const dpx = e1 + px, dpy = n1 + pn;
+  const cr = col.r, cg = col.g, cb = col.b;
+  emitDrapedTri(acc, ax, ay, bx, by, cx, cy, terrain, yOff, cr, cg, cb, 0);
+  emitDrapedTri(acc, ax, ay, cx, cy, dpx, dpy, terrain, yOff, cr, cg, cb, 0);
 }
 
 export function addCar(acc: Accum, e: number, n: number, y: number, yaw: number, col: THREE.Color): void {
@@ -961,7 +1157,6 @@ export function buildEastParkingLots(
   terrain: Terrain,
   nearBuildings: Building[],
   seed: number,
-  carDensity = 0.38,
   entrancePads: Vec2[][] = [],
   markedLots?: Set<string>, // bays drawn by the district itself
 ): void {
@@ -980,19 +1175,49 @@ export function buildEastParkingLots(
   const rand = rng(seed);
   // Shared across all lots in the district so even adjacent/touching lots never collide cars!
   const placedCars: PlacedCar[] = [];
+  const makeRingBoxes = (rings: Vec2[][]) =>
+    rings.map((ring) => {
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      for (let i = 0; i < ring.length; i++) {
+        const x = ring[i][0], y = ring[i][1];
+        if (x < minX) minX = x; if (x > maxX) maxX = x;
+        if (y < minY) minY = y; if (y > maxY) maxY = y;
+      }
+      return { ring, minX, maxX, minY, maxY };
+    });
+  const nearBldgBoxes = makeRingBoxes(nearBuildings.map((b) => b.footprint));
+  const entPadBoxes = makeRingBoxes(entrancePads);
+  const nearAnyBuilding = (x: number, y: number, pad: number, pad2: number, checkIn: boolean): boolean => {
+    for (let i = 0; i < nearBldgBoxes.length; i++) {
+      const bb = nearBldgBoxes[i];
+      if (x < bb.minX - pad || x > bb.maxX + pad || y < bb.minY - pad || y > bb.maxY + pad) continue;
+      if ((checkIn && pointInRing(x, y, bb.ring)) || distSqToRing(x, y, bb.ring) < pad2) return true;
+    }
+    return false;
+  };
+  const nearAnyEntPad = (x: number, y: number, pad: number, pad2: number): boolean => {
+    for (let i = 0; i < entPadBoxes.length; i++) {
+      const ep = entPadBoxes[i];
+      if (x < ep.minX - pad || x > ep.maxX + pad || y < ep.minY - pad || y > ep.maxY + pad) continue;
+      if (pointInRing(x, y, ep.ring) || distSqToRing(x, y, ep.ring) < pad2) return true;
+    }
+    return false;
+  };
 
   for (const lot of lots) {
     const ring = ensureCCW(lot.footprint);
     const lotTerrain = terrain.parkingSurface(lot.id);
     const merged = districtLot(lot);
     // District lots share the tone of the drives that open onto them.
-    if (merged) addLotSurface(buckets.asphalt, lot, terrain, markedLots?.has(lot.id) ? driveCol : asphaltCol, 1.8);
+    if (merged && (A06_JOINED_LOTS.has(lot.id) || A04_LOT_IDS.has(lot.id))) { /* paved together with its drives */ }
+    else if (merged) addLotSurface(buckets.asphalt, lot, terrain, markedLots?.has(lot.id) ? driveCol : asphaltCol, 1.8);
     else addDrapedCap(buckets.asphalt, ring, lotTerrain, terrain.parkingLift, asphaltCol, 1.8);
     const outer = offsetRing(ring, 0.22);
     const inner = offsetRing(ring, 0.0);
     const nPts = ring.length;
     // Track placed stall centers from prior edges of this lot so opposite/corner edges never collide
     const placedStallBoxes: PlacedCar[] = [];
+    const openBays: OpenBay[] = [];
 
     // Determine the lot's primary long-axis orientation & perpendicular width so compact/narrow
     // parking lots ONLY paint stalls along one uniform axis (never 90°-colliding cars in the same lot!)
@@ -1090,11 +1315,11 @@ export function buildEastParkingLots(
             pointInRing(p1E, p1N, ring) &&
             pointInRing(ce, cn, ring) &&
             distSqToOtherLotEdges(p1E, p1N) >= (isCompactLot ? 1.2 : 1.5) ** 2 &&
-            !entrancePads.some(pad => pointInRing(p0E, p0N, pad) || distSqToRing(p0E, p0N, pad) < (stallW / 2) ** 2) &&
+            !nearAnyEntPad(p0E, p0N, stallW * 0.5, (stallW * 0.5) ** 2) &&
             !pavement.inPathMask(ce, cn, MASK_ALL_PATHS, 1.35) &&
             !pavement.inPathMask(p0E, p0N, MASK_ALL_PATHS, 0.65) &&
             !pavement.inPathMask(p1E, p1N, MASK_ALL_PATHS, 0.65) &&
-            !nearBuildings.some((nb) => distSqToRing(ce, cn, nb.footprint) < 1.85 * 1.85) &&
+            !nearAnyBuilding(ce, cn, 1.85, 1.85 * 1.85, false) &&
             !placedStallBoxes.some((sb) => carsOverlapOBB(sb, candBox, 2.55, 1.32));
 
           validStall.push(ok);
@@ -1119,7 +1344,7 @@ export function buildEastParkingLots(
 
         // Place non-overlapping parked cars inside valid stalls with full 4-corner & SAT OBB checks
         for (let k = 0; k < count; k++) {
-          if (!validStall[k] || rand() >= carDensity) continue;
+          if (!validStall[k]) continue;
           const cDist = margin + (k + 0.5) * stallW;
           const ce = a[0] + ux * cDist + inNx * (0.45 + stallD * 0.52);
           const cn = a[1] + uy * cDist + inNy * (0.45 + stallD * 0.52);
@@ -1136,7 +1361,7 @@ export function buildEastParkingLots(
                 !pointInRing(ke, kn, ring) ||
                 distSqToRing(ke, kn, ring) < 0.30 * 0.30 ||
                 pavement.inPathMask(ke, kn, MASK_ALL_PATHS, 0.55) ||
-                nearBuildings.some((nb) => pointInRing(ke, kn, nb.footprint) || distSqToRing(ke, kn, nb.footprint) < 1.2 * 1.2)
+                nearAnyBuilding(ke, kn, 1.2, 1.44, true)
               ) {
                 cornersOk = false;
                 break;
@@ -1144,17 +1369,18 @@ export function buildEastParkingLots(
             }
             if (!cornersOk) break;
           }
-          if (!cornersOk) continue;
-          if (placedCars.some((pc) => carsOverlapOBB(pc, candCar, 2.52, 1.26))) continue;
-
-          placedCars.push(candCar);
-          const carY = lotTerrain.heightAt(ce, cn) + terrain.parkingLift + 0.005;
-          addCar(buckets.car, ce, cn, carY, carYaw, carPalette[Math.floor(rand() * carPalette.length)]);
+          openBays.push({ at: [ce, cn], park: () => {
+            if (!cornersOk || placedCars.some((pc) => carsOverlapOBB(pc, candCar, 2.52, 1.26))) return false;
+            placedCars.push(candCar);
+            const carY = lotTerrain.heightAt(ce, cn) + terrain.parkingLift + 0.005;
+            addCar(buckets.car, ce, cn, carY, carYaw, carPalette[Math.floor(rand() * carPalette.length)]);
+          } });
         }
 
         for (const sb of edgeStallBoxes) placedStallBoxes.push(sb);
       }
     }
+    fillLot(lot.id, openBays);
   }
 }
 
@@ -1183,19 +1409,39 @@ export function buildDistrictEntrances(
     candidates.push(p.points[0], p.points[p.points.length - 1]);
   }
 
+  const neighborBoxes = neighborRings.map((ring) => {
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (let i = 0; i < ring.length; i++) {
+      const x = ring[i][0], y = ring[i][1];
+      if (x < minX) minX = x; if (x > maxX) maxX = x;
+      if (y < minY) minY = y; if (y > maxY) maxY = y;
+    }
+    return { ring, minX: minX - 0.65, maxX: maxX + 0.65, minY: minY - 0.65, maxY: maxY + 0.65 };
+  });
+
   for (const b of districtBuildings) {
     const ccw = ensureCCW(b.footprint);
+    let bMinX = Infinity, bMaxX = -Infinity, bMinY = Infinity, bMaxY = -Infinity;
+    for (let i = 0; i < ccw.length; i++) {
+      const x = ccw[i][0], y = ccw[i][1];
+      if (x < bMinX) bMinX = x; if (x > bMaxX) bMaxX = x;
+      if (y < bMinY) bMinY = y; if (y > bMaxY) bMaxY = y;
+    }
+    bMinX -= 1.05; bMaxX += 1.05; bMinY -= 1.05; bMaxY += 1.05;
     const placedOnBldg: Vec2[] = [];
 
-    for (const [cx, cy] of candidates) {
+    for (let ci = 0; ci < candidates.length; ci++) {
+      const cx = candidates[ci][0], cy = candidates[ci][1];
+      if (cx < bMinX || cx > bMaxX || cy < bMinY || cy > bMaxY) continue;
       // The path junction below the E3 overpass touches its plan outline,
       // but the glazing and landing are a storey above the walk.
       if (b.id === "w43250605" && cx === 250.2 && cy === 201.17) continue;
       // Find closest wall edge on this building
-      let bestDist = Infinity;
+      let bestDist2 = Infinity;
       let bestEdge = -1;
       let bestT = 0.5;
-      let bestPt: Vec2 = [cx, cy];
+      let bestPtX = cx, bestPtY = cy;
+      const inset = b.id === "w43250646" || b.id === "w43325857" ? 0 : 0.08;
       for (let i = 0; i < ccw.length; i++) {
         const a = ccw[i], ptB = ccw[(i + 1) % ccw.length];
         const dx = ptB[0] - a[0], dy = ptB[1] - a[1];
@@ -1203,19 +1449,27 @@ export function buildDistrictEntrances(
         if (l2 < 1.8 * 1.8) continue;
         // ECH's mapped entrances split otherwise straight walls. A percentage
         // inset from those vertices moves the frame off the path on long runs.
-        const inset = b.id === "w43250646" || b.id === "w43325857" ? 0 : 0.08;
-        const t = Math.max(inset, Math.min(1 - inset, ((cx - a[0]) * dx + (cy - a[1]) * dy) / l2));
+        let t = ((cx - a[0]) * dx + (cy - a[1]) * dy) / l2;
+        if (t < inset) t = inset; else if (t > 1 - inset) t = 1 - inset;
         const px = a[0] + dx * t, py = a[1] + dy * t;
-        const d = Math.hypot(px - cx, py - cy);
-        if (d < bestDist) {
-          bestDist = d;
+        const rx = px - cx, ry = py - cy;
+        const d2 = rx * rx + ry * ry;
+        if (d2 < bestDist2) {
+          bestDist2 = d2;
           bestEdge = i;
           bestT = t;
-          bestPt = [px, py];
+          bestPtX = px;
+          bestPtY = py;
         }
       }
-      if (bestEdge < 0 || bestDist > 0.95) continue;
-      if (placedOnBldg.some(([pe, pn]) => Math.hypot(pe - bestPt[0], pn - bestPt[1]) < 3.6)) continue;
+      if (bestEdge < 0 || bestDist2 > 0.95 * 0.95) continue;
+      let tooClose = false;
+      for (let pi = 0; pi < placedOnBldg.length; pi++) {
+        const rx = placedOnBldg[pi][0] - bestPtX, ry = placedOnBldg[pi][1] - bestPtY;
+        if (rx * rx + ry * ry < 3.6 * 3.6) { tooClose = true; break; }
+      }
+      if (tooClose) continue;
+      const bestPt: Vec2 = [bestPtX, bestPtY];
 
       const a = ccw[bestEdge], ptB = ccw[(bestEdge + 1) % ccw.length];
       const dx = ptB[0] - a[0], dy = ptB[1] - a[1];
@@ -1225,9 +1479,14 @@ export function buildDistrictEntrances(
 
       // Skip shared party walls
       const me = bestPt[0] + nx * 0.35, mn = bestPt[1] + ny * 0.35;
-      if (neighborRings.some((nr) => nr !== b.footprint && (pointInRing(me, mn, nr) || distSqToRing(me, mn, nr) < 0.35))) {
-        continue;
+      let sharedParty = false;
+      for (let ni = 0; ni < neighborBoxes.length; ni++) {
+        const nb = neighborBoxes[ni];
+        if (nb.ring === b.footprint) continue;
+        if (me < nb.minX || me > nb.maxX || mn < nb.minY || mn > nb.maxY) continue;
+        if (pointInRing(me, mn, nb.ring) || distSqToRing(me, mn, nb.ring) < 0.35) { sharedParty = true; break; }
       }
+      if (sharedParty) continue;
 
       placedOnBldg.push(bestPt);
       const doorW = Math.min(2.4, len * 0.48);
@@ -1413,6 +1672,18 @@ export function buildSurveyedTrees(
   }
 }
 
+let sharedGrassGeo: THREE.BufferGeometry | null = null;
+let sharedGrassMat: THREE.MeshLambertMaterial | null = null;
+
+export function hue2rgb(p: number, q: number, t: number): number {
+  if (t < 0) t += 1;
+  if (t > 1) t -= 1;
+  if (t < 1 / 6) return p + (q - p) * 6 * t;
+  if (t < 0.5) return q;
+  if (t < 2 / 3) return p + (q - p) * 6 * (2 / 3 - t);
+  return p;
+}
+
 export function buildDistrictGrass(
   name: string,
   minE: number, maxE: number, minN: number, maxN: number,
@@ -1426,73 +1697,85 @@ export function buildDistrictGrass(
   extraExclude?: (e: number, n: number) => boolean,
 ): THREE.InstancedMesh | null {
   const rand = rng(seed);
-  const base = new THREE.Color(0x88ae5e);
-  const tmpCol = new THREE.Color();
+  const baseHsl = { h: 0, s: 0, l: 0 };
+  new THREE.Color(0x88ae5e).getHSL(baseHsl);
+  const baseH = baseHsl.h, baseS = baseHsl.s, baseL = baseHsl.l;
 
-  const makeBoxes = (rings: Vec2[][], pad: number) =>
-    rings.map((ring) => {
+  // Flat 16 m 2D spatial grid covering the district so each grass tuft only checks
+  // overlapping water/lot/building/rail primitives in its single cell instead of linear scans.
+  const cellSz = 16;
+  const invCell = 1 / cellSz;
+  const gMinX = Math.floor(minE * invCell);
+  const gMaxX = Math.floor(maxE * invCell);
+  const gMinY = Math.floor(minN * invCell);
+  const gMaxY = Math.floor(maxN * invCell);
+  const gCols = Math.max(1, gMaxX - gMinX + 1);
+  const gRows = Math.max(1, gMaxY - gMinY + 1);
+  const gSize = gCols * gRows;
+
+  type RingBox = { ring: Vec2[]; minX: number; maxX: number; minY: number; maxY: number };
+  const makeGrid = (rings: Vec2[][], pad: number): (RingBox[] | undefined)[] => {
+    const grid: (RingBox[] | undefined)[] = new Array(gSize);
+    for (let ri = 0; ri < rings.length; ri++) {
+      const ring = rings[ri];
       let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
       for (let i = 0; i < ring.length; i++) {
         const x = ring[i][0], y = ring[i][1];
         if (x < minX) minX = x; if (x > maxX) maxX = x;
         if (y < minY) minY = y; if (y > maxY) maxY = y;
       }
-      return { ring, minX: minX - pad, maxX: maxX + pad, minY: minY - pad, maxY: maxY + pad };
-    });
+      const bx0 = minX - pad, bx1 = maxX + pad, by0 = minY - pad, by1 = maxY + pad;
+      if (bx1 < minE || bx0 > maxE || by1 < minN || by0 > maxN) continue;
+      const box: RingBox = { ring, minX: bx0, maxX: bx1, minY: by0, maxY: by1 };
+      const c0 = Math.max(0, Math.floor(bx0 * invCell) - gMinX);
+      const c1 = Math.min(gCols - 1, Math.floor(bx1 * invCell) - gMinX);
+      const r0 = Math.max(0, Math.floor(by0 * invCell) - gMinY);
+      const r1 = Math.min(gRows - 1, Math.floor(by1 * invCell) - gMinY);
+      for (let gy = r0; gy <= r1; gy++) {
+        const row = gy * gCols;
+        for (let gx = c0; gx <= c1; gx++) {
+          let list = grid[row + gx];
+          if (!list) { list = []; grid[row + gx] = list; }
+          list.push(box);
+        }
+      }
+    }
+    return grid;
+  };
 
-  const lotBoxes = makeBoxes(lots.map((l) => l.footprint), 0.7);
-  const bldgBoxes = makeBoxes(nearBuildings.map((b) => b.footprint), 1.6);
-  const waterBoxes = makeBoxes((world.water ?? []).map((w) => w.footprint), 1.5);
+  const lotGrid = makeGrid(lots.map((l) => l.footprint), 0.7);
+  const bldgGrid = makeGrid(nearBuildings.map((b) => b.footprint), 1.6);
+  const waterGrid = makeGrid((world.water ?? []).map((w) => w.footprint), 1.5);
 
-  // Collect railway segments in bbox to stay clear of ballast
-  const railSegs: [Vec2, Vec2][] = [];
+  // Index railway segments into the same 16 m spatial grid (4 m ballast exclusion radius).
+  type RailSeg = { ax: number; ay: number; dx: number; dy: number; invL2: number };
+  const railGrid: (RailSeg[] | undefined)[] = new Array(gSize);
+  let hasRails = false;
   for (const r of world.railways ?? []) {
     for (let i = 0; i < r.points.length - 1; i++) {
       const a = r.points[i], b = r.points[i + 1];
-      if (
-        Math.max(a[0], b[0]) < minE - 12 || Math.min(a[0], b[0]) > maxE + 12 ||
-        Math.max(a[1], b[1]) < minN - 12 || Math.min(a[1], b[1]) > maxN + 12
-      ) continue;
-      railSegs.push([a, b]);
+      const rx0 = (a[0] < b[0] ? a[0] : b[0]) - 4.1;
+      const rx1 = (a[0] > b[0] ? a[0] : b[0]) + 4.1;
+      const ry0 = (a[1] < b[1] ? a[1] : b[1]) - 4.1;
+      const ry1 = (a[1] > b[1] ? a[1] : b[1]) + 4.1;
+      if (rx1 < minE || rx0 > maxE || ry1 < minN || ry0 > maxN) continue;
+      const dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
+      const seg: RailSeg = { ax: a[0], ay: a[1], dx, dy, invL2: l2 > 1e-6 ? 1 / l2 : 0 };
+      hasRails = true;
+      const c0 = Math.max(0, Math.floor(rx0 * invCell) - gMinX);
+      const c1 = Math.min(gCols - 1, Math.floor(rx1 * invCell) - gMinX);
+      const r0 = Math.max(0, Math.floor(ry0 * invCell) - gMinY);
+      const r1 = Math.min(gRows - 1, Math.floor(ry1 * invCell) - gMinY);
+      for (let gy = r0; gy <= r1; gy++) {
+        const row = gy * gCols;
+        for (let gx = c0; gx <= c1; gx++) {
+          let list = railGrid[row + gx];
+          if (!list) { list = []; railGrid[row + gx] = list; }
+          list.push(seg);
+        }
+      }
     }
   }
-
-  const nearRail = (e: number, n: number): boolean => {
-    for (let i = 0; i < railSegs.length; i++) {
-      const [a, b] = railSegs[i];
-      const dx = b[0] - a[0], dy = b[1] - a[1];
-      const l2 = dx * dx + dy * dy;
-      let t = l2 > 1e-6 ? ((e - a[0]) * dx + (n - a[1]) * dy) / l2 : 0;
-      t = Math.max(0, Math.min(1, t));
-      const px = a[0] + dx * t - e;
-      const py = a[1] + dy * t - n;
-      if (px * px + py * py < 16.0) return true;
-    }
-    return false;
-  };
-
-  const blocked = (e: number, n: number): boolean => {
-    if (extraExclude && extraExclude(e, n)) return true;
-    if (pavement.inPathMask(e, n, MASK_ALL_PATHS, 0.45)) return true;
-    if (pavement.inParking(e, n)) return true;
-    if (nearRail(e, n)) return true;
-    for (let i = 0; i < waterBoxes.length; i++) {
-      const wb = waterBoxes[i];
-      if (e < wb.minX || e > wb.maxX || n < wb.minY || n > wb.maxY) continue;
-      if (pointInRing(e, n, wb.ring) || distSqToRing(e, n, wb.ring) < 2.25) return true;
-    }
-    for (let i = 0; i < lotBoxes.length; i++) {
-      const lb = lotBoxes[i];
-      if (e < lb.minX || e > lb.maxX || n < lb.minY || n > lb.maxY) continue;
-      if (pointInRing(e, n, lb.ring) || distSqToRing(e, n, lb.ring) < 0.42) return true;
-    }
-    for (let i = 0; i < bldgBoxes.length; i++) {
-      const bb = bldgBoxes[i];
-      if (e < bb.minX || e > bb.maxX || n < bb.minY || n > bb.maxY) continue;
-      if (pointInRing(e, n, bb.ring) || distSqToRing(e, n, bb.ring) < 2.0) return true;
-    }
-    return false;
-  };
 
   const maxTufts = Math.ceil((maxE - minE) / spacing) * Math.ceil((maxN - minN) / spacing);
   const matBuf = new Float32Array(maxTufts * 16);
@@ -1503,7 +1786,60 @@ export function buildDistrictGrass(
     for (let n = minN; n < maxN; n += spacing) {
       const pe = e + rand() * spacing;
       const pn = n + rand() * spacing;
-      if (blocked(pe, pn)) continue;
+      if (extraExclude && extraExclude(pe, pn)) continue;
+      if (pavement.inPathMask(pe, pn, MASK_ALL_PATHS, 0.45)) continue;
+      if (pavement.inParking(pe, pn)) continue;
+
+      const gx = Math.floor(pe * invCell) - gMinX;
+      const gy = Math.floor(pn * invCell) - gMinY;
+      if (gx >= 0 && gx < gCols && gy >= 0 && gy < gRows) {
+        const gi = gy * gCols + gx;
+        if (hasRails) {
+          const rList = railGrid[gi];
+          if (rList) {
+            let hitRail = false;
+            for (let i = 0; i < rList.length; i++) {
+              const seg = rList[i];
+              let t = seg.invL2 > 0 ? ((pe - seg.ax) * seg.dx + (pn - seg.ay) * seg.dy) * seg.invL2 : 0;
+              if (t < 0) t = 0; else if (t > 1) t = 1;
+              const px = seg.ax + seg.dx * t - pe, py = seg.ay + seg.dy * t - pn;
+              if (px * px + py * py < 16.0) { hitRail = true; break; }
+            }
+            if (hitRail) continue;
+          }
+        }
+        const wList = waterGrid[gi];
+        if (wList) {
+          let hit = false;
+          for (let i = 0; i < wList.length; i++) {
+            const wb = wList[i];
+            if (pe < wb.minX || pe > wb.maxX || pn < wb.minY || pn > wb.maxY) continue;
+            if (pointInRing(pe, pn, wb.ring) || distSqToRing(pe, pn, wb.ring) < 2.25) { hit = true; break; }
+          }
+          if (hit) continue;
+        }
+        const lList = lotGrid[gi];
+        if (lList) {
+          let hit = false;
+          for (let i = 0; i < lList.length; i++) {
+            const lb = lList[i];
+            if (pe < lb.minX || pe > lb.maxX || pn < lb.minY || pn > lb.maxY) continue;
+            if (pointInRing(pe, pn, lb.ring) || distSqToRing(pe, pn, lb.ring) < 0.42) { hit = true; break; }
+          }
+          if (hit) continue;
+        }
+        const bList = bldgGrid[gi];
+        if (bList) {
+          let hit = false;
+          for (let i = 0; i < bList.length; i++) {
+            const bb = bList[i];
+            if (pe < bb.minX || pe > bb.maxX || pn < bb.minY || pn > bb.maxY) continue;
+            if (pointInRing(pe, pn, bb.ring) || distSqToRing(pe, pn, bb.ring) < 2.0) { hit = true; break; }
+          }
+          if (hit) continue;
+        }
+      }
+
       const s = 0.72 + rand() * 0.52;
       const rotY = rand() * Math.PI;
       const sy = s * (0.78 + rand() * 0.42);
@@ -1521,33 +1857,42 @@ export function buildDistrictGrass(
       matBuf[mOff + 14] = -pn;
       matBuf[mOff + 15] = 1;
 
-      tmpCol.copy(base).offsetHSL((rand() - 0.5) * 0.03, (rand() - 0.5) * 0.06, (rand() - 0.5) * 0.06);
+      let h = baseH + (rand() - 0.5) * 0.03;
+      h = ((h % 1) + 1) % 1;
+      let sat = baseS + (rand() - 0.5) * 0.06;
+      if (sat < 0) sat = 0; else if (sat > 1) sat = 1;
+      let lum = baseL + (rand() - 0.5) * 0.06;
+      if (lum < 0) lum = 0; else if (lum > 1) lum = 1;
+      const q = lum <= 0.5 ? lum * (1 + sat) : lum + sat - lum * sat;
+      const p = 2 * lum - q;
       const cOff = count * 3;
-      colBuf[cOff] = tmpCol.r;
-      colBuf[cOff + 1] = tmpCol.g;
-      colBuf[cOff + 2] = tmpCol.b;
+      colBuf[cOff] = hue2rgb(p, q, h + 1 / 3);
+      colBuf[cOff + 1] = hue2rgb(p, q, h);
+      colBuf[cOff + 2] = hue2rgb(p, q, h - 1 / 3);
       count++;
     }
   }
 
   if (count === 0) return null;
 
-  const pos: number[] = [];
-  const norm: number[] = [];
-  for (let k = 0; k < 3; k++) {
-    const a = (k / 3) * Math.PI;
-    const cx = Math.cos(a) * 0.12, cz = Math.sin(a) * 0.12;
-    pos.push(-cx, 0, -cz, cx, 0, cz, 0, 0.16, 0);
-    norm.push(0, 1, 0, 0, 1, 0, 0, 1, 0);
-    pos.push(cx, 0, cz, -cx, 0, -cz, 0, 0.16, 0);
-    norm.push(0, 1, 0, 0, 1, 0, 0, 1, 0);
+  if (!sharedGrassGeo) {
+    const pos: number[] = [];
+    const norm: number[] = [];
+    for (let k = 0; k < 3; k++) {
+      const a = (k / 3) * Math.PI;
+      const cx = Math.cos(a) * 0.12, cz = Math.sin(a) * 0.12;
+      pos.push(-cx, 0, -cz, cx, 0, cz, 0, 0.16, 0);
+      norm.push(0, 1, 0, 0, 1, 0, 0, 1, 0);
+      pos.push(cx, 0, cz, -cx, 0, -cz, 0, 0.16, 0);
+      norm.push(0, 1, 0, 0, 1, 0, 0, 1, 0);
+    }
+    sharedGrassGeo = new THREE.BufferGeometry();
+    sharedGrassGeo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    sharedGrassGeo.setAttribute("normal", new THREE.Float32BufferAttribute(norm, 3));
+    sharedGrassMat = new THREE.MeshLambertMaterial({ color: 0xffffff, side: THREE.FrontSide });
   }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
-  geo.setAttribute("normal", new THREE.Float32BufferAttribute(norm, 3));
 
-  const mat = new THREE.MeshLambertMaterial({ color: 0xffffff, side: THREE.FrontSide });
-  const mesh = new THREE.InstancedMesh(geo, mat, count);
+  const mesh = new THREE.InstancedMesh(sharedGrassGeo, sharedGrassMat!, count);
   mesh.name = name;
   mesh.castShadow = false;
   mesh.receiveShadow = true;

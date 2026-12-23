@@ -93,6 +93,8 @@ export interface ParkingLot {
   footprint: Vec2[];
   /** Optional interior curbed islands (clockwise rings). */
   holes?: Vec2[][];
+  /** The outline already meets its drives and walks. Keep it exactly as given. */
+  surveyed?: boolean;
 }
 
 export interface Entrance {

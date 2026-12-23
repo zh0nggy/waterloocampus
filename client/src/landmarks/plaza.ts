@@ -1,9 +1,14 @@
+import { fillLot, type OpenBay } from "../parkedCars";
+import { A02_MARKED_LOTS, clearBays, drawBays, PLAZA_ROWS } from "../a02Lots";
 import { diningDoors, diningFront } from "../a02Access";
+import { onA02Court, PLAZA_LEVEL, ROOSTERS_LEVEL, ROOSTERS_TERRACE } from "../a02Grade";
 import { addLotSurface } from "./lotSurface";
 import * as THREE from "three";
+import { site, toSite } from "../a05Site";
 import type { Building, ParkingLot, Path, Vec2, WorldData } from "@wc/shared";
 import { isAnyRoad, isWalkway, MASK_ALL_PATHS, type PavementIndex } from "../pavement";
 import { Terrain } from "../terrain";
+import { hue2rgb } from "./eastShared";
 
 // University Shops Plaza (170 University Ave W) + 158 University Ave W corner strip OSM building IDs
 const PLAZA_IDS = {
@@ -526,8 +531,8 @@ function addFlatCap(acc: Accum, ring: Vec2[], y: number, col: THREE.Color, holes
 /**
  * Add a clean low-pitched hipped/mansard shingled roof over any CCW footprint ring:
  * slopes inward on exterior edges from `eaveY` up to an inset deck at `ridgeY`.
- * Edges where `isPartyEdge` returns true stay flush (zero inset/overhang) so contiguous
- * strip-mall units join into ONE seamless continuous roofline!
+ * Units under one roof share a single outline, so the roof has no seams at their party walls.
+ * `fronts` returns a wider overhang for edges with a covered walk, by outward normal.
  */
 function addMansardHipRoof(
   acc: Accum,
@@ -538,7 +543,7 @@ function addMansardHipRoof(
   inset: number,
   shingleCol: THREE.Color,
   deckCol: THREE.Color,
-  isPartyEdge?: (x1: number, y1: number, x2: number, y2: number) => boolean,
+  fronts?: (nE: number, nN: number) => number | undefined,
 ): void {
   const n = ring.length;
   // Clamp inset so narrow buildings don't self-intersect
@@ -550,14 +555,14 @@ function addMansardHipRoof(
   }
   const safeInset = Math.min(inset, Math.max(0.5, minSpan * 0.72));
 
-  // Compute per-edge outward offset (overhang) and inward offset (inset), 0 on shared party walls!
+  // Compute per-edge outward offset (overhang) and inward offset (inset), per edge
   const edgeOv = new Array<number>(n);
   const edgeIn = new Array<number>(n);
   for (let i = 0; i < n; i++) {
     const [x1, y1] = ring[i], [x2, y2] = ring[(i + 1) % n];
-    const party = isPartyEdge ? isPartyEdge(x1, y1, x2, y2) : false;
-    edgeOv[i] = party ? 0 : overhang;
-    edgeIn[i] = party ? 0 : safeInset;
+    const len = Math.hypot(x2 - x1, y2 - y1) || 1;
+    edgeOv[i] = fronts?.((y2 - y1) / len, (x1 - x2) / len) ?? overhang;
+    edgeIn[i] = safeInset;
   }
 
   // Offset each vertex by intersecting its two adjacent shifted edge lines
@@ -594,7 +599,6 @@ function addMansardHipRoof(
 
   for (let i = 0; i < n; i++) {
     const j = (i + 1) % n;
-    if (edgeIn[i] === 0 && edgeOv[i] === 0) continue; // Shared party wall — no interior slope!
     const o0 = outer[i], o1 = outer[j];
     const i0 = inner[i], i1 = inner[j];
     const len = Math.hypot(o1[0] - o0[0], o1[1] - o0[1]);
@@ -625,16 +629,28 @@ function addMansardHipRoof(
   }
 }
 
-/** Test if an edge `(x1,y1)->(x2,y2)` is shared with any neighbor polygon in `others`. */
-function makePartyEdgeTest(selfRing: Vec2[], neighborRings: Vec2[][]): (x1: number, y1: number, x2: number, y2: number) => boolean {
-  return (x1, y1, x2, y2) => {
-    const mx = (x1 + x2) * 0.5, my = (y1 + y2) * 0.5;
-    for (const r of neighborRings) {
-      if (r === selfRing) continue;
-      if (distToRing(mx, my, r) < 0.55) return true;
-    }
-    return false;
-  };
+/** Buildings of several shops under one roof, in site metres. */
+export const PLAZA_ROOFS: Record<"southWest" | "north" | "spine" | "southEast" | "corner", Vec2[]> = {
+  southWest: [[389.3, 82.7], [423.5, 159.1], [441.8, 159.2], [404.5, 75.9], [393.4, 77.2]],
+  north: [[490.2, 51.1], [570.6, 47.7], [569.8, 34.4], [490.4, 38]],
+  spine: [[480, 81.2], [576.8, 81.3], [576.8, 108.3], [547.9, 108.3], [547.9, 99], [480, 98.9]],
+  southEast: [[540.4, 118.7], [557.4, 118.6], [557.5, 126.2], [563.05, 126.2], [563.2, 155.4], [540.6, 155.5]],
+  corner: [[572.7, 153.15], [586, 153.2], [586, 143.5], [572.8, 143.3]],
+};
+/** Outline of a building with one roof, from site metres. */
+const roofOutline = (points: Vec2[]): Vec2[] => ensureCCW(points.map(p => site(...p)));
+/** The roof behind a gable: eave and ridge heights, how far it hangs over the wall and how far in the ridge starts. */
+interface RoofSlope { eave: number; ridge: number; overhang: number; inset: number }
+/** A straight panel between two points, such as one side of an enclosure. */
+function addPanel(acc: Accum, a: Vec2, b: Vec2, y0: number, y1: number, half: number, col: THREE.Color): void {
+  const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
+  acc.wallBox((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, dx / len, dy / len, y0, y1, len / 2 + half, -half, half, col);
+}
+/** Level of the walk along a shop front. Shops in one building can open onto different floors of the plaza. */
+function frontDatum(x1: number, y1: number, x2: number, y2: number, terrain: Terrain): number {
+  if (terrain.isFlat) return 0;
+  const len = Math.hypot(x2 - x1, y2 - y1), nE = (y2 - y1) / len, nN = (x1 - x2) / len;
+  return Math.max(...[0.1, 0.3, 0.5, 0.7, 0.9].map(t => terrain.heightAt(x1 + (x2 - x1) * t + 0.4 * nE, y1 + (y2 - y1) * t + 0.4 * nN))) + 0.04;
 }
 
 /** Add a triangular pitched gable pediment projecting slightly from a wall edge. */
@@ -649,15 +665,20 @@ function addGablePediment(
   sidingCol: THREE.Color,
   shingleCol: THREE.Color,
   trimCol: THREE.Color,
+  roof: RoofSlope,
 ): void {
   const nE = tN, nN = -tE;
+  // Keep the gable below the ridge and run it back until it meets the slope behind.
+  const rise = roof.ridge - roof.eave, run = roof.overhang + roof.inset;
+  peakY = Math.min(peakY, roof.ridge - 0.14);
+  depth = Math.max(depth, roof.overhang + 0.04);
   const pt = (s: number, d: number, y: number): [number, number, number] => [
     midE + s * tE + d * nE,
     y,
     -(midN + s * tN + d * nN),
   ];
   const dF = depth;
-  const dB = -Math.max(2.2, halfW * 0.55);
+  const dB = roof.overhang - Math.min(1, (peakY + 0.1 - roof.eave) / rise) * run - 0.05;
   // Front triangle
   const fl = pt(-halfW, dF, baseY);
   const fr = pt(halfW, dF, baseY);
@@ -678,6 +699,9 @@ function addGablePediment(
   const rr1 = pt(halfW + ov, dB, baseY - 0.08);
   buckets.roof.upQuad(rl0, rl1, rp1, rp0, shingleCol, (dF - dB) / 3, Math.hypot(halfW, peakY - baseY) / 3);
   buckets.roof.upQuad(rr1, rr0, rp0, rp1, shingleCol, (dF - dB) / 3, Math.hypot(halfW, peakY - baseY) / 3);
+  // Soffits close the gap between the roof edge and the gable below it
+  buckets.trim.quad(rl0, rl1, rp1, rp0, trimCol);
+  buckets.trim.quad(rr0, rp0, rp1, rr1, trimCol);
   // Crisp raking fascia trim boards flush along gable face
   const raking = (a: [number, number, number], b: [number, number, number]) => {
     const a2: [number, number, number] = [a[0], a[1] - 0.14, a[2]];
@@ -688,6 +712,26 @@ function addGablePediment(
   raking(rp0, rr0);
 }
 
+interface StorefrontOptions {
+  eaveY: number;
+  fasciaBotY: number;
+  arcadeDepth: number;
+  fasciaCol: THREE.Color;
+  colCol: THREE.Color;
+  signBandCol?: THREE.Color;
+  pierCol?: THREE.Color;
+  frameCol?: THREE.Color;
+  glassCol?: THREE.Color;
+  hasColumns?: boolean;
+  hasConcreteApron?: boolean;
+  /** Width of the paved walk in front of the wall. */
+  apron?: number;
+  hasPlanters?: boolean;
+  entrances?: Vec2[];
+  terrain: Terrain;
+  datumY: number;
+  foundationDrop: number;
+}
 /**
  * Add a continuous Plaza retail storefront + covered pedestrian arcade along one straight wall edge:
  * - Upper horizontal-siding fascia projecting `arcadeDepth` over the concrete walkway
@@ -698,24 +742,7 @@ function addStorefrontEdge(
   buckets: PlazaBuckets,
   x1: number, y1n: number,
   x2: number, y2n: number,
-  opts: {
-    eaveY: number;
-    fasciaBotY: number;
-    arcadeDepth: number;
-    fasciaCol: THREE.Color;
-    colCol: THREE.Color;
-    signBandCol?: THREE.Color;
-    pierCol?: THREE.Color;
-    frameCol?: THREE.Color;
-    glassCol?: THREE.Color;
-    hasColumns?: boolean;
-    hasConcreteApron?: boolean;
-    hasPlanters?: boolean;
-    entrances?: Vec2[];
-    terrain: Terrain;
-    datumY: number;
-    foundationDrop: number;
-  },
+  opts: StorefrontOptions,
 ): void {
   const dx = x2 - x1, dy = y2n - y1n;
   const len = Math.hypot(dx, dy);
@@ -835,7 +862,7 @@ function addStorefrontEdge(
   }
 
   if (opts.hasConcreteApron && dOut > 0.6) {
-    const depth = dOut + 2.45;
+    const depth = opts.apron ?? dOut + 2.45;
     buckets.concretePads.push([
       [x1, y1n], [x2, y2n], [x2 + depth * tN, y2n - depth * tE], [x1 + depth * tN, y1n - depth * tE],
     ]);
@@ -898,17 +925,21 @@ function addRooftopEquipment(
   roofY: number,
   seed: number,
   count = 3,
+  inset = 2.6,
 ): void {
   const rand = rng(seed);
   const [cx, cy] = centroid(ring);
   const hvacCol = new THREE.Color(0x9a9fa5);
   const ventCol = new THREE.Color(0xb2b7bd);
-  for (let i = 0; i < count; i++) {
+  const placed: Vec2[] = [];
+  for (let i = 0, tries = 0; i < count && tries < 60; tries++) {
     const idx = Math.floor(rand() * ring.length);
     const [vx, vy] = ring[idx];
-    const t = 0.25 + rand() * 0.45;
+    const t = 0.1 + rand() * 0.75;
     const pe = cx + (vx - cx) * t, pn = cy + (vy - cy) * t;
-    if (!pointInRing(pe, pn, ring)) continue;
+    // Stand on the flat deck, clear of the sloping edge and of each other.
+    if (!pointInRing(pe, pn, ring) || distToRing(pe, pn, ring) < inset + 1.1 || placed.some(([e, n]) => Math.hypot(e - pe, n - pn) < 3)) continue;
+    placed.push([pe, pn]);
     if (i % 2 === 0) {
       const hw = 0.65 + rand() * 0.45;
       const hd = 0.55 + rand() * 0.35;
@@ -918,6 +949,7 @@ function addRooftopEquipment(
       buckets.trim.prism(pe, pn, roofY - 0.1, roofY + 0.95, 0.32, 0.28, 7, ventCol, true);
       buckets.trim.prism(pe, pn, roofY + 0.95, roofY + 1.18, 0.44, 0.12, 7, ventCol, true);
     }
+    i++;
   }
 }
 
@@ -986,43 +1018,25 @@ function buildSWWing(
 ): void {
   if (swWing) {
     const parts = swWing.parts ?? [];
-    // Street View Photos 20, 23, 28, 29 confirm 3 stepped 1-storey tiers along the 1.71 m NW->SE slope:
-    // Tier 0: parts [0, 1] (NW, y~4.70m)
-    // Tier 1: parts [2, 3, 4] (Middle, y~4.55m, gable pediment at part[4] Kabob Hut)
-    // Tier 2: parts [7, 8, 5, 6] (SE, y~4.00m, coral gable at part[5], hipped ochre pavilion at part[6])
     const partRings = parts.map((p) => ensureCCW(p.footprint));
-    // Compute dynamic per-tier maximum terrain elevation so adjacent parts share seamless rooflines
-    // AND zero storefronts/walls can EVER clip underground!
-    const tierMaxY = new Map<number, number>();
-    const tierOf = (partIdx: number) => (partIdx <= 1 ? 0 : partIdx <= 4 ? 1 : partIdx === 6 ? 3 : 2);
-    for (let pi = 0; pi < partRings.length; pi++) {
-      const t = tierOf(pi);
-      const st = ringTerrainStats(partRings[pi], terrain);
-      const prev = tierMaxY.get(t) ?? -Infinity;
-      if (st.maxY > prev) tierMaxY.set(t, st.maxY);
-    }
+    // One floor and one roof for the whole wing. The survey under it differs by
+    // under a metre, but the shops share a walk and a continuous eave.
+    const floor = terrain.isFlat ? 0 : Math.max(...partRings.map((r) => ringTerrainStats(r, terrain).medianY)) + 0.04;
+    const eaveY = 3.45, ridgeY = 5.05;
+    const roof: RoofSlope = { eave: eaveY, ridge: ridgeY, overhang: 1.8, inset: 2.8 };
+    const isFront = (nE: number, nN: number) => nE > 0.35 && nN > 0.35;
     const buildPart = (partRing: Vec2[], partIdx: number) => {
       const ring = ensureCCW(partRing);
       const stats = ringTerrainStats(ring, terrain);
-      const tier = tierOf(partIdx);
-      const datumY = terrain.isFlat ? 0 : Math.max(stats.maxY, tierMaxY.get(tier) ?? stats.maxY) + 0.04;
+      const datumY = floor;
       const drop = terrain.isFlat ? 0 : Math.min(0, stats.minY - datumY) - 1.8;
 
       setBucketsYOffset(buckets, datumY);
-      const eaveY = 3.45;
-      const ridgeY = partIdx === 6 ? 5.25 : 5.05;
       const wallCol = partIdx === 6 ? COL_OCHRE_STUCCO : COL_BRICK;
       const wallBucket = partIdx === 6 ? buckets.panel : buckets.brick;
 
-      const sameTierNeighbors = partRings.filter((_, oi) => {
-        const ot = oi <= 1 ? 0 : oi <= 4 ? 1 : oi === 6 ? 3 : 2;
-        return ot === tier;
-      });
-      const partyTest = makePartyEdgeTest(ring, sameTierNeighbors);
-
       addSolidWalls(wallBucket, ring, drop, eaveY - 0.85, wallCol, 3.6);
       addSolidWalls(buckets.siding, ring, eaveY - 0.85, eaveY, COL_TAN_SIDING, 3.2, false);
-      addMansardHipRoof(buckets.roof, ring, eaveY, ridgeY, 0.35, 2.8, COL_SHINGLE, COL_ROOF_DECK, partyTest);
 
       // Classify each exterior edge: NE faces the plaza parking lot (+E, +N), SW faces ION LRT (-E, -N)
       for (let i = 0; i < ring.length; i++) {
@@ -1033,7 +1047,7 @@ function buildSWWing(
         const tE = dx / len, tN = dy / len;
         const midE = (x1 + x2) * 0.5, midN = (y1n + y2n) * 0.5;
 
-        if (nE > 0.35 && nN > 0.35) {
+        if (isFront(nE, nN)) {
           // NE Front facing main plaza parking lot: covered arcade storefront!
           const swSigns = [0xd8d1c2, 0x3b6088, 0x8d3a34, 0x3f434a, 0xc4954c, 0x3a6a5e, 0xd8d1c2, 0x3b6088, 0x8d3a34];
           addStorefrontEdge(buckets, x1, y1n, x2, y2n, {
@@ -1045,15 +1059,16 @@ function buildSWWing(
             signBandCol: new THREE.Color(swSigns[partIdx % swSigns.length]),
             hasColumns: true,
             hasConcreteApron: true,
+            apron: 2.9,
             terrain,
             datumY,
             foundationDrop: drop,
           });
           // Iconic gable pediments confirmed on Street View: tan gable at part[4], coral/terracotta at part[5]
           if (partIdx === 4) {
-            addGablePediment(buckets, midE, midN, tE, tN, eaveY - 0.35, ridgeY + 0.65, Math.min(4.6, len * 0.48), 1.65, COL_TAN_SIDING, COL_SHINGLE, COL_BEIGE_COL);
+            addGablePediment(buckets, midE, midN, tE, tN, eaveY - 0.35, ridgeY + 0.65, Math.min(4.6, len * 0.48), 1.65, COL_TAN_SIDING, COL_SHINGLE, COL_BEIGE_COL, roof);
           } else if (partIdx === 5) {
-            addGablePediment(buckets, midE, midN, tE, tN, eaveY - 0.35, ridgeY + 0.75, Math.min(4.4, len * 0.46), 1.65, COL_CORAL_GABLE, COL_SHINGLE, COL_CORAL_GABLE);
+            addGablePediment(buckets, midE, midN, tE, tN, eaveY - 0.35, ridgeY + 0.75, Math.min(4.4, len * 0.46), 1.65, COL_CORAL_GABLE, COL_SHINGLE, COL_CORAL_GABLE, roof);
           }
         } else if (nE < -0.35 && nN < -0.35) {
           // SW Rear facing ION LRT / Ring Road (Photos 28-29): blank brick service rear + AC units!
@@ -1076,7 +1091,6 @@ function buildSWWing(
           }
         }
       }
-      if (partIdx % 2 === 0) addRooftopEquipment(buckets, ring, ridgeY, 1389 + partIdx, 2);
       setBucketsYOffset(buckets, 0);
     };
 
@@ -1085,6 +1099,11 @@ function buildSWWing(
     } else {
       buildPart(swWing.footprint, 0);
     }
+    const outline = roofOutline(PLAZA_ROOFS.southWest);
+    setBucketsYOffset(buckets, floor);
+    addMansardHipRoof(buckets.roof, outline, eaveY, ridgeY, 0.35, 2.8, COL_SHINGLE, COL_ROOF_DECK, (nE, nN) => isFront(nE, nN) ? roof.overhang : undefined);
+    addRooftopEquipment(buckets, outline, ridgeY, 1389, 7, 2.8);
+    setBucketsYOffset(buckets, 0);
   }
 
   // Tiny SE utility/retail annex w1285660152 (Photos 01, 21, 29): 1-storey ochre-tan stucco box, ~3.6m tall!
@@ -1132,7 +1151,7 @@ function buildWestPad(b: Building | undefined, buckets: PlazaBuckets, terrain: T
   addSolidWalls(buckets.siding, ring, eaveY - 0.85, eaveY, COL_TAN_SIDING, 3.2, false);
   // Signature broad hipped/pyramidal brown shingled roof (Photos 23, 24, 25)
   addMansardHipRoof(buckets.roof, ring, eaveY, peakY, 0.55, 5.2, COL_SHINGLE, COL_ROOF_DECK);
-  addRooftopEquipment(buckets, ring, peakY, 39606053, 4);
+  addRooftopEquipment(buckets, ring, peakY, 39606053, 4, 5.2);
 
   // Clipped patio, with a clear opening to the drive between railing runs.
   const outer: Vec2[] = [[316.3, 174.07], [319.09, 182.68]];
@@ -1189,12 +1208,19 @@ function buildWestPad(b: Building | undefined, buckets: PlazaBuckets, terrain: T
         }
       }
     } else if (nE < -0.45 && nN > -0.6 && midN > 175 && midN < 192 && len >= 5.0) {
-      // West service alcove (Photo 26): wood-slat dumpster enclosure!
-      const gY = sampleDoorGroundY(midE, midN, tE, tN, 2.5, terrain, datumY);
-      const boxD = 3.2;
-      buckets.trim.wallBox(midE, midN, tE, tN, gY - 0.25, gY + 2.05, 2.6, boxD - 0.14, boxD, COL_WOOD_FENCE);
-      buckets.trim.wallBox(midE - 2.6 * tE, midN - 2.6 * tN, -nE, -nN, gY - 0.25, gY + 2.05, boxD * 0.5, -0.07, 0.07, COL_WOOD_FENCE);
-      buckets.trim.wallBox(midE + 2.6 * tE, midN + 2.6 * tN, -nE, -nN, gY - 0.25, gY + 2.05, boxD * 0.5, -0.07, 0.07, COL_WOOD_FENCE);
+      // Board enclosure for the bins (Photo 26), built off the back wall and well clear of the drive.
+      const depth = 2.4, half = 2.6, wood = buckets.trim;
+      const at = (s: number, d: number): Vec2 => [midE + s * tE + d * nE, midN + s * tN + d * nN];
+      const ys = [at(-half, 0), at(half, 0), at(-half, depth), at(half, depth)].map(p => terrain.isFlat ? 0 : terrain.heightAt(...p) - datumY);
+      const low = Math.min(...ys) - 0.3, top = Math.max(...ys) + 1.95;
+      for (const s of [-half, half]) addPanel(wood, at(s, 0), at(s, depth), low, top, 0.06, COL_WOOD_FENCE);
+      addPanel(wood, at(-half, depth), at(half, depth), low, top, 0.06, COL_WOOD_FENCE);
+      const post = COL_WOOD_FENCE.clone().multiplyScalar(0.72);
+      for (const [s, d] of [[-half, 0.1], [half, 0.1], [-half, depth], [0, depth], [half, depth]]) {
+        const [e, n] = at(s, d);
+        wood.wallBox(e, n, tE, tN, low, top + 0.12, 0.09, -0.09, 0.09, post);
+      }
+      buckets.concretePads.push([at(-half, 0), at(-half, depth), at(half, depth), at(half, 0)]);
     } else if (len >= 6.0) {
       // North/West service rear walls (Photos 26 & 27): blank brown vertical-scored brick + service door
       addServiceRearDetails(buckets, x1, y1n, x2, y2n, {
@@ -1226,8 +1252,10 @@ function buildWestCenterStrip(b: Building | undefined, buckets: PlazaBuckets, te
   // Main continuous 1-storey strip body + hipped brown shingled roof (Photos 16, 22, 24)
   addSolidWalls(buckets.brick, outerRing, drop, eaveY - 0.85, COL_BRICK, 3.6);
   addSolidWalls(buckets.siding, outerRing, eaveY - 0.85, eaveY, COL_TAN_SIDING, 3.2, false);
-  addMansardHipRoof(buckets.roof, outerRing, eaveY, ridgeY, 0.4, 3.8, COL_SHINGLE, COL_ROOF_DECK);
-  addRooftopEquipment(buckets, outerRing, ridgeY, 13891535, 4);
+  const isFront = (nE: number, nN: number) => nE > 0.25 && nN < -0.45;
+  const roof: RoofSlope = { eave: eaveY, ridge: ridgeY, overhang: 1.85, inset: 3.8 };
+  addMansardHipRoof(buckets.roof, outerRing, eaveY, ridgeY, 0.4, 3.8, COL_SHINGLE, COL_ROOF_DECK, (nE, nN) => isFront(nE, nN) ? roof.overhang : undefined);
+  addRooftopEquipment(buckets, outerRing, ridgeY, 13891535, 4, 3.8);
 
   for (let i = 0; i < outerRing.length; i++) {
     const [x1, y1n] = outerRing[i], [x2, y2n] = outerRing[(i + 1) % outerRing.length];
@@ -1306,6 +1334,7 @@ function buildWestCenterStrip(b: Building | undefined, buckets: PlazaBuckets, te
           COL_TAUPE_SIDING,
           COL_SHINGLE,
           COL_TAUPE_SIDING,
+          roof,
         );
       }
     }
@@ -1325,29 +1354,20 @@ function buildNorthStripAndMollys(
   const unitRings = unitIds.map((id) => byId.get(id)).filter((b): b is Building => !!b);
   const allNorthRings = unitRings.map((u) => ensureCCW(u.footprint));
 
-  // Build each contiguous unit in 2 clean level roofline tiers (West half idx 0..5, East half idx 6..10)
-  // anchored dynamically to each tier's max terrain so zero units clip underground!
-  const northTierMax = [
-    Math.max(...allNorthRings.slice(0, 6).map((r) => ringTerrainStats(r, terrain).maxY)),
-    Math.max(...allNorthRings.slice(6).map((r) => ringTerrainStats(r, terrain).maxY)),
-  ];
+  // One floor and one roof along the strip. Its east end sits beside the climb
+  // to Phillip, so the walk there rises a little against the shop fronts.
+  const floor = terrain.isFlat ? 0 : Math.max(...allNorthRings.slice(0, 6).map((r) => ringTerrainStats(r, terrain).maxY)) + 0.04;
+  const eaveY = 3.45, ridgeY = 4.92;
   unitRings.forEach((b, idx) => {
     const ring = allNorthRings[idx];
     const stats = ringTerrainStats(ring, terrain);
-    const tier = idx <= 5 ? 0 : 1;
-    const datumY = terrain.isFlat ? 0 : Math.max(stats.maxY, northTierMax[tier] ?? stats.maxY) + 0.04;
+    const datumY = floor;
     const drop = terrain.isFlat ? 0 : Math.min(0, stats.minY - datumY) - 1.8;
     setBucketsYOffset(buckets, datumY);
-
-    const eaveY = 3.45;
-    const ridgeY = 4.92;
     const isEastEnd = b.id === "w39606050";
-    const sameTierNeighbors = allNorthRings.filter((_, oi) => (oi <= 5 ? 0 : 1) === tier);
-    const partyTest = makePartyEdgeTest(ring, sameTierNeighbors);
 
     addSolidWalls(buckets.brick, ring, drop, eaveY - 0.88, COL_BRICK, 3.6);
     addSolidWalls(buckets.siding, ring, eaveY - 0.88, eaveY, COL_TAN_SIDING, 3.2, false);
-    addMansardHipRoof(buckets.roof, ring, eaveY, ridgeY, 0.25, 2.2, COL_SHINGLE, COL_ROOF_DECK, partyTest);
 
     for (let i = 0; i < ring.length; i++) {
       const [x1, y1n] = ring[i], [x2, y2n] = ring[(i + 1) % ring.length];
@@ -1360,9 +1380,11 @@ function buildNorthStripAndMollys(
       if (nE > 0.25 && nN < -0.55) {
         // SE Front facing the north parking aisle (Photos 10, 11, 13): continuous covered arcade!
         const signColors = [0x923630, 0x454950, 0x3d3834, 0xb87638, 0x3b6e5c, 0x454950, 0xdcd6c8, 0x46423d, 0x8f6b32, 0x2f5fa8, 0xe4dfd4];
+        const walk = frontDatum(x1, y1n, x2, y2n, terrain);
+        setBucketsYOffset(buckets, walk);
         addStorefrontEdge(buckets, x1, y1n, x2, y2n, {
-          eaveY,
-          fasciaBotY: 2.55,
+          eaveY: eaveY + datumY - walk,
+          fasciaBotY: Math.max(2.5, 2.55 + datumY - walk),
           arcadeDepth: 1.55,
           fasciaCol: COL_TAN_SIDING,
           colCol: COL_BEIGE_COL,
@@ -1371,9 +1393,10 @@ function buildNorthStripAndMollys(
           hasConcreteApron: true,
           hasPlanters: idx % 3 === 1,
           terrain,
-          datumY,
+          datumY: walk,
           foundationDrop: drop,
         });
+        setBucketsYOffset(buckets, datumY);
       } else if (isEastEnd && nE > 0.65 && nN > 0.15) {
         // Fantastic Wok east brick gable end wall facing Molly Bloom's (Photo 11)
         const gY = sampleDoorGroundY(midE, midN, tE, tN, 1.0, terrain, datumY);
@@ -1390,16 +1413,23 @@ function buildNorthStripAndMollys(
         });
       }
     }
-    if (idx % 3 === 0) addRooftopEquipment(buckets, ring, ridgeY, 396060 + idx, 1);
     setBucketsYOffset(buckets, 0);
   });
+  const outline = roofOutline(PLAZA_ROOFS.north);
+  setBucketsYOffset(buckets, floor);
+  addMansardHipRoof(buckets.roof, outline, eaveY, ridgeY, 0.25, 2.2, COL_SHINGLE, COL_ROOF_DECK, (nE, nN) => nE > 0.25 && nN < -0.55 ? 1.8 : undefined);
+  addRooftopEquipment(buckets, outline, ridgeY, 396060, 6, 2.2);
+  // Low flat roof over the kitchen annex at the west end.
+  addFlatCap(buckets.roof, roofOutline([[485.1, 49.4], [485.2, 55], [490.3, 55], [490.3, 49]]), eaveY, COL_ROOF_DECK);
+  setBucketsYOffset(buckets, 0);
 
   // Molly Bloom's Irish Pub (w39606016, Photos 08, 09, 11)
   const mollys = byId.get(PLAZA_IDS.mollys);
   if (mollys) {
     const ring = ensureCCW(mollys.footprint);
     const stats = ringTerrainStats(ring, terrain);
-    const datumY = terrain.isFlat ? 0 : stats.maxY + 0.04;
+    // The floor clears the paved lanes on three sides.
+    const datumY = terrain.isFlat ? 0 : stats.maxY + terrain.parkingLift + 0.04;
     const drop = terrain.isFlat ? 0 : Math.min(0, stats.minY - datumY) - 1.8;
     setBucketsYOffset(buckets, datumY);
 
@@ -1407,8 +1437,9 @@ function buildNorthStripAndMollys(
     const ridgeY = 5.35;
     addSolidWalls(buckets.brick, ring, drop, eaveY - 0.82, COL_BRICK, 3.6);
     addSolidWalls(buckets.siding, ring, eaveY - 0.82, eaveY, COL_TAN_SIDING, 3.2, false);
-    addMansardHipRoof(buckets.roof, ring, eaveY, ridgeY, 0.45, 3.5, COL_SHINGLE, COL_ROOF_DECK);
-    addRooftopEquipment(buckets, ring, ridgeY, 39606016, 2);
+    const roof: RoofSlope = { eave: eaveY, ridge: ridgeY, overhang: 1.35, inset: 3.5 };
+    addMansardHipRoof(buckets.roof, ring, eaveY, ridgeY, 0.45, 3.5, COL_SHINGLE, COL_ROOF_DECK, (nE, nN) => nE > 0.4 || nN < -0.5 ? roof.overhang : undefined);
+    addRooftopEquipment(buckets, ring, ridgeY, 39606016, 2, 3.5);
 
     for (let i = 0; i < ring.length; i++) {
       const [x1, y1n] = ring[i], [x2, y2n] = ring[(i + 1) % ring.length];
@@ -1424,7 +1455,7 @@ function buildNorthStripAndMollys(
         const hw = len * 0.44;
         // Overhanging tan siding fascia + triangular gabled pediment
         buckets.siding.wallRelief(midE, midN, tE, tN, 2.68, eaveY, len * 0.5, 0, 1.15, COL_TAN_SIDING);
-        addGablePediment(buckets, midE, midN, tE, tN, eaveY - 0.25, ridgeY + 0.35, Math.min(4.6, len * 0.42), 1.22, COL_TAN_SIDING, COL_SHINGLE, COL_BEIGE_COL);
+        addGablePediment(buckets, midE, midN, tE, tN, eaveY - 0.25, ridgeY + 0.35, Math.min(4.6, len * 0.42), 1.22, COL_TAN_SIDING, COL_SHINGLE, COL_BEIGE_COL, roof);
         // Hunter-green surround (d=0..0.09) + glass proudly in front (d=0.08..0.12) + red wainscoting & green mullions proud!
         buckets.trim.wallRelief(midE, midN, tE, tN, gY - 0.12, 2.66, hw, 0, 0.09, COL_PUB_GREEN);
         buckets.panel.wallRelief(midE, midN, tE, tN, gY + 0.06, gY + 0.96, hw - 0.12, 0.08, 0.14, COL_PUB_RED);
@@ -1439,12 +1470,19 @@ function buildNorthStripAndMollys(
         if (nN < -0.5) {
           const pD = 2.55;
           const pW = len * 0.44;
-          const deckCol = new THREE.Color(0x8c6d4c);
-          buckets.trim.wallBox(midE, midN, tE, tN, gY - 0.25, gY + 0.18, pW, 0.1, pD, deckCol);
+          const plinth = new THREE.Color(0xd6cdb9), shrub = new THREE.Color(0x4f7040);
+          buckets.trim.wallBox(midE, midN, tE, tN, gY - 0.35, gY + 0.2, len * 0.5, 0.1, pD + 0.12, plinth);
+          // Planting bed at the west end of the patio
+          for (const [s, r] of [[-0.475, 0.42], [-0.46, 0.5]] as const) {
+            const d = r === 0.5 ? 1.75 : 0.8;
+            buckets.foliage.prism(midE + s * len * tE + d * nE, midN + s * len * tN + d * nN, gY + 0.18, gY + 0.95, r, 0.14, 7, shrub, true);
+          }
           // Front green/wood patio wall + overhead wooden pergola stringer
           buckets.trim.wallBox(midE, midN, tE, tN, gY + 0.15, gY + 1.25, pW, pD - 0.12, pD, COL_PUB_GREEN);
-          buckets.trim.wallBox(midE - pW * tE, midN - pW * tN, -nE, -nN, gY + 0.15, gY + 1.25, pD * 0.5, -0.07, 0.07, COL_WOOD_FENCE);
-          buckets.trim.wallBox(midE + pW * tE, midN + pW * tN, -nE, -nN, gY + 0.15, gY + 1.25, pD * 0.5, -0.07, 0.07, COL_WOOD_FENCE);
+          for (const s of [-pW, pW]) {
+            const e = midE + s * tE, n = midN + s * tN;
+            addPanel(buckets.trim, [e, n], [e + (pD - 0.06) * nE, n + (pD - 0.06) * nN], gY + 0.15, gY + 1.25, 0.06, COL_WOOD_FENCE);
+          }
           for (const s of [-pW + 0.2, 0, pW - 0.2]) {
             buckets.trim.wallBox(midE + s * tE, midN + s * tN, tE, tN, gY + 0.15, gY + 2.55, 0.08, pD - 0.18, pD - 0.02, COL_WOOD_FENCE);
           }
@@ -1469,30 +1507,36 @@ function buildCenterSpine(
   buckets: PlazaBuckets,
   terrain: Terrain,
 ): void {
-  // Helper to build the Center Spine's 12 non-overlapping retail bays (parts 0..11) + Souper Hot Pot (w39606011)
-  // NOTE: part[12] of w1538000962 is the south arcade overhang zone — we render the arcade directly on the south
-  // faces of parts 3..11 so there is ZERO double-wall overlap!
-  if (spine) {
-    const parts = spine.parts ?? [];
-    const westPartRings = parts.slice(3, 12).map((p) => ensureCCW(p.footprint));
-    const eastPartRings = [parts[0], parts[1], parts[2]].filter(Boolean).map((p) => ensureCCW(p.footprint));
-    if (souper) eastPartRings.push(ensureCCW(souper.footprint));
-    const spineEastDatum = Math.max(...eastPartRings.map((r) => ringTerrainStats(r, terrain).maxY)) + 0.04;
-    const spineWestDatum = Math.max(...westPartRings.map((r) => ringTerrainStats(r, terrain).maxY)) + 0.04;
-
-    for (let idx = 0; idx < parts.length; idx++) {
-      if (idx === 12) continue; // Arcade overhang strip handled directly on south storefront edges
-      const ring = idx <= 2 ? eastPartRings[idx] : westPartRings[idx - 3];
+  // Twelve shop units and Souper Hot Pot stand under one roof. The west shops
+  // open onto the main lot and the east ones onto the higher floor by Phillip,
+  // so each front takes its own sill below the common eave. Part 12 is the
+  // canopy along the south side, which the storefronts draw themselves.
+  const units = [...(spine?.parts ?? []).slice(0, 12), ...(souper ? [souper] : [])].map((p) => ensureCCW(p.footprint));
+  if (!units.length) return;
+  const floor = terrain.isFlat ? 0 : PLAZA_LEVEL + 0.04;
+  const eave = floor + 4.27, ridge = eave + 1.5;
+  const isFrontEdge = (nE: number, nN: number) => nE > 0.65 || nE > 0.25 && nN < -0.65;
+  const outline = roofOutline(PLAZA_ROOFS.spine);
+  setBucketsYOffset(buckets, 0);
+  addMansardHipRoof(buckets.roof, outline, eave, ridge, 0.3, 2.6, COL_SHINGLE, COL_ROOF_DECK, (nE, nN) => isFrontEdge(nE, nN) ? 1.8 : undefined);
+  addRooftopEquipment(buckets, outline, ridge, 153800, 10, 2.6);
+  {
+    for (let idx = 0; idx < units.length; idx++) {
+      const ring = units[idx];
       const stats = ringTerrainStats(ring, terrain);
-      const isEastTall = idx <= 2;
-      const datumY = terrain.isFlat ? 0 : Math.max(stats.maxY + 0.04, isEastTall ? spineEastDatum : spineWestDatum);
+      const datumY = floor;
       const drop = terrain.isFlat ? 0 : Math.min(0, stats.minY - datumY) - 1.9;
+      const eaveY = eave - floor;
       setBucketsYOffset(buckets, datumY);
-
-      const eaveY = 3.50;
-      // Seamless roof height across Souper Hot Pot + parts 0, 1, 2 (5.85m, rising to 6.55m on NE peak part[1])
-      const ridgeY = idx === 1 ? 6.55 : idx === 0 || idx === 2 ? 5.85 : 4.98;
-      const partyTest = makePartyEdgeTest(ring, isEastTall ? eastPartRings : westPartRings);
+      const front = (x1: number, y1: number, x2: number, y2: number, apron: number, look: Pick<StorefrontOptions, "colCol" | "signBandCol" | "pierCol">) => {
+        const walk = frontDatum(x1, y1, x2, y2, terrain);
+        setBucketsYOffset(buckets, walk);
+        addStorefrontEdge(buckets, x1, y1, x2, y2, {
+          eaveY: eave - walk, fasciaBotY: Math.max(floor + 3, walk + 2.5) - walk, arcadeDepth: 1.55, fasciaCol: COL_TAN_SIDING, ...look,
+          hasColumns: true, hasConcreteApron: true, apron, terrain, datumY: walk, foundationDrop: drop + datumY - walk,
+        });
+        setBucketsYOffset(buckets, datumY);
+      };
 
       // Classify walls per side: North rear is TERRACOTTA painted masonry (Photos 12 & 14), East/South is brown brick!
       for (let i = 0; i < ring.length; i++) {
@@ -1505,8 +1549,10 @@ function buildCenterSpine(
         const isNorthRear = nE < -0.25 && nN > 0.65;
         const isEastFront = nE > 0.65 && Math.abs(nN) < 0.60;
         const isSouthFront = nE > 0.25 && nN < -0.65;
+        // Walls between two units stay inside the building.
+        if (units.some((r) => r !== ring && distToRing(midE, midN, r) < 0.55)) continue;
 
-        const wallTop = isEastTall && isNorthRear ? ridgeY - 0.35 : eaveY - 0.85;
+        const wallTop = eaveY - 0.85;
         const wallCol = isNorthRear ? COL_TERRACOTTA : COL_BRICK_DARK;
         const acc = isNorthRear ? buckets.panel : buckets.brick;
 
@@ -1522,7 +1568,7 @@ function buildCenterSpine(
         acc.v(x1, wallTop, -y1n, nx, 0, nz, 0, v1, wallCol.r, wallCol.g, wallCol.b);
 
         // Upper siding fascia band
-        if (!isNorthRear || !isEastTall) {
+        {
           const fCol = isNorthRear ? COL_TERRACOTTA.clone().multiplyScalar(0.92) : COL_TAN_SIDING;
           const fAcc = isNorthRear ? buckets.panel : buckets.siding;
           const fu = len / 3.2, fv = (eaveY - wallTop) / 3.2;
@@ -1534,95 +1580,17 @@ function buildCenterSpine(
           fAcc.v(x1, eaveY, -y1n, nx, 0, nz, 0, fv, fCol.r, fCol.g, fCol.b);
         }
 
-        if (partyTest(x1, y1n, x2, y2n)) continue;
         if (isSouthFront && len >= 3.5) {
-          // South arcade storefronts (Photo 17: Nuri Village, Dental Clinic, D Spot Desserts!)
-          if (idx === 2) {
-            // South face of part[2] (Photo 17 right!): storefront on west half + blank vertical brown brick on east half + concrete apron!
-            addStorefrontEdge(buckets, x1, y1n, x2, y2n, {
-              eaveY,
-              fasciaBotY: 2.55,
-              arcadeDepth: 1.75,
-              fasciaCol: COL_TAN_SIDING,
-              colCol: COL_BEIGE_COL,
-              signBandCol: new THREE.Color(0x3a4a58),
-              pierCol: COL_BRICK_DARK,
-              hasColumns: true,
-              hasConcreteApron: true,
-              terrain,
-              datumY,
-              foundationDrop: drop,
-            });
-          } else {
-            const spineSigns = [0x3c7ab8, 0xddd6c8, 0x454950, 0xcca84a, 0x8b3a34, 0x3b6a60, 0xddd6c8, 0x454950, 0x3c7ab8];
-            addStorefrontEdge(buckets, x1, y1n, x2, y2n, {
-              eaveY,
-              fasciaBotY: 2.55,
-              arcadeDepth: 1.75,
-              fasciaCol: COL_TAN_SIDING,
-              colCol: COL_BEIGE_COL,
-              signBandCol: new THREE.Color(spineSigns[(idx - 3 + 9) % spineSigns.length]),
-              hasColumns: true,
-              hasConcreteApron: true,
-              terrain,
-              datumY,
-              foundationDrop: drop,
-            });
-          }
-        } else if (idx === 2 && nE < -0.65 && nN < 0.0 && len >= 7.0 && len <= 12.0) {
-          // ICONIC D Spot soaring asymmetric triangular "sail" canopy fin on part[2]'s SW corner notch (Photo 17!)
-          // Edge (452.6, 210.9) -> (456.7, 202.7) faces the SE parking bay where Photo 17 looks straight at it!
-          addStorefrontEdge(buckets, x1, y1n, x2, y2n, {
-            eaveY,
-            fasciaBotY: 2.55,
-            arcadeDepth: 1.6,
-            fasciaCol: COL_TAN_SIDING,
-            colCol: COL_BEIGE_COL,
-            signBandCol: new THREE.Color(0x2d4e6e),
-            hasColumns: true,
-            hasConcreteApron: true,
-            terrain,
-            datumY,
-            foundationDrop: drop,
-          });
-          // Soaring beige-siding triangular sail fin projecting south from the corner (452.6, 210.9)!
-          const finE = x1 + 0.5 * tE, finN = y1n + 0.5 * tN;
-          const sDirE = 0.44, sDirN = -0.90; // Points straight toward Photo 17 camera
-          const eDirE = 0.90, eDirN = 0.44;  // Tangent along main Center Spine
-          const gY = sampleDoorGroundY(finE, finN, eDirE, eDirN, 0.5, terrain, datumY);
-          const dOut = 3.8;
-          const p0: [number, number, number] = [finE, gY - 0.3, -finN];
-          const p1: [number, number, number] = [finE + dOut * sDirE, gY - 0.3, -(finN + dOut * sDirN)];
-          const p2: [number, number, number] = [finE + dOut * sDirE, 7.25, -(finN + dOut * sDirN)];
-          const p3: [number, number, number] = [finE, 4.05, -finN];
-          const th = 0.42;
-          const p0b: [number, number, number] = [p0[0] + th * eDirE, p0[1], p0[2] - th * eDirN];
-          const p1b: [number, number, number] = [p1[0] + th * eDirE, p1[1], p1[2] - th * eDirN];
-          const p2b: [number, number, number] = [p2[0] + th * eDirE, p2[1], p2[2] - th * eDirN];
-          const p3b: [number, number, number] = [p3[0] + th * eDirE, p3[1], p3[2] - th * eDirN];
-          buckets.siding.quad(p1, p0, p3, p2, COL_TAN_SIDING, 1.3, 2.2);
-          buckets.siding.quad(p0b, p1b, p2b, p3b, COL_TAN_SIDING, 1.3, 2.2);
-          buckets.siding.quad(p1b, p1, p2, p2b, COL_TAN_SIDING, 0.2, 2.2);
-          buckets.trim.quad(p3, p3b, p2b, p2, COL_BEIGE_COL);
-          // Open horizontal beam portal spanning east from the sail fin (Photo 17)
-          buckets.trim.wallBox(finE + 3.8 * eDirE + dOut * sDirE, finN + 3.8 * eDirN + dOut * sDirN, eDirE, eDirN, 5.25, 5.55, 3.8, -0.22, 0.10, COL_TAN_SIDING);
-          buckets.trim.wallBox(finE + 7.4 * eDirE + dOut * sDirE, finN + 7.4 * eDirN + dOut * sDirN, eDirE, eDirN, gY - 0.3, 5.55, 0.18, -0.22, 0.10, COL_BEIGE_COL);
-        } else if (isEastFront && idx <= 1 && len >= 4.0) {
-          // East arcade storefronts facing Phillip St (Photo 07!)
-          addStorefrontEdge(buckets, x1, y1n, x2, y2n, {
-            eaveY,
-            fasciaBotY: 2.58,
-            arcadeDepth: 1.75,
-            fasciaCol: COL_TAN_SIDING,
-            colCol: COL_DARK_COL,
-            signBandCol: new THREE.Color(0x282a2e),
-            pierCol: COL_BRICK_DARK,
-            hasColumns: true,
-            hasConcreteApron: true,
-            terrain,
-            datumY,
-            foundationDrop: drop,
-          });
+          // South arcade storefronts (Photo 17: Nuri Village, Dental Clinic, D Spot Desserts)
+          const spineSigns = [0x3c7ab8, 0xddd6c8, 0x454950, 0xcca84a, 0x8b3a34, 0x3b6a60, 0xddd6c8, 0x454950, 0x3c7ab8];
+          const corner = toSite(midE, midN)[1] > 104;
+          front(x1, y1n, x2, y2n, corner ? 1.6 : 3.5, { colCol: COL_BEIGE_COL, signBandCol: new THREE.Color(corner ? 0x3a4a58 : spineSigns[(idx + 6) % 9]), pierCol: corner ? COL_BRICK_DARK : undefined });
+        } else if (nE < -0.65 && nN < 0.0 && len >= 7.0 && len <= 12.0 && toSite(midE, midN)[1] > 99) {
+          // West side of the same corner shop, facing the parking bay
+          front(x1, y1n, x2, y2n, 1.7, { colCol: COL_BEIGE_COL, signBandCol: new THREE.Color(0x2d4e6e) });
+        } else if (isEastFront && len >= 4.0) {
+          // East storefronts facing Phillip St (Photo 07)
+          front(x1, y1n, x2, y2n, 1.5, { colCol: COL_DARK_COL, signBandCol: new THREE.Color(idx === units.length - 1 ? 0xece9e2 : 0x282a2e), pierCol: COL_BRICK_DARK });
         } else if (isNorthRear && len >= 4.0) {
           // North terracotta rear wall (Photos 12 & 14): service doors, HVAC boxes, small rear window!
           addServiceRearDetails(buckets, x1, y1n, x2, y2n, {
@@ -1633,62 +1601,15 @@ function buildCenterSpine(
             terrain,
             datumY,
           });
-          // Small wooden dumpster shed tucked against the NE corner (Photo 09)
+          // Small wooden bin store tucked against the NE corner (Photo 09), short of the aisle
           if (idx === 1) {
-            const gY = sampleDoorGroundY(midE, midN, tE, tN, 2.0, terrain, datumY);
-            buckets.trim.wallBox(midE + 2.2 * tE, midN + 2.2 * tN, tE, tN, gY - 0.25, gY + 2.45, 2.4, 0.0, 2.8, COL_WOOD_FENCE);
+            const y = frontDatum(x1, y1n, x2, y2n, terrain) - datumY;
+            buckets.trim.wallBox(midE + 2.2 * tE, midN + 2.2 * tN, tE, tN, y - 0.6, y + 2.1, 2.2, 0.0, 1.5, COL_WOOD_FENCE);
           }
         }
       }
-
-      addMansardHipRoof(buckets.roof, ring, eaveY, ridgeY, 0.28, 2.6, COL_SHINGLE, COL_ROOF_DECK, partyTest);
-      if (idx % 2 === 0) addRooftopEquipment(buckets, ring, ridgeY, 153800 + idx, 2);
       setBucketsYOffset(buckets, 0);
     }
-  }
-
-  // Souper Hot Pot (w39606011 — east end of Center Spine facing Phillip St, Photo 07!)
-  if (souper) {
-    const ring = ensureCCW(souper.footprint);
-    const stats = ringTerrainStats(ring, terrain);
-    const souperNeighbors = spine ? (spine.parts ?? []).slice(0, 3).map((p) => ensureCCW(p.footprint)) : [];
-    const eastMax = Math.max(stats.maxY, ...souperNeighbors.map((r) => ringTerrainStats(r, terrain).maxY));
-    const datumY = terrain.isFlat ? 0 : eastMax + 0.04;
-    const drop = terrain.isFlat ? 0 : Math.min(0, stats.minY - datumY) - 1.8;
-    setBucketsYOffset(buckets, datumY);
-
-    const eaveY = 3.50;
-    const ridgeY = 5.85;
-    addSolidWalls(buckets.brick, ring, drop, eaveY - 0.85, COL_BRICK_DARK, 3.6);
-    addSolidWalls(buckets.siding, ring, eaveY - 0.85, eaveY, COL_TAN_SIDING, 3.2, false);
-    const souperParty = makePartyEdgeTest(ring, souperNeighbors);
-    addMansardHipRoof(buckets.roof, ring, eaveY, ridgeY, 0.30, 2.6, COL_SHINGLE, COL_ROOF_DECK, souperParty);
-    addRooftopEquipment(buckets, ring, ridgeY, 39606011, 2);
-
-    for (let i = 0; i < ring.length; i++) {
-      const [x1, y1n] = ring[i], [x2, y2n] = ring[(i + 1) % ring.length];
-      const dx = x2 - x1, dy = y2n - y1n, len = Math.hypot(dx, dy);
-      if (len < 4.0) continue;
-      const nE = dy / len, nN = -dx / len;
-      if (nE > 0.65) {
-        // East storefront facing Phillip St (Photo 07)
-        addStorefrontEdge(buckets, x1, y1n, x2, y2n, {
-          eaveY,
-          fasciaBotY: 2.58,
-          arcadeDepth: 1.75,
-          fasciaCol: COL_TAN_SIDING,
-          colCol: COL_DARK_COL,
-          signBandCol: new THREE.Color(0xece9e2),
-          pierCol: COL_BRICK_DARK,
-          hasColumns: true,
-          hasConcreteApron: true,
-          terrain,
-          datumY,
-          foundationDrop: drop,
-        });
-      }
-    }
-    setBucketsYOffset(buckets, 0);
   }
 }
 
@@ -1703,22 +1624,20 @@ function buildSEWing(
   const bldgs = ids.map((id) => byId.get(id)).filter((b): b is Building => !!b);
   if (bldgs.length === 0) return;
 
-  // Compute one shared smooth datum across the 3 attached units (terrain spread is only 0.45m!)
-  const allPts: Vec2[] = bldgs.flatMap((b) => b.footprint);
-  const stats = ringTerrainStats(allPts, terrain);
-  const datumY = terrain.isFlat ? 0 : stats.maxY + 0.04;
-  const drop = terrain.isFlat ? 0 : Math.min(0, stats.minY - datumY) - 1.8;
-  setBucketsYOffset(buckets, datumY);
-
-  const eaveY = 3.55;
-  const ridgeY = 5.45;
+  // One roof over all three units. Rooster's terrace is a step higher than the
+  // walk along the west fronts, so its floor meets the same eave lower down.
+  const eave = terrain.isFlat ? 4.03 : PLAZA_LEVEL + 4.07, ridge = eave + 1.9;
   const seRings = bldgs.map((b) => ensureCCW(b.footprint));
+  const outline = roofOutline(PLAZA_ROOFS.southEast);
+  const isFront = (nE: number, nN: number) => nE < -0.65 && nN < 0;
+  setBucketsYOffset(buckets, 0);
+  addMansardHipRoof(buckets.roof, outline, eave, ridge, 0.3, 3.2, COL_SHINGLE, COL_ROOF_DECK, (nE, nN) => isFront(nE, nN) ? 1.8 : undefined);
+  addRooftopEquipment(buckets, outline, ridge, 520926, 6, 3.2);
 
   for (let bi = 0; bi < bldgs.length; bi++) {
     const b = bldgs[bi];
     const ring = seRings[bi];
     const isRoosters = b.id === PLAZA_IDS.roosters;
-    const partyTest = makePartyEdgeTest(ring, seRings);
 
     // Give Rooster's its own flat south-terrace datum so its patio & windows sit 100% level
     // (never pulled down to the lower western lot w194640137 and never cut off by sloped concrete).
@@ -1726,16 +1645,15 @@ function buildSEWing(
     const unitDatum = terrain.isFlat
       ? 0
       : isRoosters
-        ? Math.max(terrain.heightAt(481.4, 162.5), terrain.heightAt(486.0, 164.5), unitStats.medianY) + terrain.parkingLift
+        ? ROOSTERS_LEVEL
         : unitStats.maxY + 0.04;
     const unitDrop = terrain.isFlat ? 0 : Math.min(0, unitStats.minY - unitDatum) - 2.2;
     setBucketsYOffset(buckets, unitDatum);
+    const eaveY = eave - unitDatum;
 
     // Dark brown vertical-grooved brick main walls + charcoal upper fascia (Photos 06 & 18)
     addSolidWalls(buckets.brick, ring, unitDrop, eaveY - 0.85, COL_BRICK_DARK, 3.6);
     addSolidWalls(buckets.siding, ring, eaveY - 0.85, eaveY, COL_CHARCOAL_SIDING, 3.2, false);
-    addMansardHipRoof(buckets.roof, ring, eaveY, ridgeY, 0.30, 3.2, COL_SHINGLE, COL_ROOF_DECK, partyTest);
-    addRooftopEquipment(buckets, ring, ridgeY, isRoosters ? 39606008 : 520926, 2);
 
     for (let i = 0; i < ring.length; i++) {
       const [x1, y1n] = ring[i], [x2, y2n] = ring[(i + 1) % ring.length];
@@ -1745,11 +1663,13 @@ function buildSEWing(
       const nE = tN, nN = -tE;
       const midE = (x1 + x2) * 0.5, midN = (y1n + y2n) * 0.5;
 
-      if (nE < -0.65 && nN < 0.0) {
+      if (isFront(nE, nN)) {
         // SW Front facing SE parking bay (Photo 18): DARK CHARCOAL horizontal siding fascia + brown brick piers!
+        const walk = frontDatum(x1, y1n, x2, y2n, terrain);
+        setBucketsYOffset(buckets, walk);
         addStorefrontEdge(buckets, x1, y1n, x2, y2n, {
-          eaveY,
-          fasciaBotY: 2.55,
+          eaveY: eave - walk,
+          fasciaBotY: eave - walk - 1.08,
           arcadeDepth: 1.55,
           fasciaCol: COL_CHARCOAL_SIDING,
           colCol: COL_DARK_COL,
@@ -1757,10 +1677,12 @@ function buildSEWing(
           pierCol: COL_BRICK_DARK,
           hasColumns: true,
           hasConcreteApron: true,
+          apron: 2.5,
           terrain,
-          datumY: unitDatum,
-          foundationDrop: unitDrop,
+          datumY: walk,
+          foundationDrop: unitDrop + unitDatum - walk,
         });
+        setBucketsYOffset(buckets, unitDatum);
       } else if (isRoosters && nE > 0.25 && nN < -0.65) {
         // South gable end facing University Ave W (matching Hanzpo Image 6):
         // Warm cream/ivory walls + wide cream gable with warm brown eaves + circular orange "R" emblem +
@@ -1776,14 +1698,15 @@ function buildSEWing(
         // Wide low-pitched cream front gable with warm brown roof fascia
         addGablePediment(
           buckets, midE, midN, tE, tN,
-          eaveY - 0.12, ridgeY + 0.72,
-          len * 0.50, 0.24,
+          eaveY - 0.12, ridge - unitDatum,
+          len * 0.50, 0.34,
           creamWall, brownTrim, brownTrim,
+          { eave: eaveY, ridge: ridge - unitDatum, overhang: 0.3, inset: 3.2 },
         );
         // Clean low-poly circular orange-and-white emblem relief in Rooster's gable (no text)
-        buckets.trim.wallRelief(midE, midN, tE, tN, eaveY + 0.55, eaveY + 1.95, 0.72, 0.24, 0.30, new THREE.Color(0x282b30));
-        buckets.trim.wallRelief(midE, midN, tE, tN, eaveY + 0.62, eaveY + 1.88, 0.65, 0.28, 0.33, patioWhite);
-        buckets.panel.wallRelief(midE, midN, tE, tN, eaveY + 0.72, eaveY + 1.78, 0.54, 0.31, 0.36, new THREE.Color(0xdf642a));
+        buckets.trim.wallRelief(midE, midN, tE, tN, eaveY + 0.2, eaveY + 1.4, 0.62, 0.34, 0.4, new THREE.Color(0x282b30));
+        buckets.trim.wallRelief(midE, midN, tE, tN, eaveY + 0.26, eaveY + 1.34, 0.56, 0.38, 0.43, patioWhite);
+        buckets.panel.wallRelief(midE, midN, tE, tN, eaveY + 0.35, eaveY + 1.25, 0.46, 0.41, 0.46, new THREE.Color(0xdf642a));
         // 4 crisp white-mullioned storefront bays sitting cleanly ABOVE the flat patio floor (0% cutoff!)
         for (const f of [-0.36, -0.13, 0.13, 0.36]) {
           const we = midE + f * len * tE, wn = midN + f * len * tN;
@@ -1793,12 +1716,17 @@ function buildSEWing(
             buckets.trim.wallRelief(we + ms * tE, wn + ms * tN, tE, tN, gY + 0.32, gY + 2.42, 0.04, 0.22, 0.27, patioWhite);
           }
         }
+        const [west, north, east, south] = ROOSTERS_TERRACE;
+        // Inside the slab, so that its own border stays hidden.
+        buckets.concretePads.push(([[west + 0.4, north + 0.6], [east - 0.4, north + 0.6], [east - 0.4, south - 0.4], [west + 0.4, south - 0.4]] as Vec2[]).map(p => site(...p)));
         // Full-width 100% FLAT horizontal concrete patio slab + solid white surround wall + slim white pergola + patio tables
         const pHalf = len * 0.48;
         buckets.trim.wallBox(midE, midN, tE, tN, unitDrop, gY + 0.04, pHalf, 0.0, pD, new THREE.Color(0xd8d4cc));
         buckets.trim.wallBox(midE, midN, tE, tN, gY, gY + 0.92, pHalf, pD - 0.14, pD, patioWhite);
-        buckets.trim.wallBox(midE - pHalf * tE, midN - pHalf * tN, -nE, -nN, gY, gY + 0.92, pD * 0.5, -0.07, 0.07, patioWhite);
-        buckets.trim.wallBox(midE + pHalf * tE, midN + pHalf * tN, -nE, -nN, gY, gY + 0.92, pD * 0.5, -0.07, 0.07, patioWhite);
+        for (const s of [-pHalf, pHalf]) {
+          const e = midE + s * tE, n = midN + s * tN;
+          addPanel(buckets.trim, [e, n], [e + (pD - 0.07) * nE, n + (pD - 0.07) * nN], gY, gY + 0.92, 0.07, patioWhite);
+        }
         // Slim white pergola beam & posts across the patio
         buckets.trim.wallBox(midE, midN, tE, tN, gY + 2.65, gY + 2.80, pHalf, pD - 0.14, pD, patioWhite);
         for (let pk = 0; pk <= 5; pk++) {
@@ -1853,7 +1781,11 @@ function build158CornerStrip(
   const eaveY = 4.15;
   const ridgeY = 5.65;
 
-  const rings158 = [bW, bM].filter((b): b is Building => !!b).map((b) => ensureCCW(b.footprint));
+  const roof: RoofSlope = { eave: eaveY, ridge: ridgeY, overhang: 0.35, inset: 3 };
+  if (bW || bM) {
+    const outline = roofOutline(PLAZA_ROOFS.corner);
+    addMansardHipRoof(buckets.roof, outline, eaveY, ridgeY, roof.overhang, roof.inset, COL_SHINGLE, COL_ROOF_DECK);
+  }
   for (const b of bldgs) {
     const ring = ensureCCW(b.footprint);
     const isWest = b.id === PLAZA_IDS.corner158West;
@@ -1870,9 +1802,6 @@ function build158CornerStrip(
     if (isEastTower) {
       // Signature Popeye's steep pyramidal brown shingled corner tower (Photo 04!)
       addMansardHipRoof(buckets.roof, ring, localEave, localRidge, 0.35, 3.2, COL_SHINGLE, COL_SHINGLE);
-    } else {
-      const party158 = makePartyEdgeTest(ring, rings158);
-      addMansardHipRoof(buckets.roof, ring, localEave, localRidge, 0.35, 3.0, COL_SHINGLE, COL_ROOF_DECK, party158);
     }
 
     for (let i = 0; i < ring.length; i++) {
@@ -1956,8 +1885,9 @@ function build158CornerStrip(
               localEave - 0.25, localEave + 1.65,
               len * 0.46, 0.24,
               COL_TAN_SIDING, COL_SHINGLE, COL_CREAM_STUCCO,
+              { eave: localEave, ridge: localRidge, overhang: 0.35, inset: 3.2 },
             );
-            buckets.panel.wallRelief(midE, midN, tE, tN, localEave + 0.35, localEave + 1.15, 0.42, 0.24, 0.30, popeyeBlue);
+            buckets.panel.wallRelief(midE, midN, tE, tN, localEave + 0.35, localEave + 1.15, 0.42, 0.39, 0.45, popeyeBlue);
           }
         } else {
           // University Vision Centre & Tandoori Zaika crisp black fascia band (clean low-poly style, no text!)
@@ -1969,13 +1899,12 @@ function build158CornerStrip(
           if (isWest && (isFrontUniv || isRearLot)) {
             addGablePediment(
               buckets, midE, midN, tE, tN,
-              localEave - 0.25, localRidge + 0.48,
+              localEave - 0.25, localRidge,
               len * 0.49, 0.28,
               COL_TAN_SIDING, COL_SHINGLE, COL_CREAM_STUCCO,
+              roof,
             );
-            // Solid backing roof extension behind gable so no sky slit appears at the valley
-            buckets.roof.wallBox(midE, midN, tE, tN, localEave - 0.25, localRidge + 0.15, len * 0.48, -2.4, 0.22, COL_SHINGLE);
-            buckets.panel.wallRelief(midE, midN, tE, tN, localEave + 0.30, localEave + 1.05, 0.38, 0.28, 0.34, new THREE.Color(0xdf642a));
+            buckets.panel.wallRelief(midE, midN, tE, tN, localEave + 0.20, localEave + 0.90, 0.36, 0.39, 0.45, new THREE.Color(0xdf642a));
           }
         }
       }
@@ -2095,9 +2024,10 @@ function buildPlazaParking(
     const holes = lot.holes ?? [];
 
     addLotSurface(buckets.asphalt, lot, terrain, asphaltCol);
+    if (A02_MARKED_LOTS.has(lot.id)) continue;
 
     const placedStalls: { x: number; y: number; inE: number; inN: number }[] = [];
-    const parkedCars: Vec2[] = [];
+    const parkedCars: Vec2[] = [], openBays: OpenBay[] = [];
 
     const edges = ring
       .map((p1, i) => {
@@ -2218,10 +2148,10 @@ function buildPlazaParking(
           );
         }
 
-        // Busy student plaza: park cars in ~62% of valid stalls (matching Hanzpo Images 1, 4, 6!)
         const cE = edge.x1 + sCenter * tE + (stallD * 0.54) * inE;
         const cN = edge.y1 + sCenter * tN + (stallD * 0.54) * inN;
-        if (rand() < 0.62 && parkedCars.every(([pe, pn]) => Math.hypot(pe - cE, pn - cN) > 4.6)) {
+        openBays.push({ at: [cE, cN], park: () => {
+          if (parkedCars.some(([pe, pn]) => Math.hypot(pe - cE, pn - cN) < 2.5)) return false;
           parkedCars.push([cE, cN]);
           const backedIn = rand() < 0.38;
           const fE = backedIn ? inE : -inE;
@@ -2229,10 +2159,21 @@ function buildPlazaParking(
           const col = carPalette[Math.floor(rand() * carPalette.length)];
           const style = carStyles[Math.floor(rand() * carStyles.length)];
           addParkedCar(buckets, cE, cN, fE, fN, style, col, terrain, LOT_OFFSET);
-        }
+        } });
       }
     }
+    fillLot(lot.id, openBays);
   }
+}
+
+/** Rows of the main, east and corner lots, busy as they are through a term. */
+function buildPlazaBays(nearBuildings: Building[], pavement: PavementIndex, terrain: Terrain, buckets: PlazaBuckets): void {
+  const yellow = new THREE.Color(0xe5c349), blue = new THREE.Color(0x2f74c0), lift = terrain.parkingLift;
+  const colours = [0x2e333a, 0xd5d8dc, 0x4b5868, 0xf0efe9, 0x9a2e2c, 0x1f2226, 0x9c9384, 0x2d4a6e, 0xc6c9cb, 0x485e4c].map(c => new THREE.Color(c));
+  const styles = ["suv", "sedan", "hatch", "suv", "sedan"] as const;
+  drawBays(clearBays(PLAZA_ROWS, pavement, nearBuildings),
+    (a, b, half, accessible) => addDrapedStripe(buckets.paint, ...a, ...b, half, terrain, lift + (accessible ? 0.012 : 0.014), accessible ? blue : yellow, 3),
+    ([e, n], heading, seed) => addParkedCar(buckets, e, n, Math.cos(heading), Math.sin(heading), styles[seed % 5], colours[(seed * 3) % 10], terrain, lift));
 }
 
 // ---------- 9. Surveyed Trees, Shrubs & Plaza Lampposts ----------
@@ -2414,8 +2355,9 @@ function buildPlazaGrass(
 ): THREE.InstancedMesh | null {
   const rand = rng(170511);
   const SPACING = 0.85;
-  const base = new THREE.Color(0x7fa35a);
-  const tmpCol = new THREE.Color();
+  const baseHsl = { h: 0, s: 0, l: 0 };
+  new THREE.Color(0x7fa35a).getHSL(baseHsl);
+  const baseH = baseHsl.h, baseS = baseHsl.s, baseL = baseHsl.l;
 
   // Spatial grid of padded building & lot footprints so each grass cell only tests overlapping polygons.
   type PadPoly = { ring: Vec2[]; minX: number; maxX: number; minY: number; maxY: number; padSq: number; checkInside: boolean };
@@ -2459,6 +2401,7 @@ function buildPlazaGrass(
   const blocked = (e: number, n: number): boolean => {
     // Avoid double-density overlap with UWP's existing grass bbox (E >= 430 && N <= 180)
     if (e >= 430 && n <= 180) return true;
+    if (onA02Court(e, n)) return true;
     // Keep Plaza grass off Engineering 7's south concrete plaza (E: 278..328, N: 210..244)
     if (e >= 278 && e <= 328 && n >= 210 && n <= 244) return true;
     if (pavement.inPathMask(e, n, MASK_ALL_PATHS, 0.40)) return true;
@@ -2505,11 +2448,17 @@ function buildPlazaGrass(
       matBuf[mOff + 14] = -pn;
       matBuf[mOff + 15] = 1;
 
-      tmpCol.copy(base).offsetHSL((rand() - 0.5) * 0.04, (rand() - 0.5) * 0.1, (rand() - 0.5) * 0.12);
+      let h = ((baseH + (rand() - 0.5) * 0.04) % 1 + 1) % 1;
+      let sat = baseS + (rand() - 0.5) * 0.1;
+      if (sat < 0) sat = 0; else if (sat > 1) sat = 1;
+      let lum = baseL + (rand() - 0.5) * 0.12;
+      if (lum < 0) lum = 0; else if (lum > 1) lum = 1;
+      const q = lum <= 0.5 ? lum * (1 + sat) : lum + sat - lum * sat;
+      const p = 2 * lum - q;
       const cOff = count * 3;
-      colBuf[cOff] = tmpCol.r;
-      colBuf[cOff + 1] = tmpCol.g;
-      colBuf[cOff + 2] = tmpCol.b;
+      colBuf[cOff] = hue2rgb(p, q, h + 1 / 3);
+      colBuf[cOff + 1] = hue2rgb(p, q, h);
+      colBuf[cOff + 2] = hue2rgb(p, q, h - 1 / 3);
       count++;
     }
   }
@@ -2740,6 +2689,7 @@ export function buildPlazaLandmarks(
   build158CornerStrip(byId, buckets, terrain);
 
   buildPlazaParking(plazaLots, nearBuildings, nearPaths, pavement, terrain, buckets);
+  buildPlazaBays(nearBuildings, pavement, terrain, buckets);
   buildPlazaProps(nearBuildings, nearPaths, plazaLots, terrain, buckets);
 
   const mats: Record<keyof PlazaMeshes, THREE.Material> = {

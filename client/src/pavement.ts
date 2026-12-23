@@ -155,8 +155,17 @@ export class PavementIndex {
   readonly concretePads: Vec2[][] = [];
   /** Rise above the shared grade, or undefined beyond the finished outlines. */
   districtRiseAt?: (e: number, n: number) => number | undefined;
-  private segCells = new Map<number, number[]>();
-  private lotCells = new Map<number, number[]>();
+  private readonly invCellSize: number;
+  private segGrid: (number[] | undefined)[];
+  private segMinCx = 0;
+  private segMinCy = 0;
+  private segCols = 0;
+  private segRows = 0;
+  private lotGrid: (number[] | undefined)[];
+  private lotMinCx = 0;
+  private lotMinCy = 0;
+  private lotCols = 0;
+  private lotRows = 0;
   private segs: SegItem[] = [];
   private lots: LotItem[] = [];
   private segStamp: Uint32Array;
@@ -164,6 +173,9 @@ export class PavementIndex {
   private stamp = 0;
 
   constructor(paths: Path[], parking: ParkingLot[], private cellSize = 20) {
+    this.invCellSize = 1 / cellSize;
+    const segTemp = new Map<number, number[]>();
+    let sMinCx = Infinity, sMaxCx = -Infinity, sMinCy = Infinity, sMaxCy = -Infinity;
     paths.forEach((p, pathIdx) => {
       const halfW = pathHalfWidth(p);
       const kindBit = PATH_KIND_BIT[p.kind] |
@@ -180,31 +192,75 @@ export class PavementIndex {
         const maxCx = this.cell(Math.max(ax, bx) + pad);
         const minCy = this.cell(Math.min(ay, by) - pad);
         const maxCy = this.cell(Math.max(ay, by) + pad);
+        if (minCx < sMinCx) sMinCx = minCx; if (maxCx > sMaxCx) sMaxCx = maxCx;
+        if (minCy < sMinCy) sMinCy = minCy; if (maxCy > sMaxCy) sMaxCy = maxCy;
         for (let cx = minCx; cx <= maxCx; cx++)
           for (let cy = minCy; cy <= maxCy; cy++) {
             const key = cellKey(cx, cy);
-            let bucket = this.segCells.get(key);
-            if (!bucket) { bucket = []; this.segCells.set(key, bucket); }
+            let bucket = segTemp.get(key);
+            if (!bucket) { bucket = []; segTemp.set(key, bucket); }
             bucket.push(idx);
           }
       }
     });
+    if (sMinCx <= sMaxCx) {
+      this.segMinCx = sMinCx; this.segMinCy = sMinCy;
+      this.segCols = sMaxCx - sMinCx + 1; this.segRows = sMaxCy - sMinCy + 1;
+      this.segGrid = new Array(this.segCols * this.segRows);
+      for (const [key, bucket] of segTemp) {
+        const cx = (key >>> 16) - 32768;
+        const cy = (key & 0xffff) - 32768;
+        this.segGrid[(cy - sMinCy) * this.segCols + (cx - sMinCx)] = bucket;
+      }
+    } else {
+      this.segGrid = [];
+    }
 
+    const lotTemp = new Map<number, number[]>();
+    let lMinCx = Infinity, lMaxCx = -Infinity, lMinCy = Infinity, lMaxCy = -Infinity;
     for (const lot of parking) {
       const box = polyBox(lot.footprint);
       const idx = this.lots.length;
       this.lots.push({ id: lot.id, footprint: lot.footprint, holes: lot.holes ?? [], box });
-      for (let cx = this.cell(box.minX - 2); cx <= this.cell(box.maxX + 2); cx++)
-        for (let cy = this.cell(box.minY - 2); cy <= this.cell(box.maxY + 2); cy++) {
+      const minCx = this.cell(box.minX - 2), maxCx = this.cell(box.maxX + 2);
+      const minCy = this.cell(box.minY - 2), maxCy = this.cell(box.maxY + 2);
+      if (minCx < lMinCx) lMinCx = minCx; if (maxCx > lMaxCx) lMaxCx = maxCx;
+      if (minCy < lMinCy) lMinCy = minCy; if (maxCy > lMaxCy) lMaxCy = maxCy;
+      for (let cx = minCx; cx <= maxCx; cx++)
+        for (let cy = minCy; cy <= maxCy; cy++) {
           const key = cellKey(cx, cy);
-          let bucket = this.lotCells.get(key);
-          if (!bucket) { bucket = []; this.lotCells.set(key, bucket); }
+          let bucket = lotTemp.get(key);
+          if (!bucket) { bucket = []; lotTemp.set(key, bucket); }
           bucket.push(idx);
         }
+    }
+    if (lMinCx <= lMaxCx) {
+      this.lotMinCx = lMinCx; this.lotMinCy = lMinCy;
+      this.lotCols = lMaxCx - lMinCx + 1; this.lotRows = lMaxCy - lMinCy + 1;
+      this.lotGrid = new Array(this.lotCols * this.lotRows);
+      for (const [key, bucket] of lotTemp) {
+        const cx = (key >>> 16) - 32768;
+        const cy = (key & 0xffff) - 32768;
+        this.lotGrid[(cy - lMinCy) * this.lotCols + (cx - lMinCx)] = bucket;
+      }
+    } else {
+      this.lotGrid = [];
     }
 
     this.segStamp = new Uint32Array(this.segs.length);
     this.lotStamp = new Uint32Array(this.lots.length);
+  }
+
+  private getSegBucket(cx: number, cy: number): number[] | undefined {
+    const x = cx - this.segMinCx, y = cy - this.segMinCy;
+    if (x < 0 || x >= this.segCols || y < 0 || y >= this.segRows) return undefined;
+    return this.segGrid[y * this.segCols + x];
+  }
+
+  private getLotBucket(cx: number, cy: number): number[] | undefined {
+    const x = cx - this.lotMinCx, y = cy - this.lotMinCy;
+    if (x < 0 || x >= this.lotCols || y < 0 || y >= this.lotRows) return undefined;
+    return this.lotGrid[y * this.lotCols + x];
   }
 
   private nextStamp(): number {
@@ -218,7 +274,7 @@ export class PavementIndex {
   }
 
   private cell(v: number): number {
-    return Math.floor(v / this.cellSize);
+    return Math.floor(v * this.invCellSize);
   }
 
   /** Fast coarse check: true if any road segment or parking lot overlaps the expanded bounding box. */
@@ -227,15 +283,14 @@ export class PavementIndex {
     const minCy = this.cell(minY), maxCy = this.cell(maxY);
     for (let cx = minCx; cx <= maxCx; cx++) {
       for (let cy = minCy; cy <= maxCy; cy++) {
-        const key = cellKey(cx, cy);
-        const lotList = this.lotCells.get(key);
+        const lotList = this.getLotBucket(cx, cy);
         if (lotList) {
           for (let k = 0; k < lotList.length; k++) {
             const box = this.lots[lotList[k]].box;
             if (box.maxX >= minX && box.minX <= maxX && box.maxY >= minY && box.minY <= maxY) return true;
           }
         }
-        const segList = this.segCells.get(key);
+        const segList = this.getSegBucket(cx, cy);
         if (segList) {
           for (let k = 0; k < segList.length; k++) {
             const s = this.segs[segList[k]];
@@ -254,7 +309,7 @@ export class PavementIndex {
 
   /** True if `(x, y)` lies inside any parking lot (optionally excluding one lot ID). */
   inParking(x: number, y: number, excludeLotId?: string): boolean {
-    const list = this.lotCells.get(cellKey(this.cell(x), this.cell(y)));
+    const list = this.getLotBucket(this.cell(x), this.cell(y));
     if (!list) return false;
     for (let k = 0; k < list.length; k++) {
       const lot = this.lots[list[k]];
@@ -267,7 +322,7 @@ export class PavementIndex {
 
   /** Return the ID of the parking lot containing `(x, y)`, or `null` if none. */
   parkingIdAt(x: number, y: number): string | null {
-    const list = this.lotCells.get(cellKey(this.cell(x), this.cell(y)));
+    const list = this.getLotBucket(this.cell(x), this.cell(y));
     if (!list) return null;
     for (let k = 0; k < list.length; k++) {
       const lot = this.lots[list[k]];
@@ -279,7 +334,7 @@ export class PavementIndex {
 
   /** True only if `(x, y)` lies at least `inset` m strictly inside a parking lot (lets roads tuck cleanly under lot edges with zero grass seam). */
   inParkingDeep(x: number, y: number, inset = 0.45): boolean {
-    const list = this.lotCells.get(cellKey(this.cell(x), this.cell(y)));
+    const list = this.getLotBucket(this.cell(x), this.cell(y));
     if (!list) return false;
     const insetSq = inset * inset;
     for (let k = 0; k < list.length; k++) {
@@ -309,7 +364,7 @@ export class PavementIndex {
     skipPathIdx = -1,
     skipSegIdx = -1,
   ): boolean {
-    const list = this.segCells.get(cellKey(this.cell(x), this.cell(y)));
+    const list = this.getSegBucket(this.cell(x), this.cell(y));
     if (!list) return false;
     for (let k = 0; k < list.length; k++) {
       const s = this.segs[list[k]];
@@ -333,7 +388,7 @@ export class PavementIndex {
     skipPathIdx = -1,
     skipSegIdx = -1,
   ): boolean {
-    const list = this.segCells.get(cellKey(this.cell(x), this.cell(y)));
+    const list = this.getSegBucket(this.cell(x), this.cell(y));
     if (!list) return false;
     for (let k = 0; k < list.length; k++) {
       const s = this.segs[list[k]];
@@ -358,7 +413,7 @@ export class PavementIndex {
     const st = this.nextStamp();
     for (let cx = minCx; cx <= maxCx; cx++) {
       for (let cy = minCy; cy <= maxCy; cy++) {
-        const list = this.segCells.get(cellKey(cx, cy));
+        const list = this.getSegBucket(cx, cy);
         if (!list) continue;
         for (let k = 0; k < list.length; k++) {
           const i = list[k];
@@ -390,7 +445,7 @@ export class PavementIndex {
     const st = this.nextStamp();
     for (let cx = minCx; cx <= maxCx; cx++) {
       for (let cy = minCy; cy <= maxCy; cy++) {
-        const list = this.segCells.get(cellKey(cx, cy));
+        const list = this.getSegBucket(cx, cy);
         if (!list) continue;
         for (let k = 0; k < list.length; k++) {
           const i = list[k];
@@ -436,7 +491,7 @@ export class PavementIndex {
     const st = this.nextStamp();
     for (let cx = minCx; cx <= maxCx; cx++) {
       for (let cy = minCy; cy <= maxCy; cy++) {
-        const list = this.segCells.get(cellKey(cx, cy));
+        const list = this.getSegBucket(cx, cy);
         if (!list) continue;
         for (let k = 0; k < list.length; k++) {
           const i = list[k];
@@ -483,7 +538,7 @@ export class PavementIndex {
     const st = this.nextStamp();
     for (let cx = minCx; cx <= maxCx; cx++) {
       for (let cy = minCy; cy <= maxCy; cy++) {
-        const list = this.lotCells.get(cellKey(cx, cy));
+        const list = this.getLotBucket(cx, cy);
         if (!list) continue;
         for (let m = 0; m < list.length; m++) {
           const i = list[m];
@@ -577,7 +632,7 @@ export function adjustParkingLotsForSidewalks(parking: ParkingLot[], paths: Path
   return parking.map((lot) => {
     const ring = lot.footprint;
     const n = ring.length;
-    if (n < 3) return lot;
+    if (n < 3 || lot.surveyed) return lot;
     const box = polyBox(ring);
 
     const nearSegs = segs.filter(
@@ -705,7 +760,7 @@ export function connectParkingLotsToRoads(parking: ParkingLot[], paths: Path[]):
   return parking.map((lot) => {
     const ring = lot.footprint;
     const n = ring.length;
-    if (n < 3) return lot;
+    if (n < 3 || lot.surveyed) return lot;
     const box = polyBox(ring);
     const nearRoads = roadSegs.filter(
       (s) => s.maxX >= box.minX && s.minX <= box.maxX && s.maxY >= box.minY && s.minY <= box.maxY,

@@ -1,9 +1,14 @@
+import { fillLot, type OpenBay } from "../parkedCars";
+import { A02_MARKED_LOTS, clearBays, drawBays, LAB_ROWS, STATION_ROWS } from "../a02Lots";
 import { e5Point, e5HalfWidth, e5Rise, flights, e6Doors, e7Court } from "../a02Access";
+import { site } from "../a05Site";
+import { onA02Court } from "../a02Grade";
 import { addLotSurface } from "./lotSurface";
 import * as THREE from "three";
 import type { Building, ParkingLot, Path, Vec2, WorldData } from "@wc/shared";
 import { isAnyRoad, MASK_ALL_PATHS, type PavementIndex } from "../pavement";
 import { Terrain } from "../terrain";
+import { hue2rgb } from "./eastShared";
 
 // Engineering East District OSM building IDs (E5, E7 Pearl Sullivan, E6 + E5–E3 Overpass part)
 const ENG_IDS = {
@@ -35,7 +40,7 @@ const ENG_TREES: { e: number; n: number; kind: TreeKind; h: number; note: string
   { e: 315.8, n: 226.5, kind: "young", h: 5.8, note: "U1y_GJTFtbTekDO4RnDaYA 2020-10" },
   // Between E7 SE and E6 SW (panos KnwJFLJ__7_SudsVCOIXFA 2019-07 & 97w0Wmcq0mjs-azSjOd_kA 2023-08)
   { e: 328.0, n: 233.5, kind: "broad", h: 7.6, note: "97w0Wmcq0mjs-azSjOd_kA 2023-08" },
-  { e: 363.2, n: 242.5, kind: "broad", h: 6.8, note: "97w0Wmcq0mjs-azSjOd_kA 2023-08" },
+  { e: 380.1, n: 247.6, kind: "broad", h: 6.8, note: "97w0Wmcq0mjs-azSjOd_kA 2023-08" },
   // North of E7 / beside E7–E6 bridge & NW corner (pano OmZEn7lhpDYDVpH8lDamaA 2019-07)
   { e: 303.5, n: 304.2, kind: "broad", h: 7.2, note: "OmZEn7lhpDYDVpH8lDamaA 2019-07" },
   { e: 296.2, n: 309.8, kind: "broad", h: 6.6, note: "OmZEn7lhpDYDVpH8lDamaA 2019-07" },
@@ -189,7 +194,7 @@ class Accum {
 
 interface Buckets {
   chevron: Accum;   // E5 & E7 iconic silver-white diamond/chevron facade
-  e6zinc: Accum;    // E6 dark slate-zinc panels with staggered barcode windows
+  e6zinc: Accum;    // E6 blue-grey panels with staggered barcode windows
   curtain: Accum;   // Teal-silver reflective curtain-wall glass (overpass, bridges, atriums, ribbons)
   ribbed: Accum;    // Dark charcoal vertical-ribbed metal (E5 NW bay, mechanical penthouses)
   trim: Accum;      // Concrete, aluminum mullions, piers, bollards, canopies, railings
@@ -319,7 +324,7 @@ function makeEngChevronTexture(maxAnisotropy: number): THREE.CanvasTexture | nul
 }
 
 /**
- * E6 dark slate-zinc architectural cladding with randomized staggered vertical barcode windows.
+ * E6 blue-grey glass and metal cladding with randomized staggered vertical barcode windows.
  * 1 UV unit = 16 m horizontal x 12 m vertical (3 storeys).
  */
 function makeE6ZincBarcodeTexture(maxAnisotropy: number): THREE.CanvasTexture | null {
@@ -329,8 +334,8 @@ function makeE6ZincBarcodeTexture(maxAnisotropy: number): THREE.CanvasTexture | 
   cv.width = W; cv.height = H;
   const ctx = cv.getContext("2d")!;
 
-  // Dark slate-zinc metal panels (balanced for sunlit & shaded facades)
-  ctx.fillStyle = "#747e86";
+  // Blue-grey glass and pale metal panels (balanced for sunlit & shaded facades)
+  ctx.fillStyle = "#a9b8c6";
   ctx.fillRect(0, 0, W, H);
 
   const rand = rng(60606);
@@ -342,8 +347,8 @@ function makeE6ZincBarcodeTexture(maxAnisotropy: number): THREE.CanvasTexture | 
   // Subtle panel tone variation
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {
-      const v = 110 + Math.floor(rand() * 16);
-      ctx.fillStyle = `rgb(${v - 4},${v + 2},${v + 6})`;
+      const tone = rand(), v = tone < 0.3 ? 205 : tone < 0.72 ? 165 : 132;
+      ctx.fillStyle = `rgb(${v - 12},${v},${v + 14})`;
       ctx.fillRect(c * cw + 1, r * rh + 1, cw - 2, rh - 2);
     }
   }
@@ -962,7 +967,8 @@ function buildE7(b: Building, buckets: Buckets, terrain: Terrain): void {
       }
 
       // Recessed dark loading/service bay doors on SE corner (05)
-      addWallBand(buckets.glass, a, c, 0.82, 0.94, baseY, baseY + 3.4, 0.10, new THREE.Color(0x25282c), 3, 3);
+      const bay = terrain.heightAt(a[0] + dx * 0.88 + nx, a[1] + dy * 0.88 + ny) + terrain.parkingLift;
+      addWallBand(buckets.glass, a, c, 0.82, 0.94, bay, bay + 3.4, 0.10, new THREE.Color(0x25282c), 3, 3);
 
       // Stainless steel bollards along south glass frontage (05)
       for (let k = 0; k < 5; k++) {
@@ -981,8 +987,9 @@ function buildE7(b: Building, buckets: Buckets, terrain: Terrain): void {
       // Protruding silver-framed vestibule double-door box at ground level (09)
       const vx = a[0] + dx * 0.31 + nx * 0.7;
       const vy = a[1] + dy * 0.31 + ny * 0.7;
-      addWallBox(buckets.trim, vx, vy, nx, ny, baseY - 0.2, baseY + 3.1, 4.6, 1.4, new THREE.Color(0xd4dade));
-      addWallBand(buckets.glass, a, c, 0.24, 0.38, baseY + 0.1, baseY + 2.8, 1.44, new THREE.Color(0x2d4350), 2.5, 3);
+      const sill = terrain.heightAt(vx + nx, vy + ny) + terrain.parkingLift;
+      addWallBox(buckets.trim, vx, vy, nx, ny, sill - 0.3, sill + 3.3, 4.6, 1.4, new THREE.Color(0xd4dade));
+      addWallBand(buckets.glass, a, c, 0.245, 0.375, sill + 0.04, sill + 3, 1.44, new THREE.Color(0x2d4350), 2.5, 3);
     }
 
     // East facade facing E6 (nx > 0.6, len > 30)
@@ -1069,7 +1076,7 @@ function buildE7(b: Building, buckets: Buckets, terrain: Terrain): void {
     addFlatCap(buckets.roof, brRing, brRoofTop, roofCol, true, 6);
 
     // Cylindrical concrete pier under E7 end of skybridge (seen in 09_E7_N_facade)
-    const pierE = 301.2, pierN = 280.4;
+    const pierE = 299.5, pierN = 279.6; // on the lawn, clear of the drive
     const pierBaseY = terrain.heightAt(pierE, pierN) - 0.4;
     buckets.trim.prism(pierE, pierN, pierBaseY, brBot + 0.1, 0.48, 0.48, 16, new THREE.Color(0xc4c2ba), true);
   }
@@ -1087,7 +1094,7 @@ function buildE6(b: Building, buckets: Buckets, terrain: Terrain): void {
   const copingCol = new THREE.Color(0x464e54);
   const roofCol = new THREE.Color(0x646a70);
 
-  // Full 5-storey dark slate-zinc cladding with staggered vertical barcode windows
+  // Full 5-storey blue-grey cladding with staggered vertical barcode windows
   addRingWalls(buckets.trim, ring, foundY, baseY, copingCol, 6, 2);
   addRingWalls(buckets.e6zinc, ring, baseY, parapetY, whiteCol, 16, 13.32);
   addFlatCap(buckets.roof, ring, parapetY, roofCol, true, 12);
@@ -1098,7 +1105,13 @@ function buildE6(b: Building, buckets: Buckets, terrain: Terrain): void {
   // two short vestibules and the returns around the exhaust risers.
   const pentRing: Vec2[] = [[331.4, 284.4], [348.8, 251.5], [368.1, 261.6], [350.8, 294.6]];
   if (ringArea(pentRing) > 30) {
-    addRingWalls(buckets.ribbed, pentRing, parapetY, parapetY + 5.6, new THREE.Color(0x9ca4aa), 3.6, 3.4);
+    addRingWalls(buckets.trim, pentRing, parapetY, parapetY + 5.6, new THREE.Color(0x8f989e), 3.6, 3.4);
+    // Louvre lines around the screen
+    pentRing.forEach((a, i) => {
+      const c = pentRing[(i + 1) % pentRing.length], dx = c[0] - a[0], dy = c[1] - a[1], len = Math.hypot(dx, dy);
+      for (let y = parapetY + 0.7; y < parapetY + 5.2; y += 0.75)
+        buckets.trim.box((a[0] + c[0]) / 2, y, -(a[1] + c[1]) / 2, len, 0.1, 0.12, Math.atan2(dy, dx), new THREE.Color(0x737c83));
+    });
     addFlatCap(buckets.roof, pentRing, parapetY + 5.6, new THREE.Color(0x5c6268), true, 10);
     addRoofCoping(buckets.trim, pentRing, parapetY + 5.6, 0.25, 0.25, new THREE.Color(0x6e767c));
     // Twin stainless steel exhaust stacks on roof (seen in 05 & 06)
@@ -1117,8 +1130,8 @@ function buildE6(b: Building, buckets: Buckets, terrain: Terrain): void {
     buckets.paint.prism(be, bn, by, by + 0.95, 0.08, 0.08, 8, new THREE.Color(0xe6b822), true);
   }
 
-  // SW Utility Yard between E7 & E6 (white cylindrical liquid-nitrogen tank, seen in 06, 07, 08)
-  const tankE = 327.6, tankN = 247.5;
+  // White liquid-nitrogen tank beside the utility yard (seen in 06, 07, 08)
+  const [tankE, tankN] = site(464.9, 19.6);
   const tankY = terrain.heightAt(tankE, tankN);
   buckets.trim.prism(tankE, tankN, tankY, tankY + 4.4, 1.05, 1.05, 16, new THREE.Color(0xe6e8ea), true);
   buckets.trim.prism(tankE, tankN, tankY + 4.4, tankY + 4.9, 1.05, 0.45, 16, new THREE.Color(0xdce0e4), true);
@@ -1231,6 +1244,8 @@ function buildEngParkingLots(
     addLotSurface(buckets.asphalt, lot, lotTerrain, asphaltCol);
 
     // DistrictPaving borders the joined lot and approach footprint.
+    if (A02_MARKED_LOTS.has(lot.id)) continue;
+    const openBays: OpenBay[] = [];
     const nPts = ring.length;
     for (let i = 0; i < nPts; i++) {
       const a = ring[i], b = ring[(i + 1) % nPts];
@@ -1259,26 +1274,39 @@ function buildEngParkingLots(
 
           addDrapedStripe(buckets.paint, p0E, p0N, p1E, p1N, 0.06, lotTerrain, terrain.parkingLift + 0.014, stripeCol, 2);
 
-          // Scatter level parked cars inside ~42% of stalls (zero overlapping cars)
-          if (k < count && rand() < 0.42) {
+          if (k < count) {
             const cDist = distAlong + stallW * 0.5;
             const ce = a[0] + (dx / len) * cDist + inNx * (0.45 + stallD * 0.52);
             const cn = a[1] + (dy / len) * cDist + inNy * (0.45 + stallD * 0.52);
             if (
               pointInRing(ce, cn, ring) &&
               !pavement.inPathMask(ce, cn, MASK_ALL_PATHS, 0.9) &&
-              !nearBuildings.some((nb) => distSqToRing(ce, cn, nb.footprint) < 4.0) &&
-              placedCars.every(([pe, pn]) => Math.hypot(pe - ce, pn - cn) > 4.6)
+              !nearBuildings.some((nb) => distSqToRing(ce, cn, nb.footprint) < 4.0)
             ) {
-              placedCars.push([ce, cn]);
-              const carYaw = Math.atan2(inNy, inNx) + (rand() < 0.5 ? 0 : Math.PI);
-              const carY = lotTerrain.heightAt(ce, cn) + terrain.parkingLift + 0.005;
-              addCar(buckets.car, ce, cn, carY, carYaw, carPalette[Math.floor(rand() * carPalette.length)]);
+              openBays.push({ at: [ce, cn], park: () => {
+                if (placedCars.some(([pe, pn]) => Math.hypot(pe - ce, pn - cn) < 2.6)) return false;
+                placedCars.push([ce, cn]);
+                const carYaw = Math.atan2(inNy, inNx) + (rand() < 0.5 ? 0 : Math.PI);
+                const carY = lotTerrain.heightAt(ce, cn) + terrain.parkingLift + 0.005;
+                addCar(buckets.car, ce, cn, carY, carYaw, carPalette[Math.floor(rand() * carPalette.length)]);
+              } });
             }
           }
         }
       }
     }
+    fillLot(lot.id, openBays);
+  }
+}
+
+/** Rows of the E6 lot and the lot north of E5, with their accessible bays. */
+function buildEngBays(buckets: Buckets, pavement: PavementIndex, terrain: Terrain, nearBuildings: Building[]): void {
+  const white = new THREE.Color(0xe6e4dc), yellow = new THREE.Color(0xe5c349), blue = new THREE.Color(0x2f74c0), lift = terrain.parkingLift;
+  const colours = [0xd8dce0, 0x3a424c, 0x6b747e, 0xf0efe9, 0x9c2e2e, 0x22252b, 0x2c4b6e, 0xb8b2a6].map(c => new THREE.Color(c));
+  for (const [rows, paint] of [[LAB_ROWS, yellow], [STATION_ROWS, white]] as const) {
+    drawBays(clearBays(rows, pavement, nearBuildings),
+      (a, b, half, accessible) => addDrapedStripe(buckets.paint, ...a, ...b, half, terrain, lift + (accessible ? 0.012 : 0.014), accessible ? blue : paint, 3),
+      ([e, n], heading, seed) => addCar(buckets.car, e, n, terrain.heightAt(e, n) + lift + 0.005, heading, colours[(seed * 3) % 8]));
   }
 }
 
@@ -1421,8 +1449,9 @@ function buildEngGrass(
 ): THREE.InstancedMesh | null {
   const rand = rng(765431);
   const SPACING = 0.90;
-  const base = new THREE.Color(0x88ae5e);
-  const tmpCol = new THREE.Color();
+  const baseHsl = { h: 0, s: 0, l: 0 };
+  new THREE.Color(0x88ae5e).getHSL(baseHsl);
+  const baseH = baseHsl.h, baseS = baseHsl.s, baseL = baseHsl.l;
 
   // Precompute padded AABBs so grass points skip distant building/lot polygon loops.
   const makeBoxes = (rings: Vec2[][], pad: number) =>
@@ -1446,6 +1475,7 @@ function buildEngGrass(
     if (e >= 214 && e <= 238 && n >= 232 && n <= 252) return true;
     if (e >= 278 && e <= 328 && n >= 210 && n <= 244) return true;
     if (e >= 246 && e <= 284 && n >= 378) return true;
+    if (onA02Court(e, n)) return true;
     if (pavement.inPathMask(e, n, MASK_ALL_PATHS, 0.45)) return true;
     if (pavement.inParking(e, n)) return true;
     for (let i = 0; i < lotBoxes.length; i++) {
@@ -1488,11 +1518,17 @@ function buildEngGrass(
       matBuf[mOff + 14] = -pn;
       matBuf[mOff + 15] = 1;
 
-      tmpCol.copy(base).offsetHSL((rand() - 0.5) * 0.03, (rand() - 0.5) * 0.06, (rand() - 0.5) * 0.06);
+      let h = ((baseH + (rand() - 0.5) * 0.03) % 1 + 1) % 1;
+      let sat = baseS + (rand() - 0.5) * 0.06;
+      if (sat < 0) sat = 0; else if (sat > 1) sat = 1;
+      let lum = baseL + (rand() - 0.5) * 0.06;
+      if (lum < 0) lum = 0; else if (lum > 1) lum = 1;
+      const q = lum <= 0.5 ? lum * (1 + sat) : lum + sat - lum * sat;
+      const p = 2 * lum - q;
       const cOff = count * 3;
-      colBuf[cOff] = tmpCol.r;
-      colBuf[cOff + 1] = tmpCol.g;
-      colBuf[cOff + 2] = tmpCol.b;
+      colBuf[cOff] = hue2rgb(p, q, h + 1 / 3);
+      colBuf[cOff + 1] = hue2rgb(p, q, h);
+      colBuf[cOff + 2] = hue2rgb(p, q, h - 1 / 3);
       count++;
     }
   }
@@ -1587,6 +1623,7 @@ export function buildEngineeringLandmarks(
   const engLots = parking.filter((p) => ENG_PARKING_IDS.has(p.id));
 
   buildEngParkingLots(engLots, buckets, pavement, terrain, nearBuildings);
+  buildEngBays(buckets, pavement, terrain, world.buildings);
   buildEngLampposts(buckets, world.paths, pavement, terrain, nearBuildings);
   buildEngTrees(buckets, pavement, terrain, nearBuildings, engLots);
 

@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>Waterloo Campus</title>
     <link rel="icon" href="data:," />
+    <link rel="preload" href="/loading/fraunces-latin-600-normal.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body class="loading">
@@ -116,15 +117,22 @@
     </dialog>
 
     <div id="overlay">
-      <div class="loading-card">
-        <p class="eyebrow">Campus explorer</p>
-        <h1>Waterloo Campus</h1>
+      <picture>
+        <source media="(max-aspect-ratio: 1/1)" srcset="/loading/campus-portrait.jpg" />
+        <img class="loading-scene" src="/loading/campus.jpg" alt="" fetchpriority="high" />
+      </picture>
+      <h1>Waterloo <span>Campus</span></h1>
+      <div class="loading-info">
         <div id="loading-wrap" role="progressbar" aria-label="Loading campus" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
-          <div id="loading-bar"><div id="loading-fill"></div></div>
-          <div id="loading-pct">0%</div>
+          <div id="loading-fill"></div>
+          <div class="loading-rider" aria-hidden="true"><span></span></div>
         </div>
-        <p id="status">Downloading campus data…</p>
+        <span id="status" role="status">Downloading campus data…</span>
+        <button id="retry" hidden>Try again</button>
       </div>
+      <button id="start-page" hidden>
+        <span>Click to start</span><span>Tap to start</span>
+      </button>
     </div>
     <div id="attribution">Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors</div>
     <script type="module" src="/src/main.ts"></script>

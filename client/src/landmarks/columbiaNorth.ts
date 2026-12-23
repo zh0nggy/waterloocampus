@@ -1655,7 +1655,7 @@ export function buildColumbiaNorthLandmarks(
     if (CN_GRAVEL_PARKING_IDS.has(l.id)) gravelLots.push(l);
     else pavedLots.push(l);
   }
-  buildEastParkingLots(pavedLots, buckets, pavement, terrain, carClearBuildings, 941023, 0.34);
+  buildEastParkingLots(pavedLots, buckets, pavement, terrain, carClearBuildings, 941023);
   buildGravelLots(gravelLots, buckets, terrain);
 
   // 280 satellite + Street-View surveyed trees (columbiaNorthTrees.ts)

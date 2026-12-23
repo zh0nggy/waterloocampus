@@ -65,8 +65,12 @@ export class Walkways {
   private clear(e: number, n: number, x: number, y: number): boolean {
     const d = Math.hypot(x - e, y - n), samples = Math.max(1, Math.ceil(d / 0.75));
     let last = this.terrain.surfaceHeightAt(e, n);
-    for (let i = 0; i <= samples; i++) {
-      const u = e + (x - e) * i / samples, v = n + (y - n) * i / samples;
+    if (this.collider.hit(e, n, 0.56, last)) return false;
+    const invSamples = 1 / samples;
+    const dx = x - e, dy = y - n;
+    for (let i = 1; i <= samples; i++) {
+      const t = i * invSamples;
+      const u = e + dx * t, v = n + dy * t;
       const h = this.terrain.surfaceHeightAt(u, v);
       if (Math.abs(h - last) > 0.43 || this.collider.hit(u, v, 0.56, h)) return false;
       last = h;

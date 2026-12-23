@@ -17,14 +17,18 @@ interface SolidVolume extends Obstacle {
 
 const WALK_CLEARANCE_M = 2.2;
 
+function gridKey(cx: number, cy: number): number {
+  return ((cx + 32768) << 16) | ((cy + 32768) & 0xffff);
+}
+
 /**
  * 2D/2.5D collision against building footprints and parts, in local (east, north) metres.
  * Supports courtyard holes and elevated spans (skybridges / cantilevers you can walk under).
  */
 export class FootprintCollider {
-  private cells = new Map<string, number[]>();
+  private cells = new Map<number, number[]>();
   private volumes: SolidVolume[] = [];
-  private buildingCells = new Map<string, number[]>();
+  private buildingCells = new Map<number, number[]>();
   private buildingBoxes: { minX: number; minY: number; maxX: number; maxY: number }[] = [];
 
   constructor(
@@ -39,8 +43,10 @@ export class FootprintCollider {
       this.buildingBoxes.push(bBox);
       for (let cx = this.cell(bBox.minX); cx <= this.cell(bBox.maxX); cx++)
         for (let cy = this.cell(bBox.minY); cy <= this.cell(bBox.maxY); cy++) {
-          const key = `${cx},${cy}`;
-          (this.buildingCells.get(key) ?? this.buildingCells.set(key, []).get(key)!).push(bi);
+          const key = gridKey(cx, cy);
+          let list = this.buildingCells.get(key);
+          if (!list) { list = []; this.buildingCells.set(key, list); }
+          list.push(bi);
         }
 
       // Compute the exact same building floor datum used by world.ts so elevated spans & walls align.
@@ -83,8 +89,10 @@ export class FootprintCollider {
     // Include the largest clearance used by spawnNear, even across cell boundaries.
     for (let cx = this.cell(box.minX - 6); cx <= this.cell(box.maxX + 6); cx++)
       for (let cy = this.cell(box.minY - 6); cy <= this.cell(box.maxY + 6); cy++) {
-        const key = `${cx},${cy}`;
-        (this.cells.get(key) ?? this.cells.set(key, []).get(key)!).push(vi);
+        const key = gridKey(cx, cy);
+        let list = this.cells.get(key);
+        if (!list) { list = []; this.cells.set(key, list); }
+        list.push(vi);
       }
   }
 
@@ -98,7 +106,7 @@ export class FootprintCollider {
    * can be walked underneath freely.
    */
   hit(x: number, y: number, radius: number, elevation = 0, clearance = WALK_CLEARANCE_M): boolean {
-    const list = this.cells.get(`${this.cell(x)},${this.cell(y)}`);
+    const list = this.cells.get(gridKey(this.cell(x), this.cell(y)));
     if (!list) return false;
     for (const vi of list) {
       const v = this.volumes[vi];
@@ -111,7 +119,7 @@ export class FootprintCollider {
 
   /** Building whose footprint (at any height) contains (x, y) — useful for map clicks. */
   buildingAt(x: number, y: number): Building | null {
-    const list = this.buildingCells.get(`${this.cell(x)},${this.cell(y)}`);
+    const list = this.buildingCells.get(gridKey(this.cell(x), this.cell(y)));
     if (!list) return null;
     for (const bi of list) {
       const box = this.buildingBoxes[bi];
@@ -129,7 +137,7 @@ export class FootprintCollider {
     const seen = new Set<number>();
     for (let cx = this.cell(x) - r; cx <= this.cell(x) + r; cx++)
       for (let cy = this.cell(y) - r; cy <= this.cell(y) + r; cy++)
-        for (const bi of this.buildingCells.get(`${cx},${cy}`) ?? []) {
+        for (const bi of this.buildingCells.get(gridKey(cx, cy)) ?? []) {
           if (seen.has(bi)) continue;
           seen.add(bi);
           const b = this.buildings[bi];

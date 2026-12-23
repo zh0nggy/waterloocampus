@@ -148,7 +148,7 @@ export class CampusMap {
     ui.back.addEventListener("pointerdown", (e) => { if (e.target === ui.back) this.setOpen(false); });
     ui.back.addEventListener("cancel", () => this.setOpen(false));
     addEventListener("keydown", (e) => {
-      if (e.repeat || e.ctrlKey || e.altKey || e.metaKey) return;
+      if (document.body.classList.contains("loading") || e.repeat || e.ctrlKey || e.altKey || e.metaKey) return;
       if (e.code === "KeyM" && (this.open || !document.querySelector("dialog[open]"))) {
         // Do not let the M also type into the newly focused landmark selector.
         e.preventDefault();

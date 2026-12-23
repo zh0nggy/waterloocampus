@@ -167,6 +167,27 @@ export function buildRingRoadCoreLandmarks(
   // 7. Instanced lawn grass across open Ring Road Core greens (BMH Green, Grad House Green,
   //    Arts Quad, Engineering Quad, Ring Road verges), strictly clear of paved plazas,
   //    Indigenous Gathering Space, Rock Garden, buildings, lots, paths, and neighboring districts.
+  const fCell = 16;
+  const fMinX = Math.floor(-415 / fCell), fMaxX = Math.floor(370 / fCell);
+  const fMinY = Math.floor(-460 / fCell), fMaxY = Math.floor(520 / fCell);
+  const fCols = fMaxX - fMinX + 1, fRows = fMaxY - fMinY + 1;
+  const furnGrid: (number[] | undefined)[] = new Array(fCols * fRows);
+  for (let i = 0; i < furniture.length; i++) {
+    const [fx, fy, fr] = furniture[i];
+    const pad = fr + 0.25;
+    const c0 = Math.max(0, Math.floor((fx - pad) / fCell) - fMinX);
+    const c1 = Math.min(fCols - 1, Math.floor((fx + pad) / fCell) - fMinX);
+    const r0 = Math.max(0, Math.floor((fy - pad) / fCell) - fMinY);
+    const r1 = Math.min(fRows - 1, Math.floor((fy + pad) / fCell) - fMinY);
+    for (let gy = r0; gy <= r1; gy++) {
+      const row = gy * fCols;
+      for (let gx = c0; gx <= c1; gx++) {
+        let list = furnGrid[row + gx];
+        if (!list) { list = []; furnGrid[row + gx] = list; }
+        list.push(fx, fy, pad * pad);
+      }
+    }
+  }
   const grass = buildDistrictGrass(
     "ring-road-core-grass",
     -415, 370, -460, 520,
@@ -187,8 +208,15 @@ export function buildRingRoadCoreLandmarks(
       if (e >= 16 && e <= 88 && n >= -160 && n <= -102) return true;
       // Keep Peter Russell Rock Garden crushed-stone display plaza clear
       if (e >= -42 && e <= -10 && n >= 112 && n <= 146) return true;
-      for (const [x, y, r] of furniture) {
-        if ((x - e) ** 2 + (y - n) ** 2 < (r + 0.25) ** 2) return true;
+      const gx = Math.floor(e / fCell) - fMinX, gy = Math.floor(n / fCell) - fMinY;
+      if (gx >= 0 && gx < fCols && gy >= 0 && gy < fRows) {
+        const list = furnGrid[gy * fCols + gx];
+        if (list) {
+          for (let i = 0; i < list.length; i += 3) {
+            const dx = list[i] - e, dy = list[i + 1] - n;
+            if (dx * dx + dy * dy < list[i + 2]) return true;
+          }
+        }
       }
       return false;
     },

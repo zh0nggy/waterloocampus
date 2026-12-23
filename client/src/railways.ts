@@ -558,8 +558,10 @@ export function buildRailways(
             const toParDot = (par.x - mx) * px + (par.y - mn) * pn;
             outSign = toParDot > 0 ? -1 : 1;
           }
-          const sx = mx + px * (outSign * 3.3) - tx * (inMainRd ? 2.6 : -2.6);
-          const sn = mn + pn * (outSign * 3.3) - tn * (inMainRd ? 2.6 : -2.6);
+          // Stand clear of the sidewalk, on whichever side of it leaves the least gap to the road.
+          const stand = (away: number): [number, number] => [mx + px * (outSign * 3.3) - tx * (inMainRd ? away : -away), mn + pn * (outSign * 3.3) - tn * (inMainRd ? away : -away)];
+          const clear = [2.6, 3.1, 3.6, 4.1, 4.6, 5.1, 5.6, 6.1, 6.6, 7.1, 7.6].find((away) => !pavement.inPathMask(...stand(away), MASK_WALKWAY | MASK_ANY_ROAD, 0.5));
+          const [sx, sn] = stand(clear ?? 2.6);
           const tooClose = placedSignals.some((s) => Math.hypot(s[0] - sx, s[1] - sn) < 16.0);
           if (!tooClose && !pavement.inPathMask(sx, sn, MASK_ANY_ROAD, 1.0) && !pavement.inParking(sx, sn)) {
             placedSignals.push([sx, sn]);

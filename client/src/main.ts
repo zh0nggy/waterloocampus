@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { clipWorldToBounds, computeMapBounds, createBoundaryBarrier } from "./bounds";
-import { buildSceneAsync, createSun, loadWorld } from "./world";
+import { buildSceneAsync, createSun, loadWorld, yieldFrame } from "./world";
 import { FootprintCollider } from "./collision";
 import { Player } from "./player";
 import { CampusMap } from "./map";
@@ -15,7 +15,9 @@ const canvas = document.getElementById("scene") as HTMLCanvasElement;
 const status = document.getElementById("status")!;
 const loadingWrap = document.getElementById("loading-wrap")!;
 const loadingFill = document.getElementById("loading-fill")!;
-const loadingPct = document.getElementById("loading-pct")!;
+const loadingRider = document.querySelector<HTMLElement>(".loading-rider")!;
+const startPage = document.querySelector<HTMLButtonElement>("#start-page")!;
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 const placeEl = document.getElementById("place")!;
 const coordsEl = document.getElementById("coords")!;
 const minimapEl = document.getElementById("minimap") as HTMLCanvasElement;
@@ -37,32 +39,95 @@ addEventListener("resize", () => {
   renderer.setSize(innerWidth, innerHeight);
 });
 
+const EASE_RIDE = "cubic-bezier(.22, .25, .4, 1)";
+const EASE_FINISH = "cubic-bezier(.22, .25, .36, 1)";
 let currentPct = 0;
-function setProgress(pct: number, message?: string): void {
-  const clamped = Math.max(currentPct, Math.min(100, pct));
-  currentPct = clamped;
-  const rounded = Math.round(clamped);
-  loadingFill.style.width = `${clamped.toFixed(1)}%`;
-  loadingPct.textContent = `${rounded}%`;
-  loadingWrap.setAttribute("aria-valuenow", String(rounded));
-  if (message !== undefined) status.textContent = message;
+let progressFrame = 0;
+let animFrom = 0;
+let animTo = 0;
+let maxVisual = 0;
+let fillAnim: Animation | undefined;
+let riderAnim: Animation | undefined;
+
+function visualProgress(): number {
+  if (!fillAnim) return maxVisual;
+  if (fillAnim.playState === "finished") return Math.max(maxVisual, animTo);
+  const progress = fillAnim.effect?.getComputedTiming().progress;
+  const raw = progress == null ? animFrom : animFrom + (animTo - animFrom) * progress;
+  return THREE.MathUtils.clamp(Math.max(maxVisual, raw), 0, 1);
 }
 
-function nextFrame(): Promise<void> {
-  return new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
+function cancelProgressAnimations(): void {
+  cancelAnimationFrame(progressFrame);
+  fillAnim?.cancel();
+  riderAnim?.cancel();
+  fillAnim = undefined;
+  riderAnim = undefined;
+}
+
+function setProgress(pct: number, message: string, expectedMs = 500): void {
+  // The terrain download can still report progress after the world request fails.
+  if (loadingWrap.classList.contains("error")) return;
+  currentPct = Math.max(currentPct, Math.min(100, pct));
+  const target = currentPct / 100;
+  // After a long scene build, the last frame timestamp can be seconds old.
+  // Retarget the compositor animation on a fresh frame so it never starts halfway through.
+  cancelAnimationFrame(progressFrame);
+  const update = () => {
+    loadingWrap.setAttribute("aria-valuenow", String(Math.round(currentPct)));
+    if (status.textContent !== message) status.textContent = message;
+    if (reducedMotion.matches || typeof loadingFill.animate !== "function") {
+      fillAnim?.cancel();
+      riderAnim?.cancel();
+      fillAnim = riderAnim = undefined;
+      maxVisual = animFrom = animTo = target;
+      loadingWrap.style.setProperty("--progress", String(target));
+      return;
+    }
+    const from = visualProgress();
+    maxVisual = from;
+    if (target <= from + 1e-4) {
+      if (target >= 1 && !fillAnim) loadingWrap.style.setProperty("--progress", "1");
+      return;
+    }
+    const dist = target - from;
+    const duration = target >= 1
+      // Keep the final stretch gradual even when cached loads finish quickly.
+      ? THREE.MathUtils.clamp(dist * 4200, 350, 1400)
+      // Cap cruising speed so fast phases never jump, and leave headroom so slow phases keep gliding.
+      : Math.max(dist * 4500, expectedMs * 1.5, 350);
+    const easing = target >= 1 ? EASE_FINISH : EASE_RIDE;
+    fillAnim?.cancel();
+    riderAnim?.cancel();
+    animFrom = from;
+    animTo = target;
+    const opts: KeyframeAnimationOptions = { duration, easing, fill: "forwards" };
+    fillAnim = loadingFill.animate(
+      [{ transform: `scaleX(${from})` }, { transform: `scaleX(${target})` }],
+      opts,
+    );
+    riderAnim = loadingRider.animate(
+      [{ transform: `translateX(${from * 100}%)` }, { transform: `translateX(${target * 100}%)` }],
+      opts,
+    );
+  };
+  progressFrame = requestAnimationFrame(timestamp => {
+    if (performance.now() - timestamp > 50) progressFrame = requestAnimationFrame(update);
+    else update();
+  });
 }
 
 async function start(): Promise<void> {
   const loadStart = performance.now();
-  setProgress(2, "Downloading campus data…");
+  setProgress(1, "Downloading campus data…", 500);
 
-  // Track real download bytes for both world.json and terrain.bin in parallel (0% -> 25%).
+  // Track real download bytes for both world.json and terrain.bin in parallel (0% -> 12%).
   let worldLoaded = 0, worldTotal = 630_000;
   let terrainLoaded = 0, terrainTotal = 2_010_000;
   const updateDownloadProgress = () => {
     const total = Math.max(1, worldTotal + terrainTotal);
     const frac = Math.min(1, (worldLoaded + terrainLoaded) / total);
-    setProgress(2 + frac * 23, "Downloading campus data…");
+    setProgress(1 + frac * 11, "Downloading campus data…", 350);
   };
 
   const [rawWorld, rawTerrain] = await Promise.all([
@@ -88,17 +153,21 @@ async function start(): Promise<void> {
   const terrain = rawTerrain.cropToBounds(bounds);
   const world = clipWorldToBounds(rawWorld, bounds);
 
-  // Build 3D scene in staged async chunks so the loading bar animates smoothly (25% -> 84%).
+  // Build 3D scene in staged async chunks so the loading bar advances gradually (12% -> 80%).
   const obstacles = await buildSceneAsync(
     scene,
     world,
     terrain,
     renderer.capabilities.getMaxAnisotropy(),
-    (fraction, label) => setProgress(25 + fraction * 59, label),
+    (fraction, label, expectedMs) => setProgress(12 + fraction * 68, label, expectedMs),
+    {
+      revision: "__CAMPUS_REVISION__",
+      createWorker: () => new Worker(new URL("./paths.worker.ts", import.meta.url), { type: "module" }),
+    },
   );
 
-  setProgress(86, "Preparing physics and campus map…");
-  await nextFrame();
+  setProgress(85, "Preparing your map…", 450);
+  await yieldFrame();
   const boundaryBarrier = createBoundaryBarrier(bounds, terrain);
   scene.add(boundaryBarrier.group);
   const followSun = createSun(scene);
@@ -147,7 +216,7 @@ async function start(): Promise<void> {
     },
     bounds,
   );
-  const paused = (): boolean => map.open || help.open || wardrobe.dialog.open;
+  const paused = (): boolean => document.body.classList.contains("loading") || map.open || help.open || wardrobe.dialog.open;
   const controls = new ExplorerControls(canvas, player, paused, () => guide.cancel());
 
   // Start on the Arts Quad path with the sign in view. Preserve the original
@@ -233,8 +302,8 @@ async function start(): Promise<void> {
     if (target && event.detail) target.blur();
   });
 
-  setProgress(95, "Rendering first frame…");
-  await nextFrame();
+  setProgress(98, "Entering campus…", 3600);
+  await yieldFrame();
   function draw(dt: number): void {
     player.update(dt, guide.steer(dt, controls.read()));
     const east = player.position.x, north = -player.position.z;
@@ -249,12 +318,25 @@ async function start(): Promise<void> {
     renderer.render(scene, camera);
   }
   draw(0);
-  setProgress(100);
-  document.body.classList.remove("loading");
+  setProgress(100, "Campus ready");
   if (import.meta.env.DEV) Object.assign(window, {
     __game: { camera, player, scene, map, terrain, bounds, guide, loadTimeMs: performance.now() - loadStart },
   });
 
+  // Camera inspection links need to go straight to their requested view.
+  if (params.get("overlay") !== "0") {
+    // Let the rider reach the end before replacing the track with the start prompt.
+    await yieldFrame();
+    if (fillAnim) await fillAnim.finished.catch(() => {});
+    document.querySelector<HTMLElement>(".loading-info")!.hidden = true;
+    startPage.hidden = false;
+    startPage.focus({ preventScroll: true });
+    await new Promise<void>(resolve => {
+      startPage.addEventListener("click", () => resolve(), { once: true });
+    });
+    canvas.focus({ preventScroll: true });
+  }
+  document.body.classList.remove("loading");
   const clock = new THREE.Clock();
   renderer.setAnimationLoop(() => {
     const dt = Math.min(clock.getDelta(), 0.1);
@@ -266,6 +348,10 @@ async function start(): Promise<void> {
 
 start().catch((err) => {
   console.error(err);
+  cancelProgressAnimations();
   loadingWrap.classList.add("error");
-  status.textContent = `Couldn't load the campus: ${err.message}`;
+  status.textContent = "Couldn't load the campus.";
+  const retry = document.querySelector<HTMLButtonElement>("#retry")!;
+  retry.hidden = false;
+  retry.onclick = () => location.reload();
 });

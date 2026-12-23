@@ -323,7 +323,7 @@ export function buildSeagramSouthLandmarks(
 
   // All 21 parking lots in Seagram South
   const ssLots = parking.filter((l) => handledParkingIds.has(l.id));
-  buildEastParkingLots(ssLots, buckets, pavement, terrain, nearBuildings, 640511, 0.36);
+  buildEastParkingLots(ssLots, buckets, pavement, terrain, nearBuildings, 640511);
 
   // Lampposts along Seagram Dr & Albert St south of University Ave W
   const lampSpots: Vec2[] = [

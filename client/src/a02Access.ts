@@ -124,7 +124,7 @@ export function withA02Access(world: WorldData): WorldData {
   const bikeJoin = bike(19.5);
   const west: Vec2 = [317.12, 287.70];
   const south: Vec2 = [337.9, 248.6];
-  const east: Vec2 = [382.21, 272.98];
+  const east: Vec2 = [376.79, 270.15];
   const walks = (...points: Vec2[]): Path => ({ kind: "footway", points, width: 2.8 });
   for (const p of world.paths) {
     const [a, b] = p.points;
@@ -180,6 +180,29 @@ export function withA02Access(world: WorldData): WorldData {
       paths.push({ ...p, points: [waterlooIsland.south, ...p.points] });
     } else if (b[0] === waterlooIsland.northToe[0] && b[1] === waterlooIsland.northToe[1]) {
       paths.push({ ...p, points: [a, b, waterlooIsland.north] });
+    } else if (a[0] === 259.27 && b[0] === 262.41) {
+      // Paving at the foot of the stair up to the service lane.
+      // Further east the walk swings clear of the lab lot's corner.
+      const corner = p.points.findIndex(([e]) => e === 426.66);
+      const points = p.points.map((q, i): Vec2 => corner < 0 ? q : i === corner ? [428.28, 278.11] : i === corner + 1 ? [432.70, 283.32] : q);
+      paths.push({ ...p, points }, { ...walks([359.17, 239.67], [360.51, 237.00]), width: 3.2 });
+    } else if (a[0] === 458.76 && a[1] === 254.13) {
+      // The mapped lane beside Molly Bloom's ran under its east wall.
+      paths.push({ ...p, points: [a, b, [462.12, 289.86], [475.51, 264.50]] });
+    } else if (a[0] === 379.72 && b[0] === 365.52) {
+      // End the drive inside the service lane, short of the stair.
+      paths.push({ ...p, points: [a, [366.09, 235.67]] });
+    } else if (a[0] === 365.52 && b[0] === 364.01) {
+      paths.push({ ...p, points: [[366.09, 235.67], b] });
+    } else if (a[0] === 363.12 && b[0] === 364.01) {
+      // No wider than the stair landing it crosses.
+      paths.push({ ...p, width: 1.8 });
+    } else if (a[0] === 363.12 && b[0] === 361.54) {
+      // Down the stair to the paving at its foot, not through the wall.
+      paths.push({ ...p, width: 1.5, points: [a, [360.24, 237.54], [359.17, 239.67]] });
+    } else if (a[0] === 518.3 && a[1] === 198.99) {
+      // Keep the corner shops' walk beside the parking lot, clear of its wall.
+      paths.push({ ...p, points: [a, [514.44, 196.92], [515.82, 193.5], [516.53, 189.63], ...p.points.slice(2)] });
     } else if (a[0] === 406.41 && a[1] === 171.93) {
       // The original centreline ran directly along the shop wall.
       paths.push({ ...p, points: [a, b, p.points[2], [391.4, 179.32], [382.85, 196.35], p.points[3]] });
@@ -202,7 +225,9 @@ export function withA02Access(world: WorldData): WorldData {
     } else if (a[0] === 346.02 && a[1] === 232.99) {
       // Join the ground walk under the E6 bridge to the existing lab walk.
       paths.push({ ...p, points: [a, b, south, p.points[2], west, p.points[3]] },
-        { ...walks(west, e6Doors[0].pos), width: 4.4 }, walks(south, e6Doors[2].pos));
+        { ...walks(west, e6Doors[0].pos), width: 4.4 }, walks(south, e6Doors[2].pos),
+        // From the crossing to E7, and from the accessible bays to E6's walk.
+        { ...walks([307.07, 279.00], [319.14, 283.9]), width: 3.2 }, walks([319.12, 269.21], [325.11, 272.30]));
     } else if (a[0] === 377.6 && a[1] === 319.41 && b[0] === 349.65) {
       const landing: Vec2 = [352.6, 305.1];
       paths.push({ ...walks(a, landing, b), width: 4.4 }, walks(landing, [359.5, 304.1], east, e6Doors[3].pos),
@@ -221,7 +246,12 @@ export function withA02Access(world: WorldData): WorldData {
     const footprint = lot.footprint.slice();
     const corner = footprint.findIndex(([e, n]) => e === 381.77 && n === 199.59);
     if (corner >= 0) footprint.splice(corner, 3, [380.515, 199.035], [378.231, 204.198]);
-    return { ...lot, footprint };
+    // Leave out the stair and its landing at the back of the service lane.
+    const back = footprint.findIndex(([e, n]) => e === 371.99 && n === 243.46);
+    if (back >= 0) footprint.splice(back + 1, 0, [364.39, 239.61], [365.04, 238.32], [358.99, 235.25], [358.36, 236.49]);
+    // Leave a walk along the west side of the south-east shops.
+    return { ...lot, footprint: footprint.map((p): Vec2 =>
+      p[0] === 469.23 && p[1] === 161.47 ? [466.82, 160.27] : p[0] === 454.68 && p[1] === 190.06 ? [452.45, 188.95] : p) };
   });
 
   // Only the upper span projects over the service drive. The raw main part

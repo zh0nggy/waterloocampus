@@ -1,7 +1,9 @@
+import { fillLot, type OpenBay } from "../parkedCars";
 import { addPrism } from "./a05Shell";
 import * as THREE from "three";
 import type { Building, Vec2 } from "@wc/shared";
 import { A05_BOULDERS, LESTER_FENCE, LESTER_LOTS, site } from "../a05Site";
+import { A06_BAY_ROWS } from "../a06Site";
 import type { Obstacle } from "../collision";
 import { MASK_ANY_ROAD, MASK_WALKWAY, type PavementIndex } from "../pavement";
 import type { Terrain } from "../terrain";
@@ -11,7 +13,7 @@ import { addCar, addDrapedStripe, addWallBox, distSqToRing, pointInRing, type Ea
 
 // Parking bays, lights and railings around A05, laid out in site metres.
 // Each row lists its first divider, the step to the next and the bay depth.
-interface BayRow { x: number; z: number; bays: number; step: [number, number]; depth: [number, number]; paint: "white" | "yellow" }
+export interface BayRow { x: number; z: number; bays: number; step: [number, number]; depth: [number, number]; paint: "white" | "yellow" }
 
 const line = (axis: "x" | "z", first: number, last: number, bays: number, from: number, to: number): BayRow => {
   const step = (last - first) / bays, depth = to - from;
@@ -71,12 +73,53 @@ const RAILING: Vec2[] = [
 ];
 const carColours = [0x393a43, 0xc6c5ba, 0x982321, 0xf2f0de, 0x304056, 0x707784, 0x22252b, 0xe7e7e1, 0x8c9399].map(c => new THREE.Color(c));
 
+/** Board fence along a line of site points, one panel per 2.44 m between posts. */
+export function addBoardFence(b: EastBuckets, terrain: Terrain, line: Vec2[], height = 1.8): Obstacle[] {
+  const board = new THREE.Color(0x876a55), post = new THREE.Color(0x6f5644), obstacles: Obstacle[] = [];
+  for (let j = 1; j < line.length; j++) {
+    const [a, c] = [line[j - 1], line[j]], panels = Math.max(1, Math.round(Math.hypot(c[0] - a[0], c[1] - a[1]) / 2.44));
+    const at = (i: number): Vec2 => site(a[0] + (c[0] - a[0]) * i / panels, a[1] + (c[1] - a[1]) * i / panels);
+    for (let i = 0; i <= panels; i++) {
+      const p = at(i), y = terrain.heightAt(...p);
+      if (i || j === 1) addPrism(b.trim, ...p, y - 0.3, y + height + 0.1, 0.08, 0.08, 4, post, true);
+      if (i === panels) break;
+      const q = at(i + 1), k = terrain.heightAt(...q), length = Math.hypot(q[0] - p[0], q[1] - p[1]);
+      const nx = -(q[1] - p[1]) / length, ny = (q[0] - p[0]) / length;
+      const v = (r: Vec2, h: number, s: number): [number, number, number] => [r[0] + s * 0.03 * nx, h, -(r[1] + s * 0.03 * ny)];
+      b.trim.quad(v(p, y - 0.15, -1), v(q, k - 0.15, -1), v(q, k + height, -1), v(p, y + height, -1), board);
+      b.trim.quad(v(q, k - 0.15, 1), v(p, y - 0.15, 1), v(p, y + height, 1), v(q, k + height, 1), board);
+      b.trim.quad(v(p, y + height, -1), v(q, k + height, -1), v(q, k + height, 1), v(p, y + height, 1), post);
+      const w = 0.06, end = (r: Vec2, s: number): Vec2 => [r[0] + s * w * nx, r[1] + s * w * ny];
+      obstacles.push({ footprint: [end(p, 1), end(p, -1), end(q, -1), end(q, 1)], maxY: Math.max(y, k) + height });
+    }
+  }
+  return obstacles;
+}
+
 export function buildA05Lots(b: EastBuckets, pavement: PavementIndex, terrain: Terrain, buildings: Building[]): Obstacle[] {
   const white = new THREE.Color(0xe6e4dc), yellow = new THREE.Color(0xd6aa52);
-  const near = buildings.filter(q => q.footprint.some(([e, n]) => e > 330 && e < 720 && n > 170 && n < 580));
-  const open = ([e, n]: Vec2, pad: number): boolean => pavement.inParking(e, n) && !pavement.inPathMask(e, n, MASK_WALKWAY, pad) &&
-    !pavement.concretePads.some(ring => pointInRing(e, n, ring));
-  A05_BAY_ROWS.forEach((row, r) => {
+  const near = buildings
+    .filter(q => q.footprint.some(([e, n]) => e > 300 && e < 720 && n > 170 && n < 790))
+    .map(q => {
+      let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+      for (const [e, n] of q.footprint) { if (e < x0) x0 = e; if (e > x1) x1 = e; if (n < y0) y0 = n; if (n > y1) y1 = n; }
+      return { ring: q.footprint, x0: x0 - 1.2, x1: x1 + 1.2, y0: y0 - 1.2, y1: y1 + 1.2 };
+    });
+  const pads = pavement.concretePads.map(ring => {
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const [e, n] of ring) { if (e < x0) x0 = e; if (e > x1) x1 = e; if (n < y0) y0 = n; if (n > y1) y1 = n; }
+    return { ring, x0, x1, y0, y1 };
+  });
+  const open = ([e, n]: Vec2, pad: number): boolean => {
+    if (!pavement.inParking(e, n) || pavement.inPathMask(e, n, MASK_WALKWAY, pad)) return false;
+    for (let i = 0; i < pads.length; i++) {
+      const p = pads[i];
+      if (e >= p.x0 && e <= p.x1 && n >= p.y0 && n <= p.y1 && pointInRing(e, n, p.ring)) return false;
+    }
+    return true;
+  };
+  const lots = new Map<string, { bays: number; open: OpenBay[] }>();
+  [...A05_BAY_ROWS, ...A06_BAY_ROWS].forEach((row, r) => {
     const at = (i: number, d: number): Vec2 => site(row.x + i * row.step[0] + d * row.depth[0], row.z + i * row.step[1] + d * row.depth[1]);
     const clear = Array.from({ length: row.bays }, (_, i) => [0.12, 0.5, 0.88].every(d => open(at(i + 0.5, d), 0.3)) &&
       !pavement.inPathMask(...at(i + 0.5, 0.5), MASK_ANY_ROAD, 0.3));
@@ -85,15 +128,25 @@ export function buildA05Lots(b: EastBuckets, pavement: PavementIndex, terrain: T
       addDrapedStripe(b.paint, ...at(i, 0), ...at(i, 1), 0.05, terrain, terrain.parkingLift + 0.014, row.paint === "yellow" ? yellow : white, 5);
     }
     for (let i = 0; i < row.bays; i++) {
-      const pick = (i * 7 + r * 5) % 11;
-      if (!clear[i] || pick > 4) continue;
-      const mid = at(i + 0.5, 0.5), a = at(i + 0.5, 0), c = at(i + 0.5, 1);
+      if (!clear[i]) continue;
+      const mid = at(i + 0.5, 0.5), id = pavement.parkingIdAt(...mid) ?? "", lot = lots.get(id) ?? { bays: 0, open: [] }, a = at(i + 0.5, 0), c = at(i + 0.5, 1);
+      lots.set(id, lot);
+      lot.bays++;
       const length = Math.hypot(c[0] - a[0], c[1] - a[1]), u = (c[0] - a[0]) / length, v = (c[1] - a[1]) / length;
       const body = [-1.9, 1.9].flatMap(s => [-0.95, 0.95].map((w): Vec2 => [mid[0] + s * u - w * v, mid[1] + s * v + w * u]));
-      if (!body.every(q => open(q, 0.15)) || near.some(q => pointInRing(...mid, q.footprint) || body.some(p => distSqToRing(...p, q.footprint) < 0.8))) continue;
-      addCar(b.car, ...mid, terrain.heightAt(...mid) + terrain.parkingLift + 0.005, Math.atan2(v, u) + (pick % 2 ? Math.PI : 0), carColours[(i * 4 + r) % carColours.length]);
+      if (!body.every(q => open(q, 0.15))) continue;
+      let hitBldg = false;
+      for (let ni = 0; ni < near.length; ni++) {
+        const nb = near[ni];
+        if (mid[0] < nb.x0 - 2.2 || mid[0] > nb.x1 + 2.2 || mid[1] < nb.y0 - 2.2 || mid[1] > nb.y1 + 2.2) continue;
+        if (pointInRing(mid[0], mid[1], nb.ring) || body.some(p => distSqToRing(p[0], p[1], nb.ring) < 0.8)) { hitBldg = true; break; }
+      }
+      if (hitBldg) continue;
+      lot.open.push({ at: mid, park: () =>
+        addCar(b.car, ...mid, terrain.heightAt(...mid) + terrain.parkingLift + 0.005, Math.atan2(v, u) + ((i * 7 + r * 5) % 11 % 2 ? Math.PI : 0), carColours[(i * 4 + r) % carColours.length]) });
     }
   });
+  for (const [id, { bays, open: free }] of lots) fillLot(id, free, bays);
   // Centre lines between the two banks that park nose to nose.
   for (const [p, q] of [[[681.63, 101.12], [681.63, 128.53]], [[698.43, 138.79], [728.5, 138.79]]]) {
     addDrapedStripe(b.paint, ...site(p[0], p[1]), ...site(q[0], q[1]), 0.05, terrain, terrain.parkingLift + 0.014, yellow, 5);
@@ -152,24 +205,7 @@ export function buildA05Lots(b: EastBuckets, pavement: PavementIndex, terrain: T
     const length = Math.hypot(q[0] - p[0], q[1] - p[1]), u = half * (q[0] - p[0]) / length, v = half * (q[1] - p[1]) / length;
     obstacles.push({ footprint: [[p[0] - v, p[1] + u], [q[0] - v, q[1] + u], [q[0] + v, q[1] - u], [p[0] + v, p[1] - u]], maxY });
   };
-  // Board fence behind the Lester lots, one panel per 2.44 m between posts.
-  {
-    const [a, c] = LESTER_FENCE, panels = Math.round(Math.hypot(c[0] - a[0], c[1] - a[1]) / 2.44);
-    const board = new THREE.Color(0x876a55), post = new THREE.Color(0x6f5644);
-    const at = (i: number): Vec2 => site(a[0] + (c[0] - a[0]) * i / panels, a[1] + (c[1] - a[1]) * i / panels);
-    for (let i = 0; i <= panels; i++) {
-      const p = at(i), y = terrain.heightAt(...p);
-      addPrism(b.trim, ...p, y - 0.3, y + 1.9, 0.08, 0.08, 4, post, true);
-      if (i === panels) break;
-      const q = at(i + 1), k = terrain.heightAt(...q), length = Math.hypot(q[0] - p[0], q[1] - p[1]);
-      const nx = -(q[1] - p[1]) / length * 0.03, ny = (q[0] - p[0]) / length * 0.03;
-      const v = (r: Vec2, h: number, s: number): [number, number, number] => [r[0] + s * nx, h, -(r[1] + s * ny)];
-      b.trim.quad(v(p, y - 0.15, -1), v(q, k - 0.15, -1), v(q, k + 1.8, -1), v(p, y + 1.8, -1), board);
-      b.trim.quad(v(q, k - 0.15, 1), v(p, y - 0.15, 1), v(p, y + 1.8, 1), v(q, k + 1.8, 1), board);
-      b.trim.quad(v(p, y + 1.8, -1), v(q, k + 1.8, -1), v(q, k + 1.8, 1), v(p, y + 1.8, 1), post);
-      solid(p, q, 0.06, Math.max(y, k) + 1.8);
-    }
-  }
+  obstacles.push(...addBoardFence(b, terrain, LESTER_FENCE));
   // Number wall in front of 285 and boulders on the front lawns.
   {
     const p = site(797.5, -41.45), y = terrain.heightAt(...p);
