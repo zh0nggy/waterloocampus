@@ -98,9 +98,9 @@ Run `npm run export:area -- A05 --out <new-directory>` to export an area's built
 
 ### Phillip & Lester Student District (`A05–A08`)
 - [x] **A05 — Phillip–Lester South** (`6.2 ha`, 37 bldgs / 17 lots, `?pos=557,357`) — Blair, Elora, Fergus & Hespeler Houses, WCRI Kershaw/Carver/Clayfield, University Ave shops (`phillipCorridor.ts`, `lesterColumbia.ts`, `streetscape.ts`)
-- [ ] **A06 — Phillip–Lester North** (`6.6 ha`, 26 bldgs / 5 lots, `?pos=411,627`) — ICON, Society 145, WCRI Fenwick, A1–A4, U-Haul, Phillip/Columbia SE (`phillipCorridor.ts`, `lesterColumbia.ts`, `streetscape.ts`)
-- [ ] **A07 — Lester–Albert South** (`17.7 ha`, 70 bldgs / 19 lots, `?pos=821,440`) — Sunview St, V.I.P. Student Housing, Sage 5 & Sage 6, Ivytowns, Chabad, Waterloo College Hall, Beckett School (`lesterColumbia.ts`, `seagramSouth.ts`, `streetscape.ts`)
-- [ ] **A08 — Lester–Albert North** (`10.8 ha`, 51 bldgs / 5 lots, `?pos=699,778`) — Hickory St W (north side), Hemlock St, Albert St north, Lester/Columbia NE (`lesterColumbia.ts`, `streetscape.ts`)
+- [x] **A06 — Phillip–Lester North** (`6.6 ha`, 26 bldgs / 5 lots, `?pos=411,627`) — ICON, Society 145, WCRI Fenwick, A1–A4, U-Haul, Phillip/Columbia SE (`phillipCorridor.ts`, `lesterColumbia.ts`, `streetscape.ts`)
+- [x] **A07 — Lester–Albert South** (`17.7 ha`, 70 bldgs / 19 lots, `?pos=821,440`) — Sunview St, V.I.P. Student Housing, Sage 5 & Sage 6, Ivytowns, Chabad, Waterloo College Hall, Beckett School (`lesterColumbia.ts`, `seagramSouth.ts`, `streetscape.ts`)
+- [x] **A08 — Lester–Albert North** (`10.8 ha`, 51 bldgs / 5 lots, `?pos=699,778`) — Hickory St W (north side), Hemlock St, Albert St north, Lester/Columbia NE (`lesterColumbia.ts`, `streetscape.ts`)
 
 ### Seagram & Waterloo Park (`A09–A12`)
 - [ ] **A09 — Seagram Lots, New Residence & WP NW** (`12.9 ha`, 2 bldgs / 3 lots, `?pos=432,-256`) — Lot C, Seagram Parking Lot, New Residence Building, Univ/Seagram intersection, Laurel Creek north (`seagramSouth.ts`, `waterlooParkSouth.ts`, `streetscape.ts`)
