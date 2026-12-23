@@ -3,7 +3,9 @@ import C from "clipper-lib";
 import type { ParkingLot, Railway, Vec2 } from "@wc/shared";
 import { A06_JOINED_LOTS, PUMP_RING, PUMP_SLAB, STATION_LOT, STATION_PAVING } from "./a06Site";
 import { A04_LOT_IDS } from "./a04Site";
-import { A01_GUARD, A02_POLY, A03_POLY, A04_POLY, A05_POLY, A06_POLY } from "./terrain";
+import { A07_LOT_IDS } from "./a07Site";
+import { A08_LOT_IDS, A08_ROAD_LOTS } from "./a08Site";
+import { A01_GUARD, A02_POLY, A03_POLY, A04_POLY, A05_POLY, A06_POLY, A07_POLY, A08_POLY } from "./terrain";
 
 // Boolean operations use integer coordinates. The same rounded vertices go to
 // both sides of each joint, including the opening through a raised curb.
@@ -70,6 +72,11 @@ function inA06(a: Vec2, b: Vec2): boolean {
 }
 
 const inA04 = (a: Vec2, b: Vec2) => intersects(A04_POLY, eastMargin, ...a, ...b);
+// Two convex halves of A08, split at the bend of Hickory.
+const [, , , , bend] = A08_POLY, northOfBend: Vec2 = [bend[0], A08_POLY[1][1]];
+const a08Halves = [[A08_POLY[0], A08_POLY[1], northOfBend, bend, A08_POLY[5]], [northOfBend, A08_POLY[2], A08_POLY[3], bend]];
+/** Everything from Lester to the east edge of the map, on both sides of Hickory. */
+const inAlbert = (a: Vec2, b: Vec2) => intersects(A07_POLY, eastMargin, ...a, ...b) || a08Halves.some(half => intersects(half, eastMargin, ...a, ...b));
 
 // Through sidewalks at the short Phillip and Lester driveway crossings.
 const apronNodes: Vec2[] = [
@@ -88,7 +95,7 @@ function inA05(buffer: number, x: number, y: number, u: number, v: number): bool
 // endpoints outside, stopping on the original miter at the next map node.
 export function inDistrict([x, y]: Vec2, [u, v]: Vec2 = [x, y]): boolean {
   return intersects(A01_GUARD, 12, x, y, u, v) || intersects(A02_POLY, 8, x, y, u, v) ||
-    intersects(A03_POLY, eastMargin, x, y, u, v) || inA05(eastMargin, x, y, u, v) || inA06([x,y], [u,v]) || inA04([x, y], [u, v]) ||
+    intersects(A03_POLY, eastMargin, x, y, u, v) || inA05(eastMargin, x, y, u, v) || inA06([x,y], [u,v]) || inA04([x, y], [u, v]) || inAlbert([x, y], [u, v]) ||
     intersects(stationBounds, 0, x, y, u, v);
 }
 
@@ -170,7 +177,8 @@ export class DistrictPaving {
       if (!districtLot(lot)) continue;
       const rings = [contour(lot.footprint), ...(lot.holes ?? []).map(h => contour(h, true))];
       if (lot.id === STATION_LOT) this.roads.set(STATION_PAVING, rings);
-      else (A06_JOINED_LOTS.has(lot.id) || A04_LOT_IDS.has(lot.id) ? this.driveLots : this.lots).push(...rings);
+      else if (A08_ROAD_LOTS.has(lot.id)) this.roads.set(0x54585f, [...this.roads.get(0x54585f) ?? [], ...rings]);
+      else (A06_JOINED_LOTS.has(lot.id) || A04_LOT_IDS.has(lot.id) || A07_LOT_IDS.has(lot.id) || A08_LOT_IDS.has(lot.id) ? this.driveLots : this.lots).push(...rings);
     }
     this.add(PUMP_RING, PUMP_SLAB, true);
   }
@@ -190,7 +198,7 @@ export class DistrictPaving {
   segment(a: Vec2, b: Vec2, corners: Vec2[], color: number, road: boolean, half: number, sidewalk = false, through = sidewalk): void {
     // Short legs and acute turns can fold a miter back on itself. Include
     // both full cross-sections in the union and bevel their outside corners.
-    if (inA06(a, b) || inA04(a, b) || !road && (intersects(A02_POLY, 8, ...a, ...b) || intersects(A03_POLY, eastMargin, ...a, ...b) ||
+    if (inA06(a, b) || inA04(a, b) || inAlbert(a, b) || !road && (intersects(A02_POLY, 8, ...a, ...b) || intersects(A03_POLY, eastMargin, ...a, ...b) ||
         inA05(eastMargin, ...a, ...b) || intersects(stationBounds, 0, ...a, ...b))) {
       const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
       const section = ([x, y]: Vec2, sign: number): Vec2 =>
@@ -203,7 +211,7 @@ export class DistrictPaving {
       this.sidewalks.push(strip);
       // The short driveway aprons carry the through sidewalk. The
       // Campus Court aisle stays asphalt.
-      if (through && (inA06(a, b) || inA04(a, b) || apronNodes.some(([x, y]) => (a[0] === x && a[1] === y) || (b[0] === x && b[1] === y)))) {
+      if (through && (inA06(a, b) || inA04(a, b) || inAlbert(a, b) || apronNodes.some(([x, y]) => (a[0] === x && a[1] === y) || (b[0] === x && b[1] === y)))) {
         this.continuousWalks.push(strip);
       }
     }
@@ -218,7 +226,7 @@ export class DistrictPaving {
   joint(corners: Vec2[]): void {
     const target = intersects(A02_POLY, 8, ...corners[0], ...corners[2]) ||
       intersects(A03_POLY, eastMargin, ...corners[0], ...corners[2]) ||
-      inA05(eastMargin, ...corners[0], ...corners[2]) || inA06(corners[0], corners[2]) || inA04(corners[0], corners[2]) ? this.eastJoints : this.joints;
+      inA05(eastMargin, ...corners[0], ...corners[2]) || inA06(corners[0], corners[2]) || inA04(corners[0], corners[2]) || inAlbert(corners[0], corners[2]) ? this.eastJoints : this.joints;
     target.push(contour(corners));
   }
 
@@ -301,11 +309,14 @@ export class DistrictPaving {
     // The neighbour's end may be turned slightly, so overlap it to keep a curb out of the slit.
     const beyond = this.neighbours.length ? expand(clip(this.neighbours), 0.1) : [];
     const blocked = [...taken, ...beyond, ...underSteps];
-    const curbEx = clipExPolygons(expand(drives, 0.21), [...blocked, ...this.trackBeds]);
+    // A curb that doubles back at the mouth of a drive meets itself in a neck of no width, and
+    // the triangles then cover the lawn inside. Part it wherever it is under 2 cm wide.
+    const parted = (paths: C.Paths, least: number) => clipExPolygons(expand(expand(paths, -least / 2), least / 2));
+    const curbs = clip(expand(drives, 0.21), [...blocked, ...this.trackBeds]), curbEx = parted(curbs, 0.02);
     const curbRise = 0.075;
     emitEx(curbEx, 0xcecabf, curbRise, "border");
     const curb = C.JS.ExPolygonsToPaths(curbEx);
-    const edgeEx = clipExPolygons(expand(taken, 0.095), [...blocked, ...curb]);
+    const edgeEx = parted(clip(expand(taken, 0.095), [...blocked, ...curbs]), 0.01);
     emitEx(edgeEx, 0xbcb9ae, 0, "border");
     const edge = C.JS.ExPolygonsToPaths(edgeEx);
     const paved = footprintTest(clip([...taken, ...edge]));

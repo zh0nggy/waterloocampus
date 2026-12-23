@@ -1,4 +1,6 @@
 import { waterlooIsland } from "../a02Access";
+import { hasA07Lamps } from "../a07Site";
+import { hasA08Lamps } from "../a08Site";
 import { onA01Approach } from "./a01Frontages";
 import * as THREE from "three";
 import type { Building, ParkingLot, Path, Vec2, WorldData } from "@wc/shared";
@@ -1026,6 +1028,7 @@ export function buildStreetscape(
           for (const latOff of [roadHW + 0.95, roadHW + 1.55, roadHW + 3.35, roadHW + 4.25]) {
             const le = cx + px * (side * latOff);
             const ln = cn + pn * (side * latOff);
+            if (hasA07Lamps(le, ln) || hasA08Lamps(le, ln)) break;
             if (!isPoleClear(le, ln, 0.55, 0.42)) continue;
             if (placedLamps.some(([pe, pnn]) => (pe - le) ** 2 + (pnn - ln) ** 2 < 24 * 24)) break;
             if (tooCloseToPole(le, ln, 5.0)) continue;

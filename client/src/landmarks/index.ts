@@ -6,6 +6,8 @@ import { Terrain } from "../terrain";
 import { buildCollegesLandmarks } from "./colleges";
 import { buildColumbiaNorthLandmarks } from "./columbiaNorth";
 import { buildA04Landmarks } from "./a04Columbia";
+import { buildA07Landmarks } from "./a07Lester";
+import { buildA08Landmarks } from "./a08Batavia";
 import { buildEastCampusLandmarks } from "./eastCampus";
 import { buildEngineeringLandmarks } from "./engineering";
 import { buildLesterColumbiaLandmarks } from "./lesterColumbia";
@@ -82,6 +84,8 @@ function createLandmarkPipeline(
       },
     },
     { weightMs: 230, run: () => merge(buildA04Landmarks(world, unclaimedParking(), pavement, terrain, maxAnisotropy), "columbia") },
+    { weightMs: 300, run: () => merge(buildA07Landmarks(world, unclaimedParking(), pavement, terrain, maxAnisotropy), "albert") },
+    { weightMs: 250, run: () => merge(buildA08Landmarks(world, unclaimedParking(), pavement, terrain, maxAnisotropy), "batavia") },
     { weightMs: 260, run: () => merge(buildEastCampusLandmarks(world, unclaimedParking(), pavement, terrain, maxAnisotropy), "eastCampus") },
     {
       weightMs: 310,
@@ -129,6 +133,8 @@ function createLandmarkPipeline(
       ...(obstaclesByKey.uwp ?? []),
       ...(obstaclesByKey.terminus ?? []),
       ...(obstaclesByKey.columbia ?? []),
+      ...(obstaclesByKey.albert ?? []),
+      ...(obstaclesByKey.batavia ?? []),
       ...(obstaclesByKey.eastCampus ?? []),
       ...(obstaclesByKey.phillip ?? []),
     ],

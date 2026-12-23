@@ -1,6 +1,10 @@
 import { buildIcon, buildSociety } from "./a06Towers";
 import { A06_HOMES } from "../a06Homes";
 import { inA04 } from "../a04Site";
+import { A07_BUILDINGS } from "../a07Plans";
+import { A07_LOT_IDS, inA07 } from "../a07Site";
+import { A08_BUILDINGS } from "../a08Plans";
+import { inA08 } from "../a08Site";
 import { A06_LOTS, ICON_LOT, SOCIETY_LOT } from "../a06Site";
 import { buildA06Homes } from "./a06Buildings";
 import { buildA06Station } from "./a06Station";
@@ -132,8 +136,8 @@ export function buildPhillipCorridorLandmarks(
 ): PhillipCorridorResult {
   const group = new THREE.Group();
   group.name = "phillip-corridor-landmarks";
-  const handledIds = new Set<string>(PHILLIP_BLDG_IDS);
-  const handledParkingIds = new Set<string>([...PHILLIP_PARKING_IDS, ...Object.keys(LESTER_LOTS), ...Object.keys(A06_LOTS)]);
+  const handledIds = new Set<string>([...PHILLIP_BLDG_IDS].filter(id => !A07_BUILDINGS.has(id) && !A08_BUILDINGS.has(id)));
+  const handledParkingIds = new Set<string>([...[...PHILLIP_PARKING_IDS].filter(id => !A07_LOT_IDS.has(id)), ...Object.keys(LESTER_LOTS), ...Object.keys(A06_LOTS)]);
   const buckets = makeEastBuckets();
   const firstEntryPad = pavement.concretePads.length;
 
@@ -248,7 +252,7 @@ export function buildPhillipCorridorLandmarks(
   buildPlaza(districtBuildings, buckets, terrain, pavement);
   // Join the foot of each apartment stair to the nearest walk or drive.
   for (const { origin: [e, n], dir: [u, v], half, length } of terrain.a05Steps?.flights.slice(5) ?? []) {
-    if (e < 560 && n > 380 && !inA04(e, n)) entrancePad(pavement, e + length * u, n + length * v, u, v, half);
+    if (e < 560 && n > 380 && !inA04(e, n) && !inA08(e, n)) entrancePad(pavement, e + length * u, n + length * v, u, v, half);
   }
   buildA05Streetscape(buckets, pavement, terrain);
   buildA05Streets(buckets, world, terrain);
@@ -271,10 +275,10 @@ export function buildPhillipCorridorLandmarks(
     [625, 250], [608, 305], [592, 360], [576, 415], [560, 470], [544, 525], [528, 580],
     [545, 198], [595, 212], [645, 226],
   ];
-  buildRoadLampposts(lampSpots, buckets, world.paths, pavement, terrain, nearBuildings, PC_MIN_E, PC_MAX_E, PC_MIN_N, PC_MAX_N);
+  buildRoadLampposts(lampSpots.filter(p => !inA07(...p) && !inA08(...p)), buckets, world.paths, pavement, terrain, nearBuildings, PC_MIN_E, PC_MAX_E, PC_MIN_N, PC_MAX_N);
 
   // Surveyed Street View trees
-  buildSurveyedTrees(PHILLIP_TREES.filter(({ e, n }) => !onWcriBoardwalk(e, n) && !onRezOneCourt(e, n) && !inA06Planting(e, n)), buckets, pavement, terrain, nearBuildings, pcLots, 52100);
+  buildSurveyedTrees(PHILLIP_TREES.filter(({ e, n }) => !onWcriBoardwalk(e, n) && !onRezOneCourt(e, n) && !inA06Planting(e, n) && !inA07(e, n) && !inA08(e, n)), buckets, pavement, terrain, nearBuildings, pcLots, 52100);
 
   finalizeEastBuckets(buckets, group, "phillip-corridor", maxAnisotropy);
 
@@ -283,7 +287,7 @@ export function buildPhillipCorridorLandmarks(
     PC_MIN_E, PC_MAX_E, PC_MIN_N, PC_MAX_N,
     1.15, 822341, world, nearBuildings, pcLots, pavement, terrain,
     (e, n) => {
-      if (onA01Approach(e, n)) return true;
+      if (onA01Approach(e, n) || inA07(e, n) || inA08(e, n)) return true;
       if (onRezOneCourt(e, n) || onA06Garden(e, n)) return true;
       if (onWcriBoardwalk(e, n)) return true;
       // Stay east of Phillip St west verge (don't overlap East Campus / Plaza / Engineering)

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import type { Vec2, WorldData } from "@wc/shared";
 import { driveSide, front, residences } from "../client/src/a01Access";
-import { A01_CLIMBS, A01_FOLD, A01_LAUREL, A01_WALKS } from "../client/src/a01Grade";
+import { A01_CLIMBS, A01_FOLD, A01_LAUREL, A01_WALKS, LESTER_COURT } from "../client/src/a01Grade";
 import { a01Parked, A01_ACCESSIBLE, A01_BAYS, A01_LOTS, surveyedLotAt } from "../client/src/a01Lots";
 import { DECK, FRONT, garden, LOBBY, RAMP, stepLevel, TERRACE } from "../client/src/a01Millar";
 import { FootprintCollider, type Obstacle } from "../client/src/collision";
@@ -124,6 +124,23 @@ export function checkResidences(world: WorldData, terrain: Terrain, obstacles: O
       assert(tilt < 0.04, `Walk leans ${(tilt * 100).toFixed(1)}% at ${say([e, n])}`);
       lean = Math.max(lean, tilt);
     }
+  }
+
+  // 181 Lester's rear lot is one level from curb to curb, with an even climb up from the street.
+  const { lot: courtId, level: courtLevel, ring: court, drive: climb } = LESTER_COURT;
+  const rear = world.parking!.find(lot => lot.id === courtId)!.footprint;
+  let spots = 0;
+  for (const ring of [rear, court]) for (let e = 796; e < 862; e += 0.5) for (let n = 38; n < 124; n += 0.5) {
+    if (!pointInRing(e, n, ring)) continue;
+    assert(Math.abs(h(e, n) - courtLevel) < 0.02, `181 Lester's lot stands ${(h(e, n) - courtLevel).toFixed(2)} m off its level at ${say([e, n])}`);
+    spots++;
+  }
+  assert(spots > 5000, "181 Lester's lot was not measured");
+  const climbRun = Math.hypot(climb.to[0] - climb.from[0], climb.to[1] - climb.from[1]);
+  const [cu, cv] = [(climb.to[0] - climb.from[0]) / climbRun, (climb.to[1] - climb.from[1]) / climbRun];
+  for (let s = 0; s < climbRun - 1; s += 0.5) for (const d of [-2.5, 0, 2.5]) {
+    const p: Vec2 = [climb.from[0] + cu * s - cv * d, climb.from[1] + cv * s + cu * d];
+    assert(Math.abs(h(p[0] + cu, p[1] + cv) - h(...p)) < 0.08, `181 Lester's drive is steep at ${say(p)}`);
   }
 
   // Every residence door can be reached, and no location signs come back.

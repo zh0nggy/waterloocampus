@@ -1,5 +1,7 @@
 import type { Vec2 } from "@wc/shared";
 import { a04Flights } from "../a04Site";
+import { a07Flights } from "../a07Site";
+import { a08Flights } from "../a08Site";
 import { a06Flights, GARDEN, GARDEN_RING, society } from "../a06Site";
 import { site, toSite } from "../a05Site";
 import type { Obstacle } from "../collision";
@@ -46,9 +48,6 @@ const TREES: [number, number, number, TreeKind][] = [
   [786.8, -392.3, 6.4, "broad"], [787.8, -348.3, 8.2, "broad"], [788.3, -361.4, 7, "broad"], [790, -332.4, 4, "young"], [789, -302, 6, "broad"],
   [793.4, -314.8, 4.2, "young"], [794.4, -285.8, 5.9, "young"], [794.8, -270.6, 5, "young"], [794.9, -262.6, 4.7, "young"], [795.2, -249.8, 4.1, "young"], [795.6, -240.5, 5.3, "young"], [796, -231.3, 4.3, "young"],
   [796.1, -216.6, 5.2, "young"], [796.4, -206.9, 4.6, "young"], [797.3, -184.7, 5, "young"], [798, -160.3, 4.7, "young"], [798.4, -151.3, 5.6, "young"], [798.8, -141.7, 4.6, "young"],
-  // Lester, east side
-  [818.7, -432, 5.1, "young"], [825.8, -432.4, 5.8, "young"], [817.2, -370, 10.3, "broad"], [818, -325.1, 5.9, "young"], [818.2, -293.4, 4.9, "young"], [818.4, -288.6, 4.1, "young"],
-  [839.5, -392.5, 6.4, "broad"], [842.3, -379.2, 10.6, "broad"], [841.5, -364.6, 13.2, "broad"], [842.6, -347.5, 12.8, "broad"], [841.3, -328.2, 7.4, "broad"], [839.6, -298.2, 5.3, "broad"],
 ];
 /** Clipped hedges as [x0, z0, x1, z1, height]. */
 const HEDGES: [number, number, number, number, number][] = [
@@ -120,7 +119,8 @@ export function buildA06Grounds(b: EastBuckets, pavement: PavementIndex, terrain
   }
 
   // Rails beside every stair with four or more steps.
-  const own = terrain.a05Steps?.flights.slice(-a06Flights.length - a04Flights.length, -a04Flights.length) ?? [];
+  const after = a07Flights.length + a08Flights.length + a04Flights.length;
+  const own = terrain.a05Steps?.flights.slice(-a06Flights.length - after, -after) ?? [];
   for (const { origin: [e, n], dir: [u, v], half, top, foot, length, landing } of own) {
     if (top - foot < 0.6) continue;
     for (const side of [-1, 1]) {

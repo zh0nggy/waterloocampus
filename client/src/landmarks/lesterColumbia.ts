@@ -1,4 +1,8 @@
 import { inA04 } from "../a04Site";
+import { A07_BUILDINGS } from "../a07Plans";
+import { A07_LOT_IDS, inA07 } from "../a07Site";
+import { A08_BUILDINGS } from "../a08Plans";
+import { A08_LOT_IDS, inA08 } from "../a08Site";
 import { A06_HOMES } from "../a06Homes";
 import { inA06Planting } from "./a06Grounds";
 import * as THREE from "three";
@@ -15,7 +19,6 @@ import {
   buildSurveyedTrees,
   finalizeEastBuckets,
   makeEastBuckets,
-  orientedRectRing,
   type SurveyedTree,
 } from "./eastShared";
 
@@ -50,22 +53,6 @@ const LC_PARKING_IDS = new Set<string>([
 ]);
 
 const LC_MIN_E = 240, LC_MAX_E = 935, LC_MIN_N = 195, LC_MAX_N = 875;
-
-/**
- * Unmapped-in-OSM 6-storey student residence NE of Batavia Place cul-de-sac,
- * confirmed on Google Maps satellite (`07_lesterColumbia_sat_overlay.png`) and
- * May 2025 Street View (`Bsj-BtAtUwL00c4sEaqiRA`).
- */
-const BATAVIA_UNMAPPED_RESIDENCE = {
-  e: 646.0,
-  n: 744.0,
-  lenU: 52.0,
-  widV: 22.0,
-  yaw: 0.45, // ~26° CCW from East matching Columbia St W / Batavia Pl alignment
-  floors: 6,
-  height: 21.5,
-  note: "Google Maps satellite 2026 + pano Bsj-BtAtUwL00c4sEaqiRA 2025-05",
-};
 
 /** Street-View-surveyed trees across Lester, Sunview, Hickory, Hemlock, Albert, and Columbia. */
 const LC_TREES: SurveyedTree[] = [
@@ -102,8 +89,8 @@ export function buildLesterColumbiaLandmarks(
 ): LesterColumbiaResult {
   const group = new THREE.Group();
   group.name = "lester-columbia-landmarks";
-  const handledIds = new Set<string>(LC_BLDG_IDS);
-  const handledParkingIds = new Set<string>(LC_PARKING_IDS);
+  const handledIds = new Set<string>([...LC_BLDG_IDS].filter(id => !A07_BUILDINGS.has(id) && !A08_BUILDINGS.has(id)));
+  const handledParkingIds = new Set<string>([...LC_PARKING_IDS].filter(id => !A07_LOT_IDS.has(id) && !A08_LOT_IDS.has(id)));
   const buckets = makeEastBuckets();
   const nearBuildings = world.buildings.filter((b) =>
     b.footprint.some(([e, n]) => e >= LC_MIN_E - 20 && e <= LC_MAX_E + 20 && n >= LC_MIN_N - 20 && n <= LC_MAX_N + 20),
@@ -267,27 +254,6 @@ export function buildLesterColumbiaLandmarks(
     }
   }
 
-  // Unmapped-in-OSM 6-storey Batavia Place student residence (satellite 2026 + pano Bsj-BtAtUwL00c4sEaqiRA 2025-05)
-  const bataviaRing = orientedRectRing(
-    BATAVIA_UNMAPPED_RESIDENCE.e,
-    BATAVIA_UNMAPPED_RESIDENCE.n,
-    BATAVIA_UNMAPPED_RESIDENCE.lenU,
-    BATAVIA_UNMAPPED_RESIDENCE.widV,
-    BATAVIA_UNMAPPED_RESIDENCE.yaw,
-  );
-  buildStyledBuilding(bataviaRing, [], {
-    wallBucket: "panel",
-    wallColor: 0x9ea2a6,
-    accentColor: 0x3b4148,
-    trimColor: 0xc87b44,
-    glassColor: 0x3a5262,
-    roofColor: 0x64686e,
-    floors: BATAVIA_UNMAPPED_RESIDENCE.floors,
-    height: BATAVIA_UNMAPPED_RESIDENCE.height,
-    windowStyle: "retail",
-    balconies: true,
-  }, buckets, terrain);
-
   // Verified OSM entrances & walkway-terminating doorways
   buildDistrictEntrances(districtBuildings, world, buckets, terrain, neighborRings);
 
@@ -302,10 +268,10 @@ export function buildLesterColumbiaLandmarks(
     [710, 290], [765, 315], [820, 340],
     [740, 560], [810, 585], [860, 650],
   ];
-  buildRoadLampposts(lampSpots, buckets, world.paths, pavement, terrain, nearBuildings, LC_MIN_E, LC_MAX_E, LC_MIN_N, LC_MAX_N);
+  buildRoadLampposts(lampSpots.filter(p => !inA07(...p) && !inA08(...p)), buckets, world.paths, pavement, terrain, nearBuildings, LC_MIN_E, LC_MAX_E, LC_MIN_N, LC_MAX_N);
 
   // Surveyed Street View trees
-  buildSurveyedTrees(LC_TREES.filter(({ e, n }) => !inA06Planting(e, n)), buckets, pavement, terrain, nearBuildings, lcLots, 63200);
+  buildSurveyedTrees(LC_TREES.filter(({ e, n }) => !inA06Planting(e, n) && !inA07(e, n) && !inA08(e, n)), buckets, pavement, terrain, nearBuildings, lcLots, 63200);
 
   finalizeEastBuckets(buckets, group, "lester-columbia", maxAnisotropy);
 
@@ -314,7 +280,7 @@ export function buildLesterColumbiaLandmarks(
     LC_MIN_E, LC_MAX_E, LC_MIN_N, LC_MAX_N,
     1.35, 833451, world, nearBuildings, lcLots, pavement, terrain,
     (e, n) => {
-      if (onA01Approach(e, n) || inA04(e, n)) return true;
+      if (onA01Approach(e, n) || inA04(e, n) || inA07(e, n) || inA08(e, n)) return true;
       // Avoid overlapping Phillip Corridor & East Campus grass
       if (e < 645 && n < 715) return true;
       if (e < 715 && n < 310) return true;

@@ -62,6 +62,11 @@ export class Mass {
   hip(rect: Rect, eave: number, ridge: number, col: THREE.Color, over = 0.5, fascia = WHITE, gable = false, wall?: THREE.Color): void {
     addRidgeRoof(this.b, this.ring(rect), this.floor + eave, this.floor + ridge, col, { over, fascia, gable, wall: this.b.brick, wallCol: wall });
   }
+  /** A pitched roof whose ridge may also run across the short side. */
+  roof(rect: Rect, eave: number, ridge: number, col: THREE.Color, { over = 0.5, gable = false, wall, across = false, fascia = WHITE, clad = "brick" }: { over?: number; gable?: boolean; wall?: THREE.Color; clad?: "brick" | "siding"; across?: boolean; fascia?: THREE.Color } = {}): void {
+    const [l, t, r, b] = rect, long = (r - l >= b - t) !== across, [o, q] = [this.at(0, 0), long ? this.at(1, 0) : this.at(0, 1)];
+    addRidgeRoof(this.b, this.ring(rect), this.floor + eave, this.floor + ridge, col, { over, fascia, gable, wall: this.b[clad], wallCol: wall, ridge: [q[0] - o[0], q[1] - o[1]] });
+  }
   /** Rooftop units with a pair of fans. */
   units(top: number, list: [u: number, v: number, w: number, d: number, h: number][], col = color(0x8a8e8f)): void {
     for (const [u, v, w, d, h] of list) {

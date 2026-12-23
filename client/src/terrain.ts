@@ -2,6 +2,8 @@ import type { MillarLevels } from "./a01Millar";
 import { a05Entries } from "./a05Access";
 import { a06LotLevels, A06_SLOPED_LOTS } from "./a06Site";
 import { A04_LOT_IDS } from "./a04Site";
+import { A07_LOT_IDS } from "./a07Site";
+import { A08_LOT_IDS } from "./a08Site";
 import type { GradeZone } from "./a05Grade";
 import { A05_LOT_LEVELS, A05_SLOPED_LOTS, a05LotLevel, a05PadLevel, LESTER_LOTS, type SiteSteps, site, toSite } from "./a05Site";
 import { campusDoors } from "./a03Access";
@@ -103,6 +105,12 @@ export const A06_POLY: Vec2[] = [
 // North of Columbia, from the railway to Batavia and the edge of the map.
 export const A04_POLY: Vec2[] = [[-107.38, 902.31], [625.65, 902.31], [432.51, 806.86], [5.22, 596.57]];
 
+// Lester to Hemlock and Hickory to Seagram, as far as the east edge of the map.
+export const A07_POLY: Vec2[] = [[554.93, 581.12], [829.48, 721.26], [969.21, 760.85], [969.66, 97.09], [906.27, 47.71], [724.57, 267.48], [594.66, 504.15]];
+
+// Lester to the Northdale campus and Hickory to Columbia, as far as the edges of the map.
+export const A08_POLY: Vec2[] = [[432.51, 806.86], [625.65, 902.31], [969.4, 902.31], [969.4, 760.85], [829.48, 721.26], [554.93, 581.12]];
+
 interface PolyBox { minX: number; maxX: number; minY: number; maxY: number }
 function makePolyBox(ring: Vec2[]): PolyBox {
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
@@ -120,6 +128,8 @@ const A03_BOX = makePolyBox(A03_POLY);
 const A04_BOX = makePolyBox(A04_POLY);
 const A05_BOX = makePolyBox(A05_POLY);
 const A06_BOX = makePolyBox(A06_POLY);
+const A07_BOX = makePolyBox(A07_POLY);
+const A08_BOX = makePolyBox(A08_POLY);
 
 function inRingBox(e: number, n: number, ring: Vec2[], box: PolyBox): boolean {
   return e >= box.minX && e <= box.maxX && n >= box.minY && n <= box.maxY && pointInRing(e, n, ring);
@@ -141,7 +151,9 @@ function centralSlope(before: number, h: number, after: number, step: number, cr
 function inPhillipGrade(e: number, n: number): boolean {
   return withinRingBox(e, n, A05_POLY, A05_BOX, 12, 144) ||
     withinRingBox(e, n, A06_POLY, A06_BOX, 12, 144) ||
-    withinRingBox(e, n, A04_POLY, A04_BOX, 12, 144);
+    withinRingBox(e, n, A04_POLY, A04_BOX, 12, 144) ||
+    withinRingBox(e, n, A07_POLY, A07_BOX, 12, 144) ||
+    withinRingBox(e, n, A08_POLY, A08_BOX, 12, 144);
 }
 
 function inDistrictGrade(e: number, n: number): boolean {
@@ -1012,7 +1024,7 @@ export class Terrain {
       return ring.some(([x, y]) => pointInRing(x, y, A01_GUARD));
     });
     // The WCRI drives and the lots between Phillip and Lester climb with the hill the same way.
-    const climbs = (id: string) => A05_SLOPED_LOTS.has(id) || A06_SLOPED_LOTS.has(id) || A04_LOT_IDS.has(id);
+    const climbs = (id: string) => A05_SLOPED_LOTS.has(id) || A06_SLOPED_LOTS.has(id) || A04_LOT_IDS.has(id) || A07_LOT_IDS.has(id) || A08_LOT_IDS.has(id);
     const sloped = lots.map((lot, i) => lotInA01[i] || climbs(lot.id));
     const levels = { ...A05_LOT_LEVELS, ...a06LotLevels(this.parkingLift) };
     const ownLevel = (id: string) => id in levels || climbs(id);

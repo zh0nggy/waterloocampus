@@ -211,7 +211,7 @@ export const LESTER_HATCHES: [number, number][] = [
   [-346.1, -340.2], [-255.3, -248.4], [-103, -100.3], [-83.7, -80.8], [50.2, 56.6],
 ];
 
-// University between Phillip and Lester is one roadway. The bike lanes run
+// University between Phillip and Albert is one roadway. The bike lanes run
 // along both curbs, behind a white line with precast blocks and posts.
 export const UNIVERSITY_WIDTH = 18.2;
 export const UNIVERSITY_LANE = 1.2;
@@ -240,10 +240,24 @@ export const UNIVERSITY_LINES: { yellow?: boolean; dash?: [number, number]; line
   { line: [[624.7, 183.33], [642.2, 183.33]] },
   { dash: [1.21, 2.08], line: [[642.2, 183.33], [674.5, 183.41]] },
   { line: [[674.5, 183.41], [724.1, 183.55], [765.6, 183.76], [806, 183.9]] },
+  // Lester to Sunview, then Sunview to Albert
+  { yellow: true, line: [[836, 176.26], [912.5, 176.26]] },
+  { yellow: true, line: [[836, 176.54], [912.5, 176.54]] },
+  { dash: [3.4, 6.9], line: [[836, 172.95], [912.5, 172.95]] },
+  { dash: [3.4, 6.9], line: [[836, 179.85], [912.5, 179.85]] },
+  { line: [[836, 169.6], [912.5, 169.6]] },
+  { line: [[836, 183.2], [912.5, 183.2]] },
+  { yellow: true, line: [[932.5, 176.09], [1006, 174.73]] },
+  { yellow: true, line: [[932.5, 176.37], [1006, 175.01]] },
+  { dash: [3.4, 6.9], line: [[932.5, 172.78], [1006, 171.42]] },
+  { dash: [3.4, 6.9], line: [[932.5, 179.68], [1006, 178.32]] },
+  { line: [[932.5, 169.43], [1006, 168.07]] },
+  { line: [[932.5, 183.03], [1006, 181.67]] },
 ];
 /** Runs of curb blocks along the bike lane lines, left open at the drives. */
 export const UNIVERSITY_BLOCKS: { line: number; from: number; to: number }[] = [
   { line: 6, from: 698.5, to: 799 }, { line: 9, from: 683.5, to: 697.5 }, { line: 9, from: 721.5, to: 737.5 }, { line: 9, from: 753.5, to: 777 },
+  { line: 15, from: 838, to: 853 }, { line: 15, from: 864.5, to: 873.5 }, { line: 15, from: 881, to: 892 },
 ];
 
 // Paint on Phillip as [z, metres east of the centreline]. A shared left-turn
@@ -362,6 +376,8 @@ const RISER = 0.178, TREAD = 0.38;
 /** Outdoor steps shared by the pavement mesh, railings and walking height. */
 export class SiteSteps {
   readonly flights: Flight[];
+  /** Flights that reach into each 8 m square. */
+  private cells = new Map<string, Flight[]>();
   constructor(private ground: (e: number, n: number) => number, beside: FlightSpec[] = []) {
     this.flights = [...flightSpecs(), ...beside].map(f => {
       const origin = site(f.x, f.z);
@@ -391,6 +407,13 @@ export class SiteSteps {
       }
       return { origin, dir, half, steps, top, foot, length: s, landing: f.landing };
     });
+    for (const flight of this.flights) {
+      const ring = flight.steps.flatMap(step => step.ring), [es, ns] = [0, 1].map(k => ring.map(p => p[k]));
+      for (let i = Math.floor(Math.min(...es) / 8); i <= Math.floor(Math.max(...es) / 8); i++) for (let j = Math.floor(Math.min(...ns) / 8); j <= Math.floor(Math.max(...ns) / 8); j++) {
+        const cell = this.cells.get(`${i},${j}`);
+        if (cell) cell.push(flight); else this.cells.set(`${i},${j}`, [flight]);
+      }
+    }
   }
 
   height(e: number, n: number): number | undefined {
@@ -398,9 +421,7 @@ export class SiteSteps {
       const [x, y] = r.at(0, 0);
       if (Math.hypot(e - x, n - y) < r.nose && r.rings.some(ring => pointInRing(e, n, ring))) return this.ground(e, n) + 0.15;
     }
-    const columbia = n > 640 && e > 0 && e < 580;
-    if (!columbia && (e < 340 || e > 705 || n < 236 || n > 790 || n < 510 && e < 430 && (e > 375 || n > 248))) return;
-    for (const { origin: [x, y], dir: [u, v], half, steps } of this.flights) {
+    for (const { origin: [x, y], dir: [u, v], half, steps } of this.cells.get(`${Math.floor(e / 8)},${Math.floor(n / 8)}`) ?? []) {
       const dx = e - x, dy = n - y;
       if (Math.abs(dy * u - dx * v) > half) continue;
       const s = dx * u + dy * v;

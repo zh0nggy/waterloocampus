@@ -26,6 +26,8 @@ import { onCourtRamp } from "../client/src/a03Grade";
 import { LESTER_LEVEL, onPlazaRamp, phillipLevel, southDriveLevel } from "../client/src/a05Grade";
 import { A05_LOT_LEVELS, A05_SLOPED_LOTS, a05Refuges, BLAIR_STREET, ELORA_STREET, FORECOURTS, GATE_LANDING, GATE_STREET, ISLAND_BEDS, LESTER_APRONS, LESTER_WIDTH, lesterPoint, lesterX, REZ_COURT, site, toSite, UNIVERSITY_BIKES } from "../client/src/a05Site";
 import { A04_LOT_IDS } from "../client/src/a04Site";
+import { A07_LOT_IDS } from "../client/src/a07Site";
+import { A08_LOT_IDS } from "../client/src/a08Site";
 import { A06_SLOPED_LOTS, icon, ICON_FLOOR, society } from "../client/src/a06Site";
 import { A05_BAY_ROWS, A05_MARKED_LOTS } from "../client/src/landmarks/a05Lots";
 import { Shell } from "../client/src/landmarks/a05Shell";
@@ -34,6 +36,8 @@ import { checkResidences } from "./a01_checks";
 import { checkLotsAndCrossings, checkPlazaBuildings, checkPlazaGrade } from "./a02_checks";
 import { checkEastCampusFacades, checkEastCampusGround, checkParkedBuses } from "./a03_checks";
 import { checkColumbiaNorth } from "./a04_checks";
+import { checkLesterAlbert } from "./a07_checks";
+import { checkBataviaAlbert } from "./a08_checks";
 import { checkWcri } from "./a06_checks";
 import { e5Point, e6Doors, e7Court } from "../client/src/a02Access";
 import { platformBays, platformEdge, tprToEN } from "../client/src/transitPlaza";
@@ -357,11 +361,11 @@ function checkTransport(scene: THREE.Scene, terrain: Terrain) {
   };
   const eastCampus = scene.getObjectByName("east-campus-asphalt") as THREE.Mesh;
   const phillip = scene.getObjectByName("phillip-corridor-asphalt") as THREE.Mesh;
-  const lester = scene.getObjectByName("lester-columbia-asphalt") as THREE.Mesh;
-  checkParking(phillip, 633.807, 506.189);
+  assert(phillip, "Missing Phillip lots");
+  check(633.807, 506.189, 0x5c6168); // these three lots join their drives
   check(502.528, 527.374, 0x5c6168); // paved together with the WCRI drive
-  checkParking(lester, 676.242, 385.586);
-  checkParking(lester, 715.727, 315.567);
+  check(676.242, 385.586, 0x5c6168);
+  check(...site(846, 130), 0x5c6168);
   check(634.646, 512.572, 0x5c6168);
   check(440.57, 378.46, 0xd9d5cb);
   check(665.69, 357.85, 0xd9d5cb);
@@ -899,6 +903,8 @@ async function main() {
   checkParkedBuses(world, scene, terrain);
   checkWcri(scene, world, terrain, obstacles);
   checkColumbiaNorth(scene, world, terrain, obstacles);
+  checkLesterAlbert(scene, world, terrain, obstacles);
+  checkBataviaAlbert(scene, world, terrain, obstacles);
   // Numbers such as 134A may stay. The only word on a sign is STOP.
   const wordy = [...signText].filter(text => text !== "STOP" && /\p{L}{2}/u.test(text));
   assert(!wordy.length, `Signs with words: ${wordy.join(", ")}`);
@@ -1085,7 +1091,7 @@ async function main() {
     samples.splice(0, samples.length, ...samples.filter(([e, n]) => !onPlazaRamp(e, n) && !(lot.id === "w133945881" && onCourtRamp(e, n))));
     let resid = samples.map((q) => q[2]);
     let where = fp[0];
-    if (A05_SLOPED_LOTS.has(lot.id) || A06_SLOPED_LOTS.has(lot.id) || A04_LOT_IDS.has(lot.id) || fp.some(([x, y]) => ptInPoly(x, y, A01_GUARD))) {
+    if (A05_SLOPED_LOTS.has(lot.id) || A06_SLOPED_LOTS.has(lot.id) || A04_LOT_IDS.has(lot.id) || A07_LOT_IDS.has(lot.id) || A08_LOT_IDS.has(lot.id) || fp.some(([x, y]) => ptInPoly(x, y, A01_GUARD))) {
       // A01 lots and the two WCRI drives have their own fitted surface: check they are smooth,
       // i.e. no 4 m step deviates from a straight line by more than 5 mm per metre of local curvature budget.
       let worstBump = 0;

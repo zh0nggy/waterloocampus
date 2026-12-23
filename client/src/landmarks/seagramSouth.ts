@@ -2,6 +2,8 @@ import * as THREE from "three";
 import type { Building, ParkingLot, Vec2, WorldData } from "@wc/shared";
 import type { PavementIndex } from "../pavement";
 import { Terrain } from "../terrain";
+import { A07_BUILDINGS } from "../a07Plans";
+import { A07_LOT_IDS, inA07 } from "../a07Site";
 import { buildA01Frontage, onA01Approach } from "./a01Frontages";
 import {
   addFlatCap,
@@ -148,8 +150,8 @@ export function buildSeagramSouthLandmarks(
 ): SeagramSouthResult {
   const group = new THREE.Group();
   group.name = "seagram-south-landmarks";
-  const handledIds = new Set<string>(SS_BLDG_IDS);
-  const handledParkingIds = new Set<string>(SS_PARKING_IDS);
+  const handledIds = new Set<string>([...SS_BLDG_IDS].filter(id => !A07_BUILDINGS.has(id)));
+  const handledParkingIds = new Set<string>([...SS_PARKING_IDS].filter(id => !A07_LOT_IDS.has(id)));
   const buckets = makeEastBuckets();
   const nearBuildings = world.buildings.filter((b) =>
     b.footprint.some(([e, n]) => e >= SS_MIN_E - 20 && e <= SS_MAX_E + 20 && n >= SS_MIN_N - 20 && n <= SS_MAX_N + 20),
@@ -330,10 +332,10 @@ export function buildSeagramSouthLandmarks(
     [665, -95], [720, -68], [775, -40], [830, -12], [885, 16],
     [820, 145], [842, 85], [864, 25],
   ];
-  buildRoadLampposts(lampSpots, buckets, world.paths, pavement, terrain, nearBuildings, SS_MIN_E, SS_MAX_E, SS_MIN_N, SS_MAX_N);
+  buildRoadLampposts(lampSpots.filter(p => !inA07(...p)), buckets, world.paths, pavement, terrain, nearBuildings, SS_MIN_E, SS_MAX_E, SS_MIN_N, SS_MAX_N);
 
   // Surveyed Street View trees
-  buildSurveyedTrees(SS_TREES, buckets, pavement, terrain, nearBuildings, ssLots, 74300);
+  buildSurveyedTrees(SS_TREES.filter(({ e, n }) => !inA07(e, n)), buckets, pavement, terrain, nearBuildings, ssLots, 74300);
 
   finalizeEastBuckets(buckets, group, "seagram-south", maxAnisotropy);
 
@@ -342,7 +344,7 @@ export function buildSeagramSouthLandmarks(
     SS_MIN_E, SS_MAX_E, SS_MIN_N, SS_MAX_N,
     1.25, 844561, world, nearBuildings, ssLots, pavement, terrain,
     (e, n) => {
-      if (onA01Approach(e, n)) return true;
+      if (onA01Approach(e, n) || inA07(e, n)) return true;
       // Skip UWP's already-grassed territory (E < 790 && N in [-105, 145])
       if (e < 795 && n > -105 && n < 145) return true;
       // Clear of Waterloo Park Baseball Diamonds 3 & 4

@@ -4,8 +4,8 @@ import type { GradeZone } from "./a05Grade";
 import { site, toSite } from "./a05Site";
 import { a02GradeZones, eased, levelStrip } from "./a02Grade";
 import { pointInRing } from "./pavement";
-import { residences } from "./a01Access";
-import { distSqToRing } from "./landmarks/eastShared";
+import { LESTER_RAMP, residences } from "./a01Access";
+import { distSqToRing, ensureCCW, offsetRing } from "./landmarks/eastShared";
 import { GARDEN_WALKS, millarZones } from "./a01Millar";
 
 // Finished ground around UW Place. The courts and lots keep their survey
@@ -46,26 +46,41 @@ export const A01_WALKS: { points: Vec2[]; half: number; run: number; ends?: [num
 ];
 
 /**
- * 181 Lester's parking stands about a metre above the Woolwich lot, six metres
- * away (2018 Street View shows a wall between them). Its edge keeps the level
- * found this far in, so the bank stays outside the lot.
+ * 181 Lester's rear lot is one level court: the bays, the aisle along the tower
+ * and the turn at the north end. It is cut into the slope, and the grass bank
+ * down to the Woolwich lot stays outside it.
  */
-const TERRACE: { from: Vec2; to: Vec2; depth: number } = { from: [805.15, 95.1], to: [849.84, 39.25], depth: 5.5 };
+export const LESTER_COURT: { lot: string; level: number; ring: Vec2[]; drive: { from: Vec2; to: Vec2; half: number } } = {
+  lot: "w1283507518",
+  level: 3.45,
+  ring: [
+    [797.24, 104.95], [849.84, 39.25], [859.6, 46.68], [855.29, 51.91], [859.68, 55.29], [852.08, 64.75], [848.62, 62.17],
+    [815.98, 103.18], [827.4, 113.07], [822.89, 118.7], [819.17, 122.33],
+  ],
+  // Even climb from Lester's west walk
+  drive: { from: [825.4, 115.55], to: [832.6, 121.35], half: 3.2 },
+};
+const LESTER_WALK: Vec2 = [833.75, 122.25];
 
-function terraceZone(terrain: Terrain): GradeZone {
-  const { from: [e0, n0], to, depth } = TERRACE;
+function lesterCourt(terrain: Terrain): GradeZone[] {
+  const { level, ring, drive: { from: [e0, n0], to, half } } = LESTER_COURT;
   const run = Math.hypot(to[0] - e0, to[1] - n0), u = (to[0] - e0) / run, v = (to[1] - n0) / run;
-  const at = (s: number, d: number): Vec2 => [e0 + u * s - v * d, n0 + v * s + u * d];
-  const count = Math.ceil(run / 2);
-  const inner = Array.from({ length: count + 1 }, (_, i): [number, number] => [run * i / count, terrain.heightAt(...at(run * i / count, depth))]);
-  return {
+  const at = (s: number, d: number) => toSite(e0 + u * s - v * d, n0 + v * s + u * d);
+  const { points, ...strip } = A01_WALKS.find(walk => walk.points.some(p => p[0] === LESTER_WALK[0] && p[1] === LESTER_WALK[1]))!;
+  const [x, z] = toSite(...LESTER_WALK);
+  const street = levelStrip(terrain, { ...strip, points: points.map(p => toSite(...p)) }).level(x, z, terrain.heightAt(...LESTER_WALK));
+  // The garage ramp behind the court's south end stays on its own grade, between its walls.
+  const [[e1, n1], [e2, n2]] = LESTER_RAMP, fall = Math.hypot(e2 - e1, n2 - n1), p = (e2 - e1) / fall, q = (n2 - n1) / fall;
+  const ramp = (s: number, d: number) => toSite(e1 + p * s - q * d, n1 + q * s + p * d);
+  return [
+    { ring: [ramp(0, -3.2), ramp(fall + 0.6, -3.2), ramp(fall + 0.6, 3.2), ramp(0, 3.2)], level: (_x, _z, ground) => ground },
     // Carry the level past the curb. Close to it, the bank would cut through the curb face.
-    ring: [at(0, -0.7), at(run, -0.7), at(run, depth), at(0, depth)].map(p => toSite(...p)),
-    level: (x, z) => {
+    { ring: offsetRing(ensureCCW(ring), 0.7).map(p => toSite(...p)), level: () => level },
+    { ring: [at(0, -half), at(run, -half), at(run, half), at(0, half)], level: (x, z) => {
       const [e, n] = site(x, z);
-      return eased(inner, (e - e0) * u + (n - n0) * v, 3);
-    },
-  };
+      return eased([[0.7, level], [run, street]], (e - e0) * u + (n - n0) * v, 1);
+    } },
+  ];
 }
 
 /** Distance to a line, and how far along it the closest point lies. */
@@ -133,7 +148,7 @@ function foldZones(terrain: Terrain): GradeZone[] {
 
 export function a01GradeZones(terrain: Terrain): GradeZone[] {
   return [
-    terraceZone(terrain),
+    ...lesterCourt(terrain),
     ...A01_CLIMBS.map(({ foot, top, left, right }): GradeZone => {
       const run = Math.hypot(top[0] - foot[0], top[1] - foot[1]), u = (top[0] - foot[0]) / run, v = (top[1] - foot[1]) / run;
       const at = (s: number, d: number) => toSite(foot[0] + u * s - v * d, foot[1] + v * s + u * d);
@@ -166,7 +181,7 @@ export function a01Holds(lots: ParkingLot[], buildings: Building[]): GradeZone[]
   }));
   const keep = (footprint: Vec2[], holds: number): GradeZone =>
     ({ ring: footprint.map(p => toSite(...p)), holds, level: (_x, _z, ground) => ground });
-  return [...lots.filter(l => beside(l.footprint)).map(l => keep(l.footprint, 3)),
+  return [...lots.filter(l => l.id !== LESTER_COURT.lot && beside(l.footprint)).map(l => keep(l.footprint, 3)),
     ...buildings.filter(b => beside(b.footprint)).map(b => keep(b.footprint, 1)),
     ...Object.values(residences).map(r => [r.point(-3, 0), r.point(3, 0), r.point(3, r.landing), r.point(-3, r.landing)])
       .filter(beside).map(ring => keep(ring, 1))];
