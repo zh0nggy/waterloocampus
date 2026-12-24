@@ -243,6 +243,11 @@ export function clipWorldToBounds(world: WorldData, bounds: MapBounds): WorldDat
     parking.push({ ...lot, footprint: clipped, holes: holes.length ? holes : undefined });
   }
 
+  const parkingLanes: Vec2[][] = [];
+  for (const lane of world.parkingLanes ?? []) {
+    for (const pts of clipPolylineToBounds(lane, bounds)) parkingLanes.push(pts);
+  }
+
   const entrances = (world.entrances ?? []).filter(
     (e) => e.pos[0] >= bounds.minE && e.pos[0] <= bounds.maxE && e.pos[1] >= bounds.minN && e.pos[1] <= bounds.maxN,
   );
@@ -274,6 +279,7 @@ export function clipWorldToBounds(world: WorldData, bounds: MapBounds): WorldDat
     buildings,
     paths,
     parking,
+    parkingLanes: parkingLanes.length ? parkingLanes : undefined,
     entrances,
     water,
     waterways,

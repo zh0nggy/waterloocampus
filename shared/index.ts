@@ -95,6 +95,8 @@ export interface ParkingLot {
   holes?: Vec2[][];
   /** The outline already meets its drives and walks. Keep it exactly as given. */
   surveyed?: boolean;
+  /** True when the outline widens a street carriageway rather than forming a parking lot. */
+  road?: boolean;
 }
 
 export interface Entrance {
@@ -158,6 +160,8 @@ export interface WorldData {
   buildings: Building[];
   paths: Path[];
   parking?: ParkingLot[];
+  /** Interior parking-lot lanes preserved for map rendering when site modules omit 3D aisles. */
+  parkingLanes?: Vec2[][];
   entrances?: Entrance[];
   water?: WaterBody[];
   waterways?: Waterway[];

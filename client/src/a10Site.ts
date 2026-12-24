@@ -269,7 +269,7 @@ export function withA10Access(source: WorldData): WorldData {
   buildings.push({ id: "a10-dome", footprint: DOME_RING, height: DOME.height } as Building, { id: "a10-field-house", footprint: FIELD_HOUSE, height: 4.6 } as Building);
 
   const parking: ParkingLot[] = (world.parking ?? []).filter(l => !A10_LOT_IDS.has(l.id) && l.id !== "w709513125");
-  for (const [id, footprint] of Object.entries(LOTS)) parking.push({ ...(world.parking ?? []).find(l => l.id === id), id, footprint, holes: undefined, surveyed: true } as ParkingLot);
+  for (const [id, footprint] of Object.entries(LOTS)) parking.push({ ...(world.parking ?? []).find(l => l.id === id), id, footprint, holes: undefined, surveyed: true, ...(A10_ROAD_LOTS.has(id) ? { road: true } : {}) } as ParkingLot);
   // A ditch beside the tracks that neither the satellite view nor the Hanzpo map shows as open water
   const waterways = world.waterways?.filter(({ points }) => !near(points[0], [747, -202], 1.5) && !near(points[0], [768, -225], 1.5));
   return { ...world, buildings, parking, waterways, paths: [...paths.map(p => p.kind === "sidewalk" ? joinSidewalk(p, joins) : p), ...extra] };

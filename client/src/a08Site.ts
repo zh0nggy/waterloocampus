@@ -207,7 +207,7 @@ export function withA08Access(source: WorldData): WorldData {
     return [p.kind === "sidewalk" ? joinSidewalk(p, joins) : p];
   });
   const lots = (world.parking ?? []).filter(l => !A08_LOT_IDS.has(l.id));
-  for (const [id, footprint] of Object.entries(A08_LOTS)) lots.push({ ...(world.parking ?? []).find(l => l.id === id), id, footprint, holes: HOLES[id]?.map(ring => ring.map(p => site(...p))), surveyed: true });
+  for (const [id, footprint] of Object.entries(A08_LOTS)) lots.push({ ...(world.parking ?? []).find(l => l.id === id), id, footprint, holes: HOLES[id]?.map(ring => ring.map(p => site(...p))), surveyed: true, ...(A08_ROAD_LOTS.has(id) ? { road: true } : {}) });
   return { ...world, buildings, paths: [...paths, ...extra], parking: lots };
 }
 

@@ -276,7 +276,7 @@ export function withA12Access(world: WorldData): WorldData {
   const joined = [...paths, ...street, ...routes, bridge].map(p => p.kind === "sidewalk" || p.kind === "footway" && !p.bridge ? joinSidewalk(p, joins) : p);
 
   const parking: ParkingLot[] = (world.parking ?? []).filter(l => !A12_LOT_IDS.has(l.id) && !JOINED.has(l.id));
-  for (const [id, footprint] of Object.entries(A12_LOTS)) parking.push({ ...(world.parking ?? []).find(l => l.id === id), id, footprint, holes: BEDS[id]?.map(b => [...ccw(b.ring)].reverse()), surveyed: true } as ParkingLot);
+  for (const [id, footprint] of Object.entries(A12_LOTS)) parking.push({ ...(world.parking ?? []).find(l => l.id === id), id, footprint, holes: BEDS[id]?.map(b => [...ccw(b.ring)].reverse()), surveyed: true, ...(A12_ROAD_LOTS.has(id) ? { road: true } : {}) } as ParkingLot);
 
   const known = new Map(world.buildings.map(b => [b.id, b])), first = known.get("w156065044");
   const buildings = world.buildings.filter(b => !(b.id in A12_PLANS));

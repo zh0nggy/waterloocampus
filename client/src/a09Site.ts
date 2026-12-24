@@ -287,7 +287,7 @@ export function withA09Access(source: WorldData): WorldData {
     return b;
   });
   const parking: ParkingLot[] = (world.parking ?? []).filter(l => !A09_LOT_IDS.has(l.id) && l.id !== REMOVED_LOT);
-  for (const [id, { ring, holes }] of Object.entries(LOTS)) parking.push({ ...(world.parking ?? []).find(l => l.id === id), id, footprint: placed(ring), holes: holes?.map(placed), surveyed: true } as ParkingLot);
+  for (const [id, { ring, holes }] of Object.entries(LOTS)) parking.push({ ...(world.parking ?? []).find(l => l.id === id), id, footprint: placed(ring), holes: holes?.map(placed), surveyed: true, ...(A09_ROAD_LOTS.has(id) ? { road: true } : {}) } as ParkingLot);
   return { ...world, buildings, parking, paths: stitched([...paths, ...extra].map(p => p.kind === "sidewalk" ? joinSidewalk(p, joins) : p), new Set(source.paths)) };
 }
 /** The residence: its podium, and the two slabs above it as [left, back, right, front]. */

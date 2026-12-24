@@ -3,22 +3,25 @@ import type { MapBounds } from "./bounds";
 import type { FootprintCollider } from "./collision";
 import { destinations, type Stop, type Waypoint } from "./walkways";
 
-// Muted, label-free map style.
+// Muted, label-free map style matching docs/campus_verification_areas.png.
 const COLORS = {
   outOfBounds: "#728a5f",
   borderStroke: "rgba(30, 34, 54, 0.45)",
   grass: "#8db368",
   water: "#7eb8db",
   waterEdge: "#5c98bd",
+  parking: "#b8b5ad",
+  parkingEdge: "#9a968c",
   roadEdge: "#c8bea6",
   road: "#f7f1e3",
-  footway: "#ece3cd",
+  service: "#efe7d4",
+  footway: "#e5decb",
   railCasing: "rgba(247, 241, 227, 0.72)",
-  rail: "#666e7a",
-  railTies: "#505864",
+  rail: "#3a404a",
+  railTies: "#2d333c",
   buildingShadow: "rgba(70, 60, 40, 0.22)",
-  building: "#e7dfcc",
-  buildingEdge: "#9d968a",
+  building: "#ebe4d4",
+  buildingEdge: "#8a8478",
   arrowFill: "#fffaf2",
   arrowEdge: "#b8860b",
   cone: "rgba(255, 250, 240, 0.32)",
@@ -54,9 +57,12 @@ export class CampusMap {
   private waterPaths: Path2D[];
   private riverPath: Path2D;
   private streamPath: Path2D;
+  private parkingPaths: { outer: Path2D; holes?: Path2D; full: Path2D }[];
   private railPath: Path2D;
   private buildingPaths: Path2D;
+  private arterialPath: Path2D;
   private roadPath: Path2D;
+  private servicePath: Path2D;
   private footwayPath: Path2D;
 
   private miniCtx: CanvasRenderingContext2D;
@@ -104,6 +110,21 @@ export class CampusMap {
     for (const r of world.railways ?? []) {
       r.points.forEach(([x, y], i) => (i ? this.railPath.lineTo(x, y) : this.railPath.moveTo(x, y)));
     }
+    this.parkingPaths = (world.parking ?? [])
+      .filter((lot) => !lot.road && lot.footprint.length >= 3)
+      .map((lot) => {
+        const outer = new Path2D();
+        traceRing(outer, lot.footprint);
+        if (!lot.holes?.length) return { outer, full: outer };
+        const holes = new Path2D();
+        const full = new Path2D();
+        traceRing(full, lot.footprint);
+        for (const h of lot.holes) {
+          traceRing(holes, h);
+          traceRing(full, h);
+        }
+        return { outer, holes, full };
+      });
     this.buildingPaths = new Path2D();
     for (const b of world.buildings) {
       traceRing(this.buildingPaths, b.footprint);
@@ -114,12 +135,20 @@ export class CampusMap {
         }
       }
     }
+    this.arterialPath = new Path2D();
     this.roadPath = new Path2D();
+    this.servicePath = new Path2D();
     this.footwayPath = new Path2D();
     for (const p of world.paths) {
-      const isRoad = p.kind === "arterial" || p.kind === "road" || p.kind === "service";
-      const path = isRoad ? this.roadPath : this.footwayPath;
+      const path =
+        p.kind === "arterial" ? this.arterialPath
+        : p.kind === "road" ? this.roadPath
+        : p.kind === "service" ? this.servicePath
+        : this.footwayPath;
       p.points.forEach(([x, y], i) => (i ? path.lineTo(x, y) : path.moveTo(x, y)));
+    }
+    for (const lane of world.parkingLanes ?? []) {
+      lane.forEach(([x, y], i) => (i ? this.servicePath.lineTo(x, y) : this.servicePath.moveTo(x, y)));
     }
 
     this.bake = this.bakeCampus();
@@ -179,7 +208,7 @@ export class CampusMap {
 
   // ---------- drawing ----------
 
-  /** Draw water, roads, paths, railways and buildings in metre coordinates. px = s*x + tx, py = -s*y + ty. */
+  /** Draw water, parking lots, roads, paths, railways and buildings in metre coordinates. px = s*x + tx, py = -s*y + ty. */
   private paint(g: CanvasRenderingContext2D, s: number, tx: number, ty: number): void {
     g.setTransform(s, 0, 0, -s, tx, ty);
     g.lineCap = g.lineJoin = "round";
@@ -205,15 +234,52 @@ export class CampusMap {
     g.lineWidth = streamW;
     g.stroke(this.streamPath);
 
-    g.strokeStyle = COLORS.roadEdge;
-    g.lineWidth = minPx(2.5, 8.5);
-    g.stroke(this.roadPath);
-    g.strokeStyle = COLORS.road;
-    g.lineWidth = minPx(1.5, 6.5);
-    g.stroke(this.roadPath);
+    // Parking lots above water and below roads & footways (border pass then interior fill pass,
+    // so adjoining/overlapping yard pieces merge seamlessly without internal seams).
+    const lotPad = minPx(0.65, 0.75);
+    g.strokeStyle = COLORS.parkingEdge;
+    g.lineWidth = lotPad * 2;
+    for (const lp of this.parkingPaths) {
+      g.stroke(lp.outer);
+      if (lp.holes) {
+        g.save();
+        g.clip(lp.outer);
+        g.stroke(lp.holes);
+        g.restore();
+      }
+    }
+    g.fillStyle = COLORS.parking;
+    for (const lp of this.parkingPaths) {
+      if (lp.holes) {
+        g.save();
+        g.clip(lp.outer);
+        g.fill(lp.full, "evenodd");
+        g.restore();
+      } else {
+        g.fill(lp.outer);
+      }
+    }
+
+    // Walkways beneath vehicular lanes; service drives & parking aisles crisp and narrow over asphalt.
     g.strokeStyle = COLORS.footway;
-    g.lineWidth = minPx(1, 2.4);
+    g.lineWidth = minPx(0.85, 1.8);
     g.stroke(this.footwayPath);
+
+    g.strokeStyle = COLORS.service;
+    g.lineWidth = minPx(1.25, 2.8);
+    g.stroke(this.servicePath);
+
+    // Street hierarchy (arterial > road): casing pass first so intersections merge seamlessly.
+    g.strokeStyle = COLORS.roadEdge;
+    g.lineWidth = minPx(2.3, 7.2);
+    g.stroke(this.roadPath);
+    g.lineWidth = minPx(3.0, 9.4);
+    g.stroke(this.arterialPath);
+    g.strokeStyle = COLORS.road;
+    g.lineWidth = minPx(1.5, 5.4);
+    g.stroke(this.roadPath);
+    g.lineWidth = minPx(2.0, 7.4);
+    g.stroke(this.arterialPath);
 
     // Train & ION LRT tracks above water bridges and at-grade road crossings, below buildings.
     g.strokeStyle = COLORS.railCasing;

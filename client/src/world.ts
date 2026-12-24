@@ -109,6 +109,154 @@ function withMappedPathFixes(world: WorldData): WorldData {
   return { ...world, paths: beside.map(p => p.kind === "crossing" && p.points[0]?.[0] === 403.55 && p.points[0][1] === 26.88 ? { ...p, points: [...p.points, [412.9, 23.12]] } : p) };
 }
 
+/** Preserve original OSM parking-lot aisles removed by A01-A12 3D paving so the map still shows lot lanes. */
+function restoreMapParkingLanes(rawPaths: Path[], world: WorldData): Vec2[][] {
+  const ringBox = (ring: Vec2[]) => {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const [x, y] of ring) {
+      if (x < x0) x0 = x;
+      if (x > x1) x1 = x;
+      if (y < y0) y0 = y;
+      if (y > y1) y1 = y;
+    }
+    return { x0, y0, x1, y1 };
+  };
+  const lots = (world.parking ?? [])
+    .filter((l) => !l.road && l.footprint.length >= 3)
+    .map((lot) => ({ lot, ...ringBox(lot.footprint) }));
+  const blds = world.buildings
+    .filter((b) => b.footprint.length >= 3)
+    .map((b) => ({ b, ...ringBox(b.footprint) }));
+
+  const inAnyLot = (x: number, y: number): boolean => {
+    for (const l of lots) {
+      if (x < l.x0 || x > l.x1 || y < l.y0 || y > l.y1) continue;
+      if (pointInRing(x, y, l.lot.footprint) && !(l.lot.holes?.some((h) => pointInRing(x, y, h)))) return true;
+    }
+    return false;
+  };
+  const nearAnyLot = (x: number, y: number, maxDist: number): boolean => {
+    for (const l of lots) {
+      if (x < l.x0 - maxDist || x > l.x1 + maxDist || y < l.y0 - maxDist || y > l.y1 + maxDist) continue;
+      if (pointInRing(x, y, l.lot.footprint) && !(l.lot.holes?.some((h) => pointInRing(x, y, h)))) return true;
+      if (distToRing(x, y, l.lot.footprint) <= maxDist) return true;
+    }
+    return false;
+  };
+  const inAnyBuilding = (x: number, y: number): boolean => {
+    for (const { b, x0, y0, x1, y1 } of blds) {
+      if (x < x0 || x > x1 || y < y0 || y > y1) continue;
+      if (pointInRing(x, y, b.footprint) && !(b.holes?.some((h) => pointInRing(x, y, h)))) return true;
+    }
+    return false;
+  };
+
+  const segDist = (px: number, py: number, ax: number, ay: number, bx: number, by: number): number => {
+    const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
+    const t = l2 > 1e-9 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / l2)) : 0;
+    return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+  };
+
+  interface CurSeg { ax: number; ay: number; bx: number; by: number; ux: number; uy: number; x0: number; y0: number; x1: number; y1: number; isService: boolean }
+  const curSegs: CurSeg[] = [];
+  const pathSig = (pts: Vec2[]) =>
+    `${pts.length}|${pts[0][0].toFixed(1)},${pts[0][1].toFixed(1)}|${pts[pts.length - 1][0].toFixed(1)},${pts[pts.length - 1][1].toFixed(1)}`;
+  const curServiceSigs = new Set<string>();
+  for (const p of world.paths) {
+    if (p.kind !== "service" && p.kind !== "road" && p.kind !== "arterial") continue;
+    if (p.points.length < 2) continue;
+    const isService = p.kind === "service";
+    if (isService) curServiceSigs.add(pathSig(p.points));
+    for (let i = 0; i < p.points.length - 1; i++) {
+      const [ax, ay] = p.points[i], [bx, by] = p.points[i + 1];
+      const dx = bx - ax, dy = by - ay, len = Math.hypot(dx, dy);
+      if (len < 1e-3) continue;
+      curSegs.push({
+        ax, ay, bx, by, ux: dx / len, uy: dy / len,
+        x0: Math.min(ax, bx), y0: Math.min(ay, by), x1: Math.max(ax, bx), y1: Math.max(ay, by),
+        isService,
+      });
+    }
+  }
+
+  const restored: Vec2[][] = [];
+  for (const p of rawPaths) {
+    if (p.kind !== "service" || p.points.length < 2) continue;
+    if (curServiceSigs.has(pathSig(p.points))) continue;
+    const pts = p.points;
+    let entersLot = false;
+    for (let i = 0; i < pts.length; i++) {
+      if (inAnyLot(pts[i][0], pts[i][1])) { entersLot = true; break; }
+      if (i > 0 && inAnyLot((pts[i - 1][0] + pts[i][0]) * 0.5, (pts[i - 1][1] + pts[i][1]) * 0.5)) { entersLot = true; break; }
+    }
+    if (!entersLot) continue;
+
+    let run: Vec2[] = [];
+    const flush = () => {
+      if (run.length >= 2) restored.push(run);
+      run = [];
+    };
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [ax, ay] = pts[i], [bx, by] = pts[i + 1];
+      const dx = bx - ax, dy = by - ay, len = Math.hypot(dx, dy);
+      if (len < 0.2) continue;
+      const ux = dx / len, uy = dy / len;
+      const steps = Math.max(1, Math.ceil(len / 2));
+      for (let k = 0; k < steps; k++) {
+        const t0 = k / steps, t1 = (k + 1) / steps;
+        const p0: Vec2 = [ax + dx * t0, ay + dy * t0];
+        const p1: Vec2 = [ax + dx * t1, ay + dy * t1];
+        const mx = (p0[0] + p1[0]) * 0.5, my = (p0[1] + p1[1]) * 0.5;
+        if (!inAnyLot(mx, my)) {
+          // Bridge short lot-mouth segments directly into an adjacent street when no replacement drive exists nearby.
+          let nearRoad = false, nearSvc = false;
+          for (const s of curSegs) {
+            if (!s.isService) {
+              if (!nearRoad && mx >= s.x0 - 8.5 && mx <= s.x1 + 8.5 && my >= s.y0 - 8.5 && my <= s.y1 + 8.5 && segDist(mx, my, s.ax, s.ay, s.bx, s.by) < 8) {
+                nearRoad = true;
+              }
+            } else if (mx >= s.x0 - 15 && mx <= s.x1 + 15 && my >= s.y0 - 15 && my <= s.y1 + 15 && segDist(mx, my, s.ax, s.ay, s.bx, s.by) < 15) {
+              nearSvc = true;
+              break;
+            }
+          }
+          if (!nearRoad || nearSvc || !nearAnyLot(mx, my, 6)) {
+            flush();
+            continue;
+          }
+        }
+        if (inAnyBuilding(mx, my)) {
+          flush();
+          continue;
+        }
+        // Skip only near-parallel duplicates so perpendicular T-junctions connect cleanly to existing drives.
+        let dup = false;
+        for (const s of curSegs) {
+          if (mx < s.x0 - 5 || mx > s.x1 + 5 || my < s.y0 - 5 || my > s.y1 + 5) continue;
+          if (Math.abs(ux * s.ux + uy * s.uy) > 0.75 && segDist(mx, my, s.ax, s.ay, s.bx, s.by) < 4.5) {
+            dup = true;
+            break;
+          }
+        }
+        if (dup) {
+          flush();
+          continue;
+        }
+        if (run.length === 0) run.push(p0, p1);
+        else run.push(p1);
+      }
+    }
+    flush();
+  }
+  return restored;
+}
+
+function finalizeWorld(data: WorldData): WorldData {
+  const world = withA12Access(withA11Access(withA10Access(withA09Access(withA08Access(withA07Access(
+    withA04Access(withA06Access(withA05Access(withA03Access(withA02Access(withA01Access(withMappedPathFixes(data)))))))))))));
+  return { ...world, parkingLanes: restoreMapParkingLanes(data.paths, world) };
+}
+
 export async function loadWorld(
   url: string,
   onProgress?: (loaded: number, total: number) => void,
@@ -118,7 +266,7 @@ export async function loadWorld(
   if (!onProgress || !res.body) {
     const data = (await res.json()) as WorldData;
     onProgress?.(1, 1);
-    return withA12Access(withA11Access(withA10Access(withA09Access(withA08Access(withA07Access(withA04Access(withA06Access(withA05Access(withA03Access(withA02Access(withA01Access(withMappedPathFixes(data)))))))))))));
+    return finalizeWorld(data);
   }
   const totalHeader = Number(res.headers.get("content-length") ?? 0);
   const reader = res.body.getReader();
@@ -138,7 +286,7 @@ export async function loadWorld(
     offset += c.byteLength;
   }
   const text = new TextDecoder().decode(merged);
-  return withA12Access(withA11Access(withA10Access(withA09Access(withA08Access(withA07Access(withA04Access(withA06Access(withA05Access(withA03Access(withA02Access(withA01Access(withMappedPathFixes(JSON.parse(text) as WorldData)))))))))))));
+  return finalizeWorld(JSON.parse(text) as WorldData);
 }
 
 /** Deterministic hash in [0, 1). */
