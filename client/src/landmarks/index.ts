@@ -8,6 +8,10 @@ import { buildColumbiaNorthLandmarks } from "./columbiaNorth";
 import { buildA04Landmarks } from "./a04Columbia";
 import { buildA07Landmarks } from "./a07Lester";
 import { buildA08Landmarks } from "./a08Batavia";
+import { buildA09Landmarks } from "./a09Seagram";
+import { buildA10Landmarks } from "./a10Seagram";
+import { buildA11Landmarks } from "./a11Westmount";
+import { buildA12Landmarks } from "./a12Park";
 import { buildEastCampusLandmarks } from "./eastCampus";
 import { buildEngineeringLandmarks } from "./engineering";
 import { buildLesterColumbiaLandmarks } from "./lesterColumbia";
@@ -86,6 +90,10 @@ function createLandmarkPipeline(
     { weightMs: 230, run: () => merge(buildA04Landmarks(world, unclaimedParking(), pavement, terrain, maxAnisotropy), "columbia") },
     { weightMs: 300, run: () => merge(buildA07Landmarks(world, unclaimedParking(), pavement, terrain, maxAnisotropy), "albert") },
     { weightMs: 250, run: () => merge(buildA08Landmarks(world, unclaimedParking(), pavement, terrain, maxAnisotropy), "batavia") },
+    { weightMs: 260, run: () => merge(buildA09Landmarks(world, unclaimedParking(), pavement, terrain, maxAnisotropy), "seagramLots") },
+    { weightMs: 250, run: () => merge(buildA10Landmarks(world, unclaimedParking(), pavement, terrain, maxAnisotropy), "seagramPark") },
+    { weightMs: 200, run: () => merge(buildA11Landmarks(world, unclaimedParking(), pavement, terrain, maxAnisotropy), "westmountBauer") },
+    { weightMs: 320, run: () => merge(buildA12Landmarks(world, unclaimedParking(), pavement, terrain, maxAnisotropy), "parkBauer") },
     { weightMs: 260, run: () => merge(buildEastCampusLandmarks(world, unclaimedParking(), pavement, terrain, maxAnisotropy), "eastCampus") },
     {
       weightMs: 310,
@@ -135,6 +143,10 @@ function createLandmarkPipeline(
       ...(obstaclesByKey.columbia ?? []),
       ...(obstaclesByKey.albert ?? []),
       ...(obstaclesByKey.batavia ?? []),
+      ...(obstaclesByKey.seagramLots ?? []),
+      ...(obstaclesByKey.seagramPark ?? []),
+      ...(obstaclesByKey.westmountBauer ?? []),
+      ...(obstaclesByKey.parkBauer ?? []),
       ...(obstaclesByKey.eastCampus ?? []),
       ...(obstaclesByKey.phillip ?? []),
     ],

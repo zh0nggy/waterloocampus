@@ -955,7 +955,7 @@ export function buildRingRoadCoreSE(
     }, buckets, terrain, { height: 8.6, neighborVols: extFor(cphEast) });
   }
 
-  // Note: University Ave W Pedestrian Overpass (w1028284843) is already modeled in waterlooParkSouth.ts
+  // Note: University Ave W Pedestrian Overpass (w1028284843) is already modeled in a09Residence.ts
   // (skipped here to prevent duplicate overpass rendering or piers on University Ave W).
 
   void addPitchedRoof;

@@ -4,6 +4,10 @@ import { a06LotLevels, A06_SLOPED_LOTS } from "./a06Site";
 import { A04_LOT_IDS } from "./a04Site";
 import { A07_LOT_IDS } from "./a07Site";
 import { A08_LOT_IDS } from "./a08Site";
+import { A09_LOT_IDS, A09_POLY, A09_ROAD_LOTS } from "./a09Site";
+import { A10_LOT_IDS, type SeagramStop } from "./a10Site";
+import { A11_LOT_IDS, A11_RING } from "./a11Site";
+import { A12_LOT_IDS, A12_RING } from "./a12Site";
 import type { GradeZone } from "./a05Grade";
 import { A05_LOT_LEVELS, A05_SLOPED_LOTS, a05LotLevel, a05PadLevel, LESTER_LOTS, type SiteSteps, site, toSite } from "./a05Site";
 import { campusDoors } from "./a03Access";
@@ -110,6 +114,8 @@ export const A07_POLY: Vec2[] = [[554.93, 581.12], [829.48, 721.26], [969.21, 76
 
 // Lester to the Northdale campus and Hickory to Columbia, as far as the edges of the map.
 export const A08_POLY: Vec2[] = [[432.51, 806.86], [625.65, 902.31], [969.4, 902.31], [969.4, 760.85], [829.48, 721.26], [554.93, 581.12]];
+/** Seagram to the light rail. The south-west side runs beyond the tracks to keep it convex. */
+export const A10_POLY: Vec2[] = [[653, -153], [668, -128.8], [898, 57], [969.4, 109], [969.4, -469], [941.2, -470], [652, -166]];
 
 interface PolyBox { minX: number; maxX: number; minY: number; maxY: number }
 function makePolyBox(ring: Vec2[]): PolyBox {
@@ -130,6 +136,10 @@ const A05_BOX = makePolyBox(A05_POLY);
 const A06_BOX = makePolyBox(A06_POLY);
 const A07_BOX = makePolyBox(A07_POLY);
 const A08_BOX = makePolyBox(A08_POLY);
+const A09_BOX = makePolyBox(A09_POLY);
+const A10_BOX = makePolyBox(A10_POLY);
+const A11_BOX = makePolyBox(A11_RING);
+const A12_BOX = makePolyBox(A12_RING);
 
 function inRingBox(e: number, n: number, ring: Vec2[], box: PolyBox): boolean {
   return e >= box.minX && e <= box.maxX && n >= box.minY && n <= box.maxY && pointInRing(e, n, ring);
@@ -153,7 +163,11 @@ function inPhillipGrade(e: number, n: number): boolean {
     withinRingBox(e, n, A06_POLY, A06_BOX, 12, 144) ||
     withinRingBox(e, n, A04_POLY, A04_BOX, 12, 144) ||
     withinRingBox(e, n, A07_POLY, A07_BOX, 12, 144) ||
-    withinRingBox(e, n, A08_POLY, A08_BOX, 12, 144);
+    withinRingBox(e, n, A08_POLY, A08_BOX, 12, 144) ||
+    withinRingBox(e, n, A09_POLY, A09_BOX, 12, 144) ||
+    withinRingBox(e, n, A10_POLY, A10_BOX, 12, 144) ||
+    withinRingBox(e, n, A11_RING, A11_BOX, 12, 144) ||
+    withinRingBox(e, n, A12_RING, A12_BOX, 12, 144);
 }
 
 function inDistrictGrade(e: number, n: number): boolean {
@@ -273,6 +287,7 @@ export class Terrain {
   e5Stair?: E5Stair;
   a05Steps?: SiteSteps;
   island?: IslandAccess;
+  seagramStop?: SeagramStop;
   millar?: MillarLevels;
   private tracks: Railway[] = [];
   get railways(): Railway[] { return this.tracks; }
@@ -998,6 +1013,8 @@ export class Terrain {
     // 2. Carve a 100% FLAT HORIZONTAL cut-and-fill pad for EVERY parking lot (caving cleanly into uphill ground).
     // Cluster nearby/touching lots (within 7.0 m) via Union-Find so adjacent lots share ONE exact flat elevation
     // and never fight over shared 3 m terrain vertices.
+    // Seagram Lots' streets take their level from the road and rail rules
+    lots = lots.filter(({ id }) => !A09_ROAD_LOTS.has(id));
     const nLots = lots.length;
     const lotBoxes = lots.map((lot) => {
       let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
@@ -1024,7 +1041,7 @@ export class Terrain {
       return ring.some(([x, y]) => pointInRing(x, y, A01_GUARD));
     });
     // The WCRI drives and the lots between Phillip and Lester climb with the hill the same way.
-    const climbs = (id: string) => A05_SLOPED_LOTS.has(id) || A06_SLOPED_LOTS.has(id) || A04_LOT_IDS.has(id) || A07_LOT_IDS.has(id) || A08_LOT_IDS.has(id);
+    const climbs = (id: string) => A05_SLOPED_LOTS.has(id) || A06_SLOPED_LOTS.has(id) || A04_LOT_IDS.has(id) || A07_LOT_IDS.has(id) || A08_LOT_IDS.has(id) || A09_LOT_IDS.has(id) || A10_LOT_IDS.has(id) || A11_LOT_IDS.has(id) || A12_LOT_IDS.has(id);
     const sloped = lots.map((lot, i) => lotInA01[i] || climbs(lot.id));
     const levels = { ...A05_LOT_LEVELS, ...a06LotLevels(this.parkingLift) };
     const ownLevel = (id: string) => id in levels || climbs(id);
@@ -2279,6 +2296,12 @@ export class Terrain {
     return waterInfo;
   }
 
+  /** Let people walk over a footbridge whose deck is drawn with the park around it. */
+  addDeck(a: Vec2, b: Vec2, halfW: number, y0: number, y1: number): void {
+    const dx = b[0] - a[0], dy = b[1] - a[1];
+    this.roadBridges.push({ ax: a[0], ay: a[1], bx: b[0], by: b[1], dx, dy, invL2: 1 / (dx * dx + dy * dy), halfW, yOffset: 0, y0, y1 });
+  }
+
   /** True if `(east, north)` lies inside the open middle channel span underneath a `bridge: true` road. */
   isUnderRoadBridge(east: number, north: number): boolean {
     for (let i = 0; i < this.roadBridges.length; i++) {
@@ -3462,7 +3485,7 @@ export class Terrain {
         if (deckY > y) y = deckY;
       }
     }
-    const step = this.e5Stair?.height(east, north) ?? this.island?.height(east, north) ??
+    const step = this.e5Stair?.height(east, north) ?? this.island?.height(east, north) ?? this.seagramStop?.height(east, north) ??
       this.a05Steps?.height(east, north) ?? this.millar?.height(east, north);
     return step === undefined ? y : Math.max(y, step);
   }

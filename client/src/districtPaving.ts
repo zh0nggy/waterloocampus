@@ -5,7 +5,11 @@ import { A06_JOINED_LOTS, PUMP_RING, PUMP_SLAB, STATION_LOT, STATION_PAVING } fr
 import { A04_LOT_IDS } from "./a04Site";
 import { A07_LOT_IDS } from "./a07Site";
 import { A08_LOT_IDS, A08_ROAD_LOTS } from "./a08Site";
-import { A01_GUARD, A02_POLY, A03_POLY, A04_POLY, A05_POLY, A06_POLY, A07_POLY, A08_POLY } from "./terrain";
+import { A09_LOT_IDS, A09_PIECES, A09_ROAD_LOTS } from "./a09Site";
+import { A10_LOT_IDS, A10_ROAD_LOTS } from "./a10Site";
+import { A11_LOT_IDS, A11_RING } from "./a11Site";
+import { A12_LOT_IDS, A12_RING, A12_ROAD_LOTS } from "./a12Site";
+import { A01_GUARD, A02_POLY, A03_POLY, A04_POLY, A05_POLY, A06_POLY, A07_POLY, A08_POLY, A10_POLY } from "./terrain";
 
 // Boolean operations use integer coordinates. The same rounded vertices go to
 // both sides of each joint, including the opening through a raised curb.
@@ -75,6 +79,8 @@ const inA04 = (a: Vec2, b: Vec2) => intersects(A04_POLY, eastMargin, ...a, ...b)
 // Two convex halves of A08, split at the bend of Hickory.
 const [, , , , bend] = A08_POLY, northOfBend: Vec2 = [bend[0], A08_POLY[1][1]];
 const a08Halves = [[A08_POLY[0], A08_POLY[1], northOfBend, bend, A08_POLY[5]], [northOfBend, A08_POLY[2], A08_POLY[3], bend]];
+const inSeagram = (a: Vec2, b: Vec2) => intersects(A10_POLY, 8, ...a, ...b);
+const inA09 = (a: Vec2, b: Vec2) => A09_PIECES.some(piece => intersects(piece, 8, ...a, ...b));
 /** Everything from Lester to the east edge of the map, on both sides of Hickory. */
 const inAlbert = (a: Vec2, b: Vec2) => intersects(A07_POLY, eastMargin, ...a, ...b) || a08Halves.some(half => intersects(half, eastMargin, ...a, ...b));
 
@@ -95,7 +101,7 @@ function inA05(buffer: number, x: number, y: number, u: number, v: number): bool
 // endpoints outside, stopping on the original miter at the next map node.
 export function inDistrict([x, y]: Vec2, [u, v]: Vec2 = [x, y]): boolean {
   return intersects(A01_GUARD, 12, x, y, u, v) || intersects(A02_POLY, 8, x, y, u, v) ||
-    intersects(A03_POLY, eastMargin, x, y, u, v) || inA05(eastMargin, x, y, u, v) || inA06([x,y], [u,v]) || inA04([x, y], [u, v]) || inAlbert([x, y], [u, v]) ||
+    intersects(A03_POLY, eastMargin, x, y, u, v) || inA05(eastMargin, x, y, u, v) || inA06([x,y], [u,v]) || inA04([x, y], [u, v]) || inAlbert([x, y], [u, v]) || inA09([x, y], [u, v]) || inSeagram([x, y], [u, v]) || intersects(A11_RING, eastMargin, x, y, u, v) || intersects(A12_RING, eastMargin, x, y, u, v) ||
     intersects(stationBounds, 0, x, y, u, v);
 }
 
@@ -177,8 +183,9 @@ export class DistrictPaving {
       if (!districtLot(lot)) continue;
       const rings = [contour(lot.footprint), ...(lot.holes ?? []).map(h => contour(h, true))];
       if (lot.id === STATION_LOT) this.roads.set(STATION_PAVING, rings);
-      else if (A08_ROAD_LOTS.has(lot.id)) this.roads.set(0x54585f, [...this.roads.get(0x54585f) ?? [], ...rings]);
-      else (A06_JOINED_LOTS.has(lot.id) || A04_LOT_IDS.has(lot.id) || A07_LOT_IDS.has(lot.id) || A08_LOT_IDS.has(lot.id) ? this.driveLots : this.lots).push(...rings);
+      else if (A09_ROAD_LOTS.has(lot.id)) { const tone = A09_ROAD_LOTS.get(lot.id)!; this.roads.set(tone, [...this.roads.get(tone) ?? [], ...rings]); }
+      else if (A08_ROAD_LOTS.has(lot.id) || A10_ROAD_LOTS.has(lot.id) || A12_ROAD_LOTS.has(lot.id)) this.roads.set(0x54585f, [...this.roads.get(0x54585f) ?? [], ...rings]);
+      else (A06_JOINED_LOTS.has(lot.id) || A04_LOT_IDS.has(lot.id) || A07_LOT_IDS.has(lot.id) || A08_LOT_IDS.has(lot.id) || A09_LOT_IDS.has(lot.id) || A10_LOT_IDS.has(lot.id) || A11_LOT_IDS.has(lot.id) || A12_LOT_IDS.has(lot.id) ? this.driveLots : this.lots).push(...rings);
     }
     this.add(PUMP_RING, PUMP_SLAB, true);
   }

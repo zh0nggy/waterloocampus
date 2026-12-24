@@ -10,6 +10,13 @@ import { a02Eases, a02GradeZones, a02Holds, A02_COURTS } from "./a02Grade";
 import { ALBERT_CORNER, ALBERT_NORTH, a04Flights, a04Grades, HOME_DRIVES, inA04, withA04Access, PHILLIP_NARROW, PHILLIP_TAPER, PHILLIP_WIDE } from "./a04Site";
 import { a07Flights, a07Grades, withA07Access } from "./a07Site";
 import { a08Flights, a08Grades, withA08Access } from "./a08Site";
+import { a09Grades, inRingMouth, withA09Access } from "./a09Site";
+import { a10Grades } from "./a10Grade";
+import { SEAGRAM_WIDTH, SeagramStop, withA10Access } from "./a10Site";
+import { a11Grades } from "./a11Grade";
+import { A11_LANES, withA11Access } from "./a11Site";
+import { a12Grades } from "./a12Grade";
+import { A12_LANES, a12Flights, withA12Access } from "./a12Site";
 import { a06Grades, a06Flights, a06Holds, PUMP_SLAB, STATION_DRIVE, STATION_PAVING, withA06Access } from "./a06Site";
 import { a05Eases, a05GradeZones } from "./a05Grade";
 import { front, withA01Access } from "./a01Access";
@@ -111,7 +118,7 @@ export async function loadWorld(
   if (!onProgress || !res.body) {
     const data = (await res.json()) as WorldData;
     onProgress?.(1, 1);
-    return withA08Access(withA07Access(withA04Access(withA06Access(withA05Access(withA03Access(withA02Access(withA01Access(withMappedPathFixes(data)))))))));
+    return withA12Access(withA11Access(withA10Access(withA09Access(withA08Access(withA07Access(withA04Access(withA06Access(withA05Access(withA03Access(withA02Access(withA01Access(withMappedPathFixes(data)))))))))))));
   }
   const totalHeader = Number(res.headers.get("content-length") ?? 0);
   const reader = res.body.getReader();
@@ -131,7 +138,7 @@ export async function loadWorld(
     offset += c.byteLength;
   }
   const text = new TextDecoder().decode(merged);
-  return withA08Access(withA07Access(withA04Access(withA06Access(withA05Access(withA03Access(withA02Access(withA01Access(withMappedPathFixes(JSON.parse(text) as WorldData)))))))));
+  return withA12Access(withA11Access(withA10Access(withA09Access(withA08Access(withA07Access(withA04Access(withA06Access(withA05Access(withA03Access(withA02Access(withA01Access(withMappedPathFixes(JSON.parse(text) as WorldData)))))))))))));
 }
 
 /** Deterministic hash in [0, 1). */
@@ -1266,7 +1273,7 @@ function buildWalkwayGrade(world: WorldData, pavement: PavementIndex, terrain: T
 function applySiteGrade(world: WorldData, parking: ParkingLot[], terrain: Terrain): void {
   const plazaEases = a02Eases(terrain), courtEases = a01Eases(terrain), driveEases = a03Eases(terrain);
   const plazaZones = a02GradeZones(terrain, parking);
-  terrain.gradeSite([...a05GradeZones(parking, world.buildings, terrain, [...a03StationZones(terrain, plazaZones), ...plazaZones, ...a03GradeZones(terrain, parking), ...a04Grades(terrain), ...a06Grades(terrain), ...a07Grades(terrain), ...a08Grades(terrain), ...a01GradeZones(terrain)]),
+  terrain.gradeSite([...a05GradeZones(parking, world.buildings, terrain, [...a03StationZones(terrain, plazaZones), ...plazaZones, ...a03GradeZones(terrain, parking), ...a04Grades(terrain), ...a06Grades(terrain), ...a07Grades(terrain), ...a08Grades(terrain), ...a09Grades(terrain, world.paths), ...a12Grades(terrain, world, a11Grades(terrain)), ...a10Grades(terrain, world.paths), ...a01GradeZones(terrain)]),
     ...a02Holds(parking, world.buildings), ...a03Holds(parking, world.buildings), ...a01Holds(parking, world.buildings), ...a06Holds(parking, world.buildings)],
     (x, z) => a05Eases(x, z) || plazaEases(x, z) || courtEases(x, z) || driveEases(x, z));
   prepareSteps(terrain);
@@ -1280,12 +1287,13 @@ function preparePavement(world: WorldData, parking: ParkingLot[], pavement: Pave
 
 export function prepareSteps(terrain: Terrain): void {
   terrain.island = new IslandAccess((e, n) => terrain.heightAt(e, n), terrain.parkingLift);
+  terrain.seagramStop = new SeagramStop((e, n) => terrain.heightAt(e, n), terrain.parkingLift);
   terrain.e5Stair = new E5Stair(
     terrain.heightAt(...e5Point(0, 0)) + terrain.parkingLift,
     terrain.heightAt(...e5Point(12.8, 40)) + terrain.parkingLift,
   );
   terrain.millar = terrain.isFlat ? undefined : new MillarLevels();
-  terrain.a05Steps = new SiteSteps((e, n) => terrain.heightAt(e, n) + terrain.parkingLift, [...a06Flights, ...a07Flights, ...a08Flights, ...a04Flights]);
+  terrain.a05Steps = new SiteSteps((e, n) => terrain.heightAt(e, n) + terrain.parkingLift, [...a12Flights, ...a06Flights, ...a07Flights, ...a08Flights, ...a04Flights]);
 }
 
 const TRAIL_ASPHALT = 0x5c6168;
@@ -1763,7 +1771,12 @@ export function beginPaths(paths: Path[], parking: ParkingLot[], pavement: Pavem
       const skipMark = (cx: number, cn: number) =>
         pavement.inParking(cx, cn) || pavement.inPathMask(cx, cn, MASK_MAIN_ROAD, -0.5, pathIdx, i);
 
-      if (p.kind === "arterial" && p.width === UNIVERSITY_WIDTH) {
+      const lanes = p.width === undefined || p.kind === "service" ? undefined : A11_LANES.get(p.width) ?? A12_LANES.get(p.width);
+      if (lanes) {
+        const left = Math.sign(-(p1[1] - p0[1]) * m0[0] + (p1[0] - p0[0]) * m0[1]);
+        for (const [offset, line] of lanes) pushMiterStripe(markingAcc, p0, p1, m0, m1, left * offset, 0.12, paintHeight + 0.009,
+          line === "dash" ? 3 : 0, line === "dash" ? 4.5 : 0, line === "yellow" ? yellowPaint : whitePaint, paintSurface, skipMark);
+      } else if (p.kind === "arterial" && p.width === UNIVERSITY_WIDTH) {
         // Its surveyed lines are drawn with the street details of A05.
       } else if (p.kind === "arterial" && oneWay.has(pathIdx)) {
         // Two lanes one way, and a solid line along the bike lane at the outer curb.
@@ -1796,10 +1809,11 @@ export function beginPaths(paths: Path[], parking: ParkingLot[], pavement: Pavem
           pushMiterStripe(markingAcc, q0, q1, n0, n1, 0, 0.11,
             paintHeight + 0.008, 0, 0, white ? whitePaint : yellowPaint, paintSurface, skipMark);
         }
-      } else if (p.kind === "road" && p.width !== LESTER_WIDTH && p.width !== PHILLIP_WIDE && p.width !== PHILLIP_NARROW) {
-        pushMiterStripe(markingAcc, p0, p1, m0, m1, 0, 0.12, paintHeight + 0.008, 3.2, 3.2, yellowPaint, paintSurface, skipMark);
-        pushMiterStripe(markingAcc, p0, p1, m0, m1, hw - 0.30, 0.11, paintHeight + 0.008, 0, 0, whitePaint, paintSurface, skipMark);
-        pushMiterStripe(markingAcc, p0, p1, m0, m1, -(hw - 0.30), 0.11, paintHeight + 0.008, 0, 0, whitePaint, paintSurface, skipMark);
+      } else if (p.kind === "road" && p.width !== LESTER_WIDTH && p.width !== PHILLIP_WIDE && p.width !== PHILLIP_NARROW && p.width !== SEAGRAM_WIDTH) {
+        const skipRoad = (cx: number, cn: number) => skipMark(cx, cn) || inRingMouth(cx, cn);
+        pushMiterStripe(markingAcc, p0, p1, m0, m1, 0, 0.12, paintHeight + 0.008, 3.2, 3.2, yellowPaint, paintSurface, skipRoad);
+        pushMiterStripe(markingAcc, p0, p1, m0, m1, hw - 0.30, 0.11, paintHeight + 0.008, 0, 0, whitePaint, paintSurface, skipRoad);
+        pushMiterStripe(markingAcc, p0, p1, m0, m1, -(hw - 0.30), 0.11, paintHeight + 0.008, 0, 0, whitePaint, paintSurface, skipRoad);
       } else if (p.kind === "cycleway" && p.width !== UNIVERSITY_LANE) {
         pushMiterStripe(markingAcc, p0, p1, m0, m1, 0, 0.08, paintHeight + 0.008, 2.0, 2.8, whitePaint, paintSurface, (cx, cn) =>
           (walkNearRoadOrLot && insideRoadOrLotBorderXY(cx, cn)) || (!!p.name && onStreet(cx, cn)) || walkCrossings.some(([a, b]) => distToSegment(cx, cn, a, b) < 1.7));

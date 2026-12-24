@@ -1,6 +1,10 @@
 import { waterlooIsland } from "../a02Access";
 import { hasA07Lamps } from "../a07Site";
 import { hasA08Lamps } from "../a08Site";
+import { A09_STOPS, hasA09Lamps, seagramPoint } from "../a09Site";
+import { inA10, SeagramStop } from "../a10Site";
+import { hasA11Lamps } from "../a11Site";
+import { hasA12Lamps } from "../a12Site";
 import { onA01Approach } from "./a01Frontages";
 import * as THREE from "three";
 import type { Building, ParkingLot, Path, Vec2, WorldData } from "@wc/shared";
@@ -88,16 +92,16 @@ const GRT_BUS_STOPS: GrtBusStopSpec[] = [
   { id: "1101", e: 582.6, n: 203.2, routes: "9 12 29 202", shelter: true, note: "Univ & Phillip WB (01_uwp_roadmap + g3Nk29uDCdHdP6wyT-a7JQ 2025-05)" },
   { id: "1102", e: 588, n: 182, routes: "9 12 29 202", shelter: true, note: "Univ & Phillip EB (01_uwp_roadmap + hIwWFV1OYbf8aBMQ9V9yPQ 2025-05)" },
   { id: "1103", e: 793, n: 304, routes: "9 12 29 202", shelter: true, note: "Univ & Sunview WB (01_uwp_roadmap + UMvikvKtuBUeXWxajTHh-w 2025-05)" },
-  { id: "1104", e: 353, n: -136, routes: "9 12 29 202", shelter: false, note: "Univ & Seagram NB/EB (09_wps_W_roadmap + NMZn9Vrw_Qr8oHklCJKfuQ 2025-05)" },
-  { id: "1105", e: 311, n: -176, routes: "9 12 29 202", shelter: true, note: "Univ & Seagram SB N (09_wps_W_roadmap 2026)" },
-  { id: "1106", e: 289, n: -234, routes: "9 12 29 202", shelter: false, note: "Univ & Seagram SB S (09_wps_W_roadmap 2026)" },
+  { id: "1104", ...A09_STOPS.east, routes: "9 12 29 202", shelter: false, note: "Univ & Seagram NB/EB (09_wps_W_roadmap + NMZn9Vrw_Qr8oHklCJKfuQ 2025-05)" },
+  { id: "1105", ...A09_STOPS.west, routes: "9 12 29 202", shelter: true, note: "Univ & Seagram SB N (09_wps_W_roadmap 2026)" },
+  { id: "1106", ...A09_STOPS.south, routes: "9 12 29 202", shelter: false, note: "Univ & Seagram SB S (09_wps_W_roadmap 2026)" },
   { id: "1107", e: 196, n: -476, routes: "9 12 29 202", shelter: false, note: "Univ & Ring Rd South SB (09_wps_W_roadmap 2026)" },
   { id: "1108", e: 219, n: -482, routes: "9 12 29 202", shelter: false, note: "Univ & Ring Rd South NB (7v5dOujajZwuMY6rhmMw3A 2025-05)" },
   { id: "1109", e: 122, n: -660, routes: "12 29 202", shelter: true, note: "Univ & Westmount SB N (11_wps_S_roadmap 2026)" },
-  { id: "1110", e: 129, n: -702, routes: "12 29 202", shelter: false, note: "Univ & Westmount SB S (11_wps_S_roadmap 2026)" },
+  { id: "1110", e: 129.7, n: -713.5, routes: "12 29 202", shelter: false, note: "Univ & Westmount SB S (11_wps_S_roadmap 2026)" },
   // Westmount Rd N corridor
-  { id: "1111", e: 194, n: -710, routes: "12 29", shelter: true, note: "Westmount & Univ EB (11_wps_S_roadmap + iTJZDn1fAfP_mBca5K2JYQ 2025-07)" },
-  { id: "1112", e: 191, n: -731, routes: "12 29", shelter: false, note: "Westmount & Univ WB (11_wps_S_roadmap + iTJZDn1fAfP_mBca5K2JYQ 2025-07)" },
+  { id: "1111", e: 199.3, n: -715.9, routes: "12 29", shelter: true, note: "Westmount & Univ EB (11_wps_S_roadmap + iTJZDn1fAfP_mBca5K2JYQ 2025-07)" },
+  { id: "1112", e: 202.9, n: -745.2, routes: "12 29", shelter: false, note: "Westmount & Univ WB (11_wps_S_roadmap + iTJZDn1fAfP_mBca5K2JYQ 2025-07)" },
   // Columbia St W & Phillip St corridor
   { id: "1113", e: 23, n: 622, routes: "13 31 201", shelter: false, note: "Columbia & ION LRT WB (05_eastCampus_roadmap 2026)" },
   { id: "1114", e: 178, n: 699, routes: "13 31 201", shelter: true, note: "Columbia & Phillip WB (05_eastCampus_roadmap + gln91j__jp1AM_1EWqvgKg 2025-05)" },
@@ -145,7 +149,8 @@ const SIGNALIZED_INTERSECTIONS: SignalizedIntersectionSpec[] = [
   { e: 726.0, n: 264.0, streetA: "UNIVERSITY AVE W", streetB: "LESTER ST", dirA: [0.89, 0.45], dirB: [-0.46, 0.89], note: "HdqIliVltos95gsBW3kPpQ 2025-05" },
   { e: 822.9, n: 308.3, streetA: "UNIVERSITY AVE W", streetB: "SUNVIEW ST", dirA: [0.89, 0.45], dirB: [-0.46, 0.89], note: "Google Maps + Street View 2025-05" },
   { e: 914.9, n: 358.3, streetA: "UNIVERSITY AVE W", streetB: "ALBERT ST", dirA: [0.89, 0.45], dirB: [-0.46, 0.89], note: "Google Maps 2026" },
-  { e: 312.0, n: -201.0, streetA: "UNIVERSITY AVE W", streetB: "SEAGRAM DR", dirA: [0.34, 0.94], dirB: [0.91, -0.41], note: "tIsrjhM05wQEZx3Bqz-P5A 2025-05" },
+  { e: 312.0, n: -201.0, streetA: "UNIVERSITY AVE W", streetB: "SEAGRAM DR", dirA: [0.34, 0.94], dirB: [0.91, -0.41], note: "tIsrjhM05wQEZx3Bqz-P5A 2025-05",
+    posts: { 0: seagramPoint(102.9, 91.9), 1: seagramPoint(78.4, 60.2), 2: seagramPoint(78.6, 90.7), 3: seagramPoint(105.5, 59.4) } },
   { e: 133.3, n: -691.0, streetA: "UNIVERSITY AVE W", streetB: "WESTMOUNT RD N", dirA: [0.34, 0.94], dirB: [0.80, -0.60], note: "mOKgLFeaQIh5szafhoZQbw 2025-05" },
   { e: -187.0, n: -521.0, streetA: "WESTMOUNT RD N", streetB: "LONGFELLOW DR", dirA: [0.83, -0.56], dirB: [0.70, 0.71], note: "ZZouhcHio2BB3sGLqa_XxA 2025-07" },
   { e: 247.3, n: 716.6, streetA: "COLUMBIA ST W", streetB: "PHILLIP ST", dirA: [0.89, 0.45], dirB: [-0.45, 0.89], note: "wUO9Jfw0iGjfxg5sDJgb6A 2025-05" },
@@ -239,9 +244,9 @@ const ION_LRT_STATIONS: IonStationSpec[] = [
   {
     name: "Laurier-Waterloo Park Station",
     shortLabel: "LAURIER-WATERLOO PK",
-    startE: 667.8, startN: -160.2,
-    endE: 713.4, endN: -196.6,
-    width: 4.1,
+    startE: SeagramStop.from[0], startN: SeagramStop.from[1],
+    endE: SeagramStop.to[0], endN: SeagramStop.to[1],
+    width: 2 * SeagramStop.half,
     note: "Center island south of Seagram Dr crossing, pano B1yX9cMWJW2dZOlUFfqLOw 2025-05",
   },
 ];
@@ -677,9 +682,12 @@ function buildIonLrtStation(
   const segs = Math.max(8, Math.ceil(len / 4.5));
   const hw = spec.width * 0.5;
   const platH = 0.38; // Raised low-floor LRT boarding height above rail tie grade
+  // The platform beside Seagram is drawn with its ramps in the A10 builder.
+  const stop = spec.startE === SeagramStop.from[0] ? terrain.seagramStop : undefined;
+  const baseAt = (e: number, n: number): number => { const deck = stop?.height(e, n); return deck === undefined ? terrain.heightAt(e, n) : deck - platH - 0.02; };
 
   // 1. Continuous terrain-following raised concrete island platform + twin yellow tactile edges
-  for (let i = 0; i < segs; i++) {
+  for (let i = 0; i < segs && !stop; i++) {
     const f0 = i / segs, f1 = (i + 1) / segs, fm = (f0 + f1) * 0.5;
     const se = spec.startE + dx * fm, sn = spec.startN + dn * fm;
     const segLen = (len / segs) + 0.08;
@@ -698,7 +706,7 @@ function buildIonLrtStation(
   const canMid = (canStart + canEnd) * 0.5;
   const canLen = (canEnd - canStart) * len;
   const ce = spec.startE + dx * canMid, cn = spec.startN + dn * canMid;
-  const cy = terrain.heightAt(ce, cn) + platH;
+  const cy = baseAt(ce, cn) + platH;
   const roofH = 3.25;
 
   // Roof deck & dark charcoal fascia
@@ -709,7 +717,7 @@ function buildIonLrtStation(
   for (let k = 0; k <= nPiers; k++) {
     const f = canStart + (canEnd - canStart) * (k / nPiers);
     const pe = spec.startE + dx * f, pn = spec.startN + dn * f;
-    const py = terrain.heightAt(pe, pn) + platH;
+    const py = baseAt(pe, pn) + platH;
     buckets.trim.box(pe, py + roofH * 0.5, -pn, 0.18, roofH, 0.26, yaw, canopyCol);
     // Under-canopy linear LED luminaire
     if (k < nPiers) {
@@ -721,14 +729,14 @@ function buildIonLrtStation(
   for (const off of [-canLen * 0.26, canLen * 0.26]) {
     for (const side of [-0.62, 0.62]) {
       const be = ce + ux * off + vx * side, bn = cn + un * off + vn * side;
-      const by = terrain.heightAt(be, bn) + platH;
+      const by = baseAt(be, bn) + platH;
       buckets.panel.box(be, by + 0.45, -bn, 2.1, 0.10, 0.42, yaw, new THREE.Color(0x6e6052));
     }
   }
 
   // 3. Tall charcoal ION Station Pylon Sign & Fare Kiosk at platform entry end
   const pyE = spec.startE + dx * 0.13, pyN = spec.startN + dn * 0.13;
-  const pyY = terrain.heightAt(pyE, pyN) + platH;
+  const pyY = baseAt(pyE, pyN) + platH;
   buckets.trim.box(pyE, pyY + 1.85, -pyN, 0.36, 3.7, 1.25, yaw, pylonCol);
   addSignPlate(signGroup, pyE + ux * 0.20, pyY + 3.05, pyN + un * 0.20, 1.22, 0.46, ux, un, ionStationTexture());
   addSignPlate(signGroup, pyE - ux * 0.20, pyY + 3.05, pyN - un * 0.20, 1.22, 0.46, -ux, -un, ionStationTexture());
@@ -739,7 +747,7 @@ function buildIonLrtStation(
   // 4. Slim dark charcoal modern ION platform LED lamp posts at both ends (seen in B1yX9cMWJW2dZOlUFfqLOw)
   for (const f of [0.05, 0.85, 0.96]) {
     const le = spec.startE + dx * f, ln = spec.startN + dn * f;
-    const ly = terrain.heightAt(le, ln) + platH;
+    const ly = baseAt(le, ln) + platH;
     buckets.trim.prism(le, ln, ly, ly + 5.2, 0.08, 0.06, 6, pylonCol, true);
     buckets.trim.box(le, ly + 5.22, -ln, 0.55, 0.10, 0.24, yaw, pylonCol);
     buckets.glow.box(le, ly + 5.15, -ln, 0.42, 0.04, 0.18, yaw, glowCol);
@@ -1028,7 +1036,7 @@ export function buildStreetscape(
           for (const latOff of [roadHW + 0.95, roadHW + 1.55, roadHW + 3.35, roadHW + 4.25]) {
             const le = cx + px * (side * latOff);
             const ln = cn + pn * (side * latOff);
-            if (hasA07Lamps(le, ln) || hasA08Lamps(le, ln)) break;
+            if (hasA07Lamps(le, ln) || hasA08Lamps(le, ln) || hasA09Lamps(le, ln) || inA10(le, ln) || hasA11Lamps(le, ln) || hasA12Lamps(le, ln)) break;
             if (!isPoleClear(le, ln, 0.55, 0.42)) continue;
             if (placedLamps.some(([pe, pnn]) => (pe - le) ** 2 + (pnn - ln) ** 2 < 24 * 24)) break;
             if (tooCloseToPole(le, ln, 5.0)) continue;

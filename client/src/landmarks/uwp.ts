@@ -2,7 +2,9 @@ import { fillLot, type OpenBay } from "../parkedCars";
 import { districtLot } from "../districtPaving";
 import { a01Parked, A01_ACCESSIBLE, A01_BAYS, A01_HATCHES, A01_LINES, A01_ZEBRAS, isSurveyedLot, surveyedLotAt } from "../a01Lots";
 import { driveSide, residences, type ResidenceFrontage } from "../a01Access";
+import { A10_LOT_IDS } from "../a10Site";
 import { LANDING } from "../a01Millar";
+import { A09_LOT_IDS, inA09 } from "../a09Site";
 import { buildMillar } from "./a01Millar";
 import type { Obstacle } from "../collision";
 import { onA01Approach } from "./a01Frontages";
@@ -2466,7 +2468,7 @@ function buildUWPGrass(
   for (const pad of pavement.concretePads) insertPoly(pad, 0.35, true);
 
   const blocked = (e: number, n: number): boolean => {
-    if (onA01Approach(e, n)) return true;
+    if (onA01Approach(e, n) || inA09(e, n)) return true;
     // Stay strictly south of University Ave W west of Phillip St so UWP grass never leaks onto Rooster's / 158 Univ Ave concrete aprons
     if (e < 538 && n > 120 + (e - 430) * 0.52) return true;
     // Stay strictly north of Seagram Dr so UWP grass never leaks onto Waterloo Park Baseball Diamond 4
@@ -2703,7 +2705,7 @@ export function buildUWPLandmarks(
   );
   const uwpLots = parking.filter((lot) => {
     const [cx, cy] = centroid(lot.footprint);
-    return cx >= UWP_MIN_E && cx <= UWP_MAX_E && cy >= UWP_MIN_N && cy <= UWP_MAX_N;
+    return !A09_LOT_IDS.has(lot.id) && cx >= UWP_MIN_E && cx <= UWP_MAX_E && cy >= UWP_MIN_N && cy <= UWP_MAX_N && !A10_LOT_IDS.has(lot.id);
   });
 
   const buckets: UWPBuckets = {

@@ -238,7 +238,7 @@ export function checkLotsAndCrossings(scene: THREE.Object3D, world: WorldData, t
     }
     return (e: number, n: number) => tiles.get(`${cell(e)},${cell(n)}`)?.some(ring => pointInRing(e, n, ring)) ?? false;
   };
-  const white = covering("paths-markings", 0.6), kerb = covering("paths-curbs", 0), concrete = covering("paths-surfaces", 0.45);
+  const white = covering("paths-markings", 0.6), lotWhite = covering("seagram-lots-paint", 0.6), kerb = covering("paths-curbs", 0), concrete = covering("paths-surfaces", 0.45);
   /** Whether bars cross a line here: paint on a third to two thirds of 2 m, in more than one stripe. */
   const zebra = (e: number, n: number, u: number, v: number) => {
     let on = 0, starts = 0, last = false;
@@ -290,14 +290,15 @@ export function checkLotsAndCrossings(scene: THREE.Object3D, world: WorldData, t
   const bend = Math.max(...edges.map((z, i) => Math.abs(z - edges[0] - slope * i)));
   assert(bend < 0.06, `The edge between sidewalk and bike path bends by ${bend.toFixed(2)} m`);
   // University's bike lanes farther south are paint on the road, up to each curb.
-  for (const [a, b, half] of [[[374.7, -21.3], [325.9, -151], 1], [[387.2, -27.1], [343.7, -142.5], -1], [[86.8, -774.1], [98, -741.7], 1]] as [Vec2, Vec2, number][]) {
+  // South of Westmount the road is narrower, so its line is nearer the middle.
+  for (const [a, b, lane] of [[[374.7, -21.3], [325.9, -151], 4.3], [[387.2, -27.1], [343.7, -142.5], 4.3], [[86.8, -774.1], [98, -741.7], 2.45]] as [Vec2, Vec2, number][]) {
     const len = Math.hypot(b[0] - a[0], b[1] - a[1]), u = (b[0] - a[0]) / len, v = (b[1] - a[1]) / len;
     let line = 0, count = 0;
     for (let d = 8; d < len - 8; d += 1) {
       const at = (w: number): Vec2 => [a[0] + u * d - v * w, a[1] + v * d + u * w];
       for (let w = -8; w <= 8; w += 0.25) assert(!track(...at(w)), `University has a strip of bike path at ${at(w).map(q => q.toFixed(0)).join(",")}`);
       count++;
-      if ([4.3, -4.3].some(w => white(...at(w)))) line++;
+      if ([lane, -lane].some(w => white(...at(w)) || lotWhite(...at(w)))) line++;
     }
     assert(line > 0.9 * count, `The bike lane line on University is missing by ${a.join(",")}`);
   }

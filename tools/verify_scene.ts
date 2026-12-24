@@ -28,6 +28,10 @@ import { A05_LOT_LEVELS, A05_SLOPED_LOTS, a05Refuges, BLAIR_STREET, ELORA_STREET
 import { A04_LOT_IDS } from "../client/src/a04Site";
 import { A07_LOT_IDS } from "../client/src/a07Site";
 import { A08_LOT_IDS } from "../client/src/a08Site";
+import { A09_LOT_IDS } from "../client/src/a09Site";
+import { A10_LOT_IDS } from "../client/src/a10Site";
+import { A11_LOT_IDS } from "../client/src/a11Site";
+import { A12_LOT_IDS } from "../client/src/a12Site";
 import { A06_SLOPED_LOTS, icon, ICON_FLOOR, society } from "../client/src/a06Site";
 import { A05_BAY_ROWS, A05_MARKED_LOTS } from "../client/src/landmarks/a05Lots";
 import { Shell } from "../client/src/landmarks/a05Shell";
@@ -38,6 +42,10 @@ import { checkEastCampusFacades, checkEastCampusGround, checkParkedBuses } from 
 import { checkColumbiaNorth } from "./a04_checks";
 import { checkLesterAlbert } from "./a07_checks";
 import { checkBataviaAlbert } from "./a08_checks";
+import { checkSeagramLots } from "./a09_checks";
+import { checkSeagramPark } from "./a10_checks";
+import { checkWestmountBauer } from "./a11_checks";
+import { checkParkBauer } from "./a12_checks";
 import { checkWcri } from "./a06_checks";
 import { e5Point, e6Doors, e7Court } from "../client/src/a02Access";
 import { platformBays, platformEdge, tprToEN } from "../client/src/transitPlaza";
@@ -905,6 +913,10 @@ async function main() {
   checkColumbiaNorth(scene, world, terrain, obstacles);
   checkLesterAlbert(scene, world, terrain, obstacles);
   checkBataviaAlbert(scene, world, terrain, obstacles);
+  checkSeagramLots(scene, world, terrain, obstacles);
+  checkSeagramPark(scene, world, terrain, obstacles);
+  checkWestmountBauer(scene, world, terrain, obstacles);
+  checkParkBauer(scene, world, terrain, obstacles);
   // Numbers such as 134A may stay. The only word on a sign is STOP.
   const wordy = [...signText].filter(text => text !== "STOP" && /\p{L}{2}/u.test(text));
   assert(!wordy.length, `Signs with words: ${wordy.join(", ")}`);
@@ -1091,7 +1103,7 @@ async function main() {
     samples.splice(0, samples.length, ...samples.filter(([e, n]) => !onPlazaRamp(e, n) && !(lot.id === "w133945881" && onCourtRamp(e, n))));
     let resid = samples.map((q) => q[2]);
     let where = fp[0];
-    if (A05_SLOPED_LOTS.has(lot.id) || A06_SLOPED_LOTS.has(lot.id) || A04_LOT_IDS.has(lot.id) || A07_LOT_IDS.has(lot.id) || A08_LOT_IDS.has(lot.id) || fp.some(([x, y]) => ptInPoly(x, y, A01_GUARD))) {
+    if (A05_SLOPED_LOTS.has(lot.id) || A06_SLOPED_LOTS.has(lot.id) || A04_LOT_IDS.has(lot.id) || A07_LOT_IDS.has(lot.id) || A08_LOT_IDS.has(lot.id) || A09_LOT_IDS.has(lot.id) || A10_LOT_IDS.has(lot.id) || A11_LOT_IDS.has(lot.id) || A12_LOT_IDS.has(lot.id) || lot.id === "w87329207" || fp.some(([x, y]) => ptInPoly(x, y, A01_GUARD))) {
       // A01 lots and the two WCRI drives have their own fitted surface: check they are smooth,
       // i.e. no 4 m step deviates from a straight line by more than 5 mm per metre of local curvature budget.
       let worstBump = 0;

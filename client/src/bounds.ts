@@ -13,6 +13,9 @@ export interface MapBounds {
 /** Walkable margin added outside the outermost campus building footprints. */
 const BORDER_PAD_M = 24;
 
+/** The southernmost mapped building, in Luther Village. The border stays here even though that building is now drawn by hand. */
+const SOUTH_BUILDING_N = -836.05;
+
 /**
  * Compute the canonical campus border from building footprints (+24 m walkable margin),
  * clamped inside the LiDAR terrain coverage so every square metre inside the border has
@@ -22,7 +25,7 @@ export function computeMapBounds(world: WorldData, terrain: Terrain): MapBounds 
   let minE = Infinity, maxE = -Infinity, minN = Infinity, maxN = -Infinity;
   for (const b of world.buildings) {
     // The homes added along Columbia stand at the edge of the map and do not move it.
-    if (/^a0[478]-/.test(b.id)) continue;
+    if (/^a(0[478]|1[0-2])-/.test(b.id)) continue;
     for (const [x, y] of b.footprint) {
       if (x < minE) minE = x;
       if (x > maxE) maxE = x;
@@ -38,6 +41,7 @@ export function computeMapBounds(world: WorldData, terrain: Terrain): MapBounds 
       maxN: terrain.meta.maxN,
     };
   }
+  minN = Math.min(minN, SOUTH_BUILDING_N);
   minE -= BORDER_PAD_M;
   maxE += BORDER_PAD_M;
   minN -= BORDER_PAD_M;
