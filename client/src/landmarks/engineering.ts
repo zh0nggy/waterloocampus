@@ -174,9 +174,9 @@ class Accum {
       const b1: [number, number, number] = [e + c1 * r0, y0, z + s1 * r0];
       const t1: [number, number, number] = [e + c1 * r1, y1, z + s1 * r1];
       const t0: [number, number, number] = [e + c0 * r1, y1, z + s0 * r1];
-      this.quad(b0, b1, t1, t0, col);
+      this.quad(b1, b0, t0, t1, col);
       if (capTop && r1 > 0.005) {
-        this.tri(t0, t1, [e, y1, z], col);
+        this.tri(t1, t0, [e, y1, z], col);
       }
     }
   }
@@ -1172,30 +1172,6 @@ function buildE5E3Overpass(e3: Building, buckets: Buckets, terrain: Terrain): vo
   for (const [pe, pn] of OVERPASS_PIERS) {
     const py = terrain.heightAt(pe, pn) - 0.5;
     buckets.trim.prism(pe, pn, py, soffitY + 0.12, 0.62, 0.62, 20, pierCol, true);
-  }
-
-  // Dark-charcoal panel & glass E3 stair/elevator landing tower (seen in 02_overpass_E3_end)
-  const towE = 201.8, towN = 157.8;
-  const towBaseY = terrain.heightAt(towE, towN) - 0.6;
-  const towYaw = 0.62;
-  buckets.ribbed.box(towE, (towBaseY + roofTopY + 0.8) * 0.5, -towN, 4.4, roofTopY + 0.8 - towBaseY, 5.4, towYaw, new THREE.Color(0x4a5056), 4, 4);
-  buckets.curtain.box(towE + 1.8, (towBaseY + roofTopY + 0.6) * 0.5, -(towN - 1.5), 1.8, roofTopY + 0.4 - towBaseY, 2.2, towYaw, new THREE.Color(0xc8dce8), 3, 4);
-
-  // Galvanized pedestrian guardrail along Ring Road sidewalk under overpass (seen in 01 & 15)
-  const railPts: Vec2[] = [[206, 174], [213, 181], [220, 188]];
-  for (let i = 0; i < railPts.length - 1; i++) {
-    const a = railPts[i], b = railPts[i + 1];
-    const rDx = b[0] - a[0], rDn = b[1] - a[1], rLen = Math.hypot(rDx, rDn);
-    const rYaw = Math.atan2(rDn, rDx);
-    const rMidE = (a[0] + b[0]) * 0.5, rMidN = (a[1] + b[1]) * 0.5;
-    const rY = terrain.heightAt(rMidE, rMidN);
-    buckets.trim.box(rMidE, rY + 0.95, -rMidN, rLen, 0.08, 0.08, rYaw, new THREE.Color(0x9ca4aa));
-    buckets.trim.box(rMidE, rY + 0.48, -rMidN, rLen, 0.06, 0.06, rYaw, new THREE.Color(0x9ca4aa));
-    for (const t of [0, 0.5, 1]) {
-      const pe = a[0] + rDx * t, pn = a[1] + rDn * t;
-      const py = terrain.heightAt(pe, pn);
-      buckets.trim.box(pe, py + 0.5, -pn, 0.08, 1.0, 0.08, rYaw, new THREE.Color(0x9ca4aa));
-    }
   }
 }
 

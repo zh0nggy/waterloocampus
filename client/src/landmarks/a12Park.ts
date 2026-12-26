@@ -4,7 +4,7 @@ import { clearBays, drawBays } from "../a02Lots";
 import { A12_BUILDINGS } from "../a12Plans";
 import { A12_LOT_IDS, A12_PADS, A12_ROAD_LOTS, A12_ROWS, inA12, SKATE_CENTRE } from "../a12Site";
 import type { Obstacle } from "../collision";
-import { MASK_ALL_PATHS, type PavementIndex } from "../pavement";
+import { MASK_ALL_PATHS, type PavementIndex, pointInRing as inside, ringTest } from "../pavement";
 import type { Terrain } from "../terrain";
 import { color } from "./a05Shell";
 import { liftWalls } from "./a07Kit";
@@ -52,8 +52,7 @@ export function buildA12Landmarks(world: WorldData, parking: ParkingLot[], pavem
   const clear = (e: number, n: number) => inA12(e, n) && n > -857 && e < 966 && !isPlanted(e, n) && !pavement.inPathMask(e, n, MASK_ALL_PATHS, 2.6) && Math.hypot(e - SKATE_CENTRE[0], n - SKATE_CENTRE[1]) > 23 && !A12_PADS.some(ring => inside(e, n, ring) || ring.some((p, i) => gap(e, n, p, ring[(i + 1) % ring.length]) < 2));
   const wild: SurveyedTree[] = WPS_TREES.filter(t => clear(t.e, t.n));
   for (const [e, n, kind, h] of WP_SAT_TREES) if (clear(e, n) && !wild.some(t => Math.hypot(t.e - e, t.n - n) < 7.5) && !PLANTED.some(t => Math.hypot(t[0] - e, t[1] - n) < 6)) wild.push({ e, n, kind: (["broad", "pine", "spruce"] as const)[kind] ?? "broad", h, note: "satellite" });
-  const wet = (world.waterways ?? []).filter(w => !w.tunnel).flatMap(({ points }) => points.slice(1).map((q, i): [Vec2, Vec2] => [points[i], q])), lakes = (world.water ?? []).map(w => w.footprint);
-  const inWater = (e: number, n: number, bank = 4.9) => wet.some(([p, q]) => gap(e, n, p, q) < bank) || lakes.some(ring => inside(e, n, ring) || ring.some((p, i) => gap(e, n, p, ring[(i + 1) % ring.length]) < bank - 3));
+  const inWater = waterTest(world);
   buildSurveyedTrees(wild.filter(t => !inWater(t.e, t.n)), b, pavement, terrain, near, lots, 120533);
   PLANTED.forEach(([e, n, kind, h], i) => { if (!pavement.inPathMask(e, n, MASK_ALL_PATHS, 0.7) && !lots.some(l => inside(e, n, l.footprint) && !(l.holes ?? []).some(hole => inside(e, n, hole))) && !near.some(q => inside(e, n, q.footprint))) addTree(b, e, n, terrain.heightAt(e, n), kind, h, 120911 + i * 37); });
   addTree(b, ...SKATE_CENTRE, terrain.heightAt(...SKATE_CENTRE) + 0.9, "broad", 7.5, 120899);
@@ -79,4 +78,27 @@ function hatch(ring: Vec2[], draw: (p: Vec2, q: Vec2, half: number) => void): vo
   }
 }
 const gap = (e: number, n: number, [a, b]: Vec2, [c, d]: Vec2): number => { const u = c - a, v = d - b, t = Math.max(0, Math.min(1, ((e - a) * u + (n - b) * v) / (u * u + v * v || 1))); return Math.hypot(a + u * t - e, b + v * t - n); };
-const inside = (e: number, n: number, ring: Vec2[]): boolean => { let odd = false; for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) { const [a, b] = ring[i], [c, d] = ring[j]; if (b > n !== d > n && e < (c - a) * (n - b) / (d - b) + a) odd = !odd; } return odd; };
+
+/** Index banks by northing so each tuft only tests edges within planting distance. */
+function waterTest(world: WorldData) {
+  type Bank = { p: Vec2; q: Vec2; min: number; max: number; reach: number };
+  const rows = new Map<number, Bank[]>();
+  const add = (p: Vec2, q: Vec2, reach: number) => {
+    const bank = { p, q, min: Math.min(p[0], q[0]) - reach, max: Math.max(p[0], q[0]) + reach, reach };
+    const first = Math.floor(Math.min(p[1], q[1]) - reach), last = Math.floor(Math.max(p[1], q[1]) + reach);
+    for (let row = first; row <= last; row++) {
+      const list = rows.get(row);
+      if (list) list.push(bank);
+      else rows.set(row, [bank]);
+    }
+  };
+  for (const { points, tunnel } of world.waterways ?? []) {
+    if (!tunnel) for (let i = 1; i < points.length; i++) add(points[i - 1], points[i], 4.9);
+  }
+  const lakes = (world.water ?? []).map(({ footprint: ring }) => {
+    ring.forEach((p, i) => add(p, ring[(i + 1) % ring.length], 4.9 - 3));
+    return ringTest(ring);
+  });
+  return (e: number, n: number) => lakes.some(contains => contains(e, n)) ||
+    !!rows.get(Math.floor(n))?.some(b => e >= b.min && e <= b.max && gap(e, n, b.p, b.q) < b.reach);
+}

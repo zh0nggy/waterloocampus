@@ -295,6 +295,20 @@ export interface FlightSpec {
   door?: Vec2;
   /** Fixed length for a stair that must reach a known foot. */
   run?: number; rest?: number; tread?: number;
+  /** Open timber stair, drawn by its area instead of as solid steps. */
+  timber?: boolean;
+  /** Laid in the slabs of the walks round it. */
+  paved?: boolean;
+  /** A slope instead of steps, walked in slices of a couple of centimetres. */
+  ramp?: boolean;
+  /** Laid in the asphalt of a drive, without rails of its own. */
+  asphalt?: boolean;
+  /** Galvanized rails instead of dark ones. */
+  pale?: boolean;
+  /** Level of the foot where that is not the ground. */
+  foot?: number;
+  /** Width of the landing where it is wider than the steps. */
+  deck?: number;
 }
 const wcriDoors: FlightSpec[] = [];
 export interface WcriRow {
@@ -367,8 +381,8 @@ const flightSpecs = (): FlightSpec[] => [
   }),
 ];
 
-export interface Step { ring: Vec2[]; y: number; s0: number; s1: number }
-export interface Flight { origin: Vec2; dir: Vec2; half: number; steps: Step[]; top: number; foot: number; length: number; landing: number }
+export interface Step { ring: Vec2[]; y: number; s0: number; s1: number; half: number }
+export interface Flight { origin: Vec2; dir: Vec2; half: number; steps: Step[]; top: number; foot: number; length: number; landing: number; timber?: boolean; ramp?: boolean; paved?: boolean; asphalt?: boolean; pale?: boolean }
 
 // A 0.75 m stride crosses at most two risers, so guided walks can use the steps.
 const RISER = 0.178, TREAD = 0.38;
@@ -389,23 +403,23 @@ export class SiteSteps {
       const top = f.door ? ground(...f.door) + f.top : f.top;
       let length = f.run ?? 1.2, count = 1, foot = 0;
       for (let i = 0; i < 4; i++) {
-        foot = ground(...at(length, 0));
-        count = Math.max(1, Math.round((top - foot) / RISER));
+        foot = f.foot ?? ground(...at(length, 0));
+        count = f.ramp ? Math.ceil(length / 0.25) + 1 : Math.max(1, Math.round((top - foot) / RISER));
         if (!f.run) length = Math.max(TREAD, (count - 1) * (f.tread ?? TREAD));
       }
       const half = f.width / 2, treads = count - 1;
       const tread = treads ? (length - (f.rest ?? 0)) / treads : 0;
       const steps: Step[] = [];
-      const add = (s0: number, s1: number, y: number) =>
-        steps.push({ s0, s1, y, ring: [at(s0, -half), at(s1, -half), at(s1, half), at(s0, half)] });
-      add(-f.landing, 0, top);
+      const add = (s0: number, s1: number, y: number, w = half) =>
+        steps.push({ s0, s1, y, half: w, ring: [at(s0, -w), at(s1, -w), at(s1, w), at(s0, w)] });
+      add(-f.landing, 0, top, (f.deck ?? f.width) / 2);
       let s = 0;
       for (let k = 1; k <= treads; k++) {
         const end = s + tread + (f.rest && k === Math.ceil(treads / 2) ? f.rest : 0);
         add(s, end, top - (top - foot) * k / count);
         s = end;
       }
-      return { origin, dir, half, steps, top, foot, length: s, landing: f.landing };
+      return { origin, dir, half, steps, top, foot, length: s, landing: f.landing, timber: f.timber, ramp: f.ramp, paved: f.paved, asphalt: f.asphalt, pale: f.pale };
     });
     for (const flight of this.flights) {
       const ring = flight.steps.flatMap(step => step.ring), [es, ns] = [0, 1].map(k => ring.map(p => p[k]));
@@ -421,11 +435,10 @@ export class SiteSteps {
       const [x, y] = r.at(0, 0);
       if (Math.hypot(e - x, n - y) < r.nose && r.rings.some(ring => pointInRing(e, n, ring))) return this.ground(e, n) + 0.15;
     }
-    for (const { origin: [x, y], dir: [u, v], half, steps } of this.cells.get(`${Math.floor(e / 8)},${Math.floor(n / 8)}`) ?? []) {
+    for (const { origin: [x, y], dir: [u, v], steps } of this.cells.get(`${Math.floor(e / 8)},${Math.floor(n / 8)}`) ?? []) {
       const dx = e - x, dy = n - y;
-      if (Math.abs(dy * u - dx * v) > half) continue;
-      const s = dx * u + dy * v;
-      for (const step of steps) if (s >= step.s0 && s <= step.s1) return step.y;
+      const s = dx * u + dy * v, w = Math.abs(dy * u - dx * v);
+      for (const step of steps) if (w <= step.half && s >= step.s0 && s <= step.s1) return step.y;
     }
     const [x, z] = toSite(e, n);
     if (x >= GALLERY[0] && x <= GALLERY[2] && z >= GALLERY[1] && z <= GALLERY[3]) return CLAYFIELD_DECK;

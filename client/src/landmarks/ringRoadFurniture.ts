@@ -1,3 +1,4 @@
+import { inA14 } from "../a14Site";
 import * as THREE from "three";
 import type { Building, Vec2, WorldData } from "@wc/shared";
 import { MASK_ALL_PATHS, MASK_WALKWAY, type PavementIndex } from "../pavement";
@@ -6,7 +7,7 @@ import type { Obstacle } from "../collision";
 import { distSqToRing, orientedRectRing, pointInRing, ringTerrainRange, type EastBuckets } from "./eastShared";
 import { isInRingRoadCore } from "./ringRoadCoreShared";
 import { PETER_RUSSELL_BOULDERS } from "./ringRoadCoreSE";
-import { DetailFrame, EGG, EGG_YAW, SIGN, SIGN_YAW } from "./ringRoadDetails";
+import { DetailFrame, EGG, EGG_YAW, SIGN, SIGN_SIZE, SIGN_YAW } from "./ringRoadDetails";
 import nodes from "./ringRoadNodes.json";
 
 // Optional tags may be completely absent in a new extract.
@@ -28,7 +29,7 @@ const steel = new THREE.Color(0x393e42);
 const cedar = new THREE.Color(0xb37645);
 const aluminium = new THREE.Color(0xa7b2b6);
 
-function bench(f: DetailFrame, item: Site, width: number): void {
+export function bench(f: DetailFrame, item: Pick<Site, "colour" | "back">, width: number): void {
   const slats = new THREE.Color(
     item.colour === "red" ? 0xb33f34 : item.colour === "maroon" ? 0x873b37 :
     item.colour === "grey" ? 0x989795 : 0xac7047,
@@ -45,7 +46,7 @@ function bench(f: DetailFrame, item: Site, width: number): void {
   }
 }
 
-function picnicTable(f: DetailFrame): void {
+export function picnicTable(f: DetailFrame): void {
   for (let i = -2; i <= 2; i++) f.box(0, 0.75, i * 0.15, 1.84, 0.065, 0.14, cedar);
   for (const side of [-1, 1]) {
     const x = side * 0.62;
@@ -58,7 +59,7 @@ function picnicTable(f: DetailFrame): void {
   }
 }
 
-function bin(f: DetailFrame): void {
+export function bin(f: DetailFrame): void {
   f.box(0, 0.28, 0, 0.52, 0.9, 0.52, steel);
   f.box(0, 0.74, 0, 0.55, 0.044, 0.55, new THREE.Color(0xe5b139));
   f.box(0, 0.85, 0, 0.41, 0.19, 0.39, new THREE.Color(0x151719));
@@ -98,7 +99,7 @@ function bicycle(f: DetailFrame, x: number, paint: THREE.Color): void {
   f.box(x, 0.99, 0.34, 0.49, 0.034, 0.04, steel);
 }
 
-function bikeRack(f: DetailFrame, count: number, id: number, depth: number): void {
+export function bikeRack(f: DetailFrame, count: number, id: number, depth: number): void {
   f.box(0, -depth / 2, 0, count * 0.8, depth, 1.86, new THREE.Color(0xcac4b8));
   for (let i = 0; i < count; i++) {
     const x = (i - (count - 1) / 2) * 0.8;
@@ -129,7 +130,7 @@ export function buildCoreFurniture(
   const block = (e: number, n: number, w: number, d: number, yaw: number, height: number) => {
     obstacles.push({ footprint: orientedRectRing(e, n, w, d, yaw), maxY: terrain.heightAt(e, n) + height });
   };
-  block(...SIGN, 9.23, 0.89, SIGN_YAW, 2.35);
+  block(...SIGN, SIGN_SIZE[0], SIGN_SIZE[1], SIGN_YAW, 2.35);
   block(...EGG, 3.5, 3.04, EGG_YAW, 2.6);
   for (const [e, n] of trunks) block(e, n, 0.35, 0.35, 0, 3);
   for (const [e, n, r] of PETER_RUSSELL_BOULDERS) block(e, n, r * 1.6, r * 1.6, 0, r * 2);
@@ -147,7 +148,8 @@ export function buildCoreFurniture(
   const clearGrass: Disc[] = [[...SIGN, 4.7]];
   for (const item of sites) {
     const { e, n, kind } = item;
-    if (!isInRingRoadCore(e, n)) continue;
+    // The Engineering quad (A14) has its own seats, racks and bins
+    if (!isInRingRoadCore(e, n) || inA14(e, n)) continue;
     const path = pavement.nearestPathMask(e, n, MASK_WALKWAY, 20);
     // Compass headings are clockwise from north; local +Z faces south at yaw 0.
     const yaw = item.direction != null ? Math.PI - item.direction * Math.PI / 180 :

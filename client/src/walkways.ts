@@ -12,7 +12,7 @@ export interface Stop {
 /** Arrival points are on open ground facing the landmark, not at building centroids. */
 export const destinations: Stop[] = [
   { name: "Waterloo sign", e: 139.21, n: -110.95, yaw: 0.74 },
-  { name: "Physics", e: 69.01, n: -2.86, yaw: -0.32 },
+  { name: "Physics", e: 73.81, n: -15.73, yaw: -1.11 },
   { name: "MC Egg", e: -20.43, n: 132.4, yaw: 0.14 },
   { name: "Student Life Centre", e: -128.12, n: 98.93, yaw: 0.78 },
   { name: "Davis Centre", e: 92.01, n: 151.66, yaw: 0.14 },

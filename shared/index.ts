@@ -70,7 +70,8 @@ export type PathKind =
   | "crossing"
   | "cycleway";
 
-export type PathSurface = "concrete" | "asphalt" | "gravel" | "dirt";
+/** Slabs, pavers, planks and herringbone brick are the unit paving of the campus walks. They count as concrete for grading. */
+export type PathSurface = "concrete" | "asphalt" | "gravel" | "dirt" | "slabs" | "pavers" | "planks" | "herringbone" | "setts" | "tarmac" | "flags";
 
 export interface Path {
   kind: PathKind;
@@ -85,6 +86,12 @@ export interface Path {
   surface?: PathSurface;
   /** True when the path segment crosses water/terrain on a bridge structure. */
   bridge?: boolean;
+  /** The main trail at its junctions. Side paths end at its edge instead of running across it. */
+  through?: boolean;
+  /** Crosses a paved court, so it guides walkers without a strip of its own. */
+  court?: boolean;
+  /** Which way the map border runs where it cuts off the first and the last point. */
+  cut?: [first?: "north" | "east", last?: "north" | "east"];
 }
 
 export interface ParkingLot {

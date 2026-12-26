@@ -1,5 +1,23 @@
 # Handoff: campus verification A09–A12
 
+## Final pass, 2026-12-25
+
+This section is newer than the rest of this page and the four area files. A09–A12 were compared, repaired and swept again. They wait for the user's review. Nothing is committed, and the README rows are not ticked.
+
+**Checks on the final source:** typecheck and build exit 0. All A09–A12 checks pass in this checkout. The full verify passes in a copy of the project with A14 switched off. In this checkout two verify groups fail, both on A14 ground that another session was still editing (lots `w309783312` and `w556547010`).
+
+**Repairs in this pass**
+
+- Map border: walks, drives and road lines now run to the edge with a straight cut. No round caps or short stops.
+- Widths: gradual tapers where walks and drives changed width suddenly (`NARROWED` in `a10Site.ts`, `a12-taper-split` in `a12Site.ts`, `w145079003` in `a01Lots.ts`).
+- LRT platform beside Seagram: the ramp now ends at the sidewalk's edge. Before, it covered 5.8 m² of the walk.
+- Ambulance station: openings stay on their wall.
+- Seven landscape stones moved off the park drive, and two bleachers and two light poles moved clear of paths and lots at the west diamonds.
+
+**New regression checks:** openings past a wall end, stones on paving (`a11_checks.ts`); walks short of the border, sudden width steps, poles, fences and stands on paving (`a12_checks.ts`); platform ramp over a walk (`a10_checks.ts`).
+
+**Not confirmed against live Hanzpo:** the rear and west side of the recreation complex, the side walls of the Luther Village residences, and the joint between the Servery wings. South of Westmount, Hanzpo has only generic buildings.
+
 Snapshot taken 2026-12-23 at about 21:10 EST, with weekly usage at 97%. Four sessions were **still editing this checkout** at that time. Check `git status`, file times and any `docs/handoff/A09.md` to `A12.md` files first: those are written by the sessions themselves and are newer than this page.
 
 Items marked *(from logs)* were read from the sessions' saved check output. Nothing here was re-run while writing this guide.

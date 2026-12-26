@@ -12,6 +12,7 @@ import { buildA09Landmarks } from "./a09Seagram";
 import { buildA10Landmarks } from "./a10Seagram";
 import { buildA11Landmarks } from "./a11Westmount";
 import { buildA12Landmarks } from "./a12Park";
+import { buildA14Landmarks } from "./a14Core";
 import { buildEastCampusLandmarks } from "./eastCampus";
 import { buildEngineeringLandmarks } from "./engineering";
 import { buildLesterColumbiaLandmarks } from "./lesterColumbia";
@@ -94,6 +95,7 @@ function createLandmarkPipeline(
     { weightMs: 250, run: () => merge(buildA10Landmarks(world, unclaimedParking(), pavement, terrain, maxAnisotropy), "seagramPark") },
     { weightMs: 200, run: () => merge(buildA11Landmarks(world, unclaimedParking(), pavement, terrain, maxAnisotropy), "westmountBauer") },
     { weightMs: 320, run: () => merge(buildA12Landmarks(world, unclaimedParking(), pavement, terrain, maxAnisotropy), "parkBauer") },
+    { weightMs: 340, run: () => merge(buildA14Landmarks(world, unclaimedParking(), pavement, terrain, maxAnisotropy), "engineeringQuad") },
     { weightMs: 260, run: () => merge(buildEastCampusLandmarks(world, unclaimedParking(), pavement, terrain, maxAnisotropy), "eastCampus") },
     {
       weightMs: 310,

@@ -3,6 +3,7 @@ import type { BayRow } from "./a02Lots";
 import { plotPoint, type Plot, type Volume } from "./a04Site";
 import { joinSidewalk } from "./a05Access";
 import { site, toSite } from "./a05Site";
+import { pointInRing as inside, ringTest } from "./pavement";
 
 // Seagram East, the KW Granite Club and the north-east of Waterloo Park (A10),
 // in local east and north metres. Positions follow the 2026 satellite view,
@@ -11,15 +12,7 @@ import { site, toSite } from "./a05Site";
 /** Everything between Seagram and the light rail, as far as the east edge of the map. */
 export const A10_RING: Vec2[] = [[653, -153], [668, -128.8], [898, 57], [915, 66], [969.4, 109], [969.4, -469], [941.2, -434], [921.8, -410.8], [829, -298.5], [785, -249.7], [752.7, -221.4], [729.5, -202.9], [671, -156.3], [660, -147.4]];
 export const EDGE = 968.6;
-const inside = (x: number, y: number, ring: Vec2[]): boolean => {
-  let odd = false;
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    const [a, b] = ring[i], [c, d] = ring[j];
-    if (b > y !== d > y && x < (c - a) * (y - b) / (d - b) + a) odd = !odd;
-  }
-  return odd;
-};
-export const inA10 = (e: number, n: number): boolean => inside(e, n, A10_RING);
+export const inA10 = ringTest(A10_RING);
 
 // Seagram by metres along its mapped line and metres towards the park. The line
 // starts at the crosswalk beside the rail crossing.
@@ -47,27 +40,31 @@ export class SeagramStop {
   static readonly to: Vec2 = [722.8, -204.1];
   static readonly half = 2.15;
   static readonly ramp = 3.1;
+  /** The Seagram ramp starts this far along the deck and ends at the slanted edge of the sidewalk. */
+  static readonly top = 1.34;
+  static toe(v: number): number { return -1.74 + 0.177 * v; }
   readonly length = Math.hypot(56.2, 44.8);
   private readonly ends: [number, number];
-  private readonly toes: [number, number];
+  private readonly toes: [number, number, number];
   constructor(ground: (e: number, n: number) => number, lift: number) {
     const at = (s: number) => ground(...this.at(s, 0)), { length } = this;
     // One even slope that stays above the ground between its ends
     let high = 0;
     for (let s = 0; s <= length; s += 3) high = Math.max(high, at(s) - at(0) - (at(length) - at(0)) * s / length);
     this.ends = [at(0) + high + 0.41, at(length) + high + 0.41];
-    this.toes = [at(-SeagramStop.ramp) + lift, at(length + SeagramStop.ramp) + lift];
+    const { half, ramp, toe } = SeagramStop, corner = (v: number) => ground(...this.at(toe(v), v)) + lift;
+    this.toes = [corner(-half), corner(half), at(length + ramp) + lift];
   }
   at(s: number, v: number): Vec2 { const [u, w] = [56.2 / this.length, -44.8 / this.length]; return [SeagramStop.from[0] + u * s - w * v, SeagramStop.from[1] + w * s + u * v]; }
-  /** Height `s` metres from the Seagram end. The ramps lie beyond both ends. */
-  level(s: number): number {
-    const { ends: [a, b], toes: [p, q], length } = this, { ramp } = SeagramStop;
-    return s < 0 ? a + (p - a) * -s / ramp : s > length ? b + (q - b) * (s - length) / ramp : a + (b - a) * s / length;
+  /** Height `s` metres from the Seagram end and `v` to its left. */
+  level(s: number, v = 0): number {
+    const { ends: [a, b], toes: [l, r, q], length } = this, { half, ramp, top } = SeagramStop, deck = a + (b - a) * top / length, foot = l + (r - l) * (v + half) / (2 * half), toe = SeagramStop.toe(v);
+    return s < top ? deck + (foot - deck) * (top - s) / (top - toe) : s > length ? b + (q - b) * (s - length) / ramp : a + (b - a) * s / length;
   }
   height(e: number, n: number): number | undefined {
-    const x = e - SeagramStop.from[0], y = n - SeagramStop.from[1], u = 56.2 / this.length, w = -44.8 / this.length, s = x * u + y * w, v = Math.abs(y * u - x * w);
-    if (s < -SeagramStop.ramp || s > this.length + SeagramStop.ramp || v > SeagramStop.half) return;
-    return this.level(s);
+    const x = e - SeagramStop.from[0], y = n - SeagramStop.from[1], u = 56.2 / this.length, w = -44.8 / this.length, s = x * u + y * w, v = y * u - x * w;
+    if (Math.abs(v) > SeagramStop.half || s < SeagramStop.toe(v) || s > this.length + SeagramStop.ramp) return;
+    return this.level(s, v);
   }
 }
 /** This width tells the path builder that the street's lines are drawn with the A10 details. */
@@ -141,8 +138,8 @@ export const A10_WALKS: Walk[] = [
   [4.2, "asphalt", [934.2, -224.7], [931.6, -240], [928.4, -252], [926.8, -272], [926.6, -290], [928.8, -308], [933.4, -324], [940.4, -338], [949, -347.6], [958.4, -353.4], [969, -359.4]],
   [2.8, "asphalt", [897.7, -245.3], [910.6, -258.4], [926.8, -272]], [2.8, "asphalt", [910.6, -258.4], [911.4, -265], [907.8, -279]],
   // Round the farm and the playground
-  [4.4, "asphalt", [901.6, -360.4], [908.4, -356.4], [919.4, -353.8]], [3.2, "asphalt", [924.4, -391.2], [930.8, -384.4], [938, -382.4], [947, -382.6], [959.4, -385.4]],
-  [2.2, "asphalt", ...Array.from({ length: 17 }, (_, i): Vec2 => { const a = Math.PI * (0.32 + 1.36 * i / 16); return [965.4 + 6.1 * Math.cos(a), -387.4 + 6.1 * Math.sin(a)]; })],
+  [4.4, "asphalt", [901.6, -360.4], [908.4, -356.4], [919.4, -353.8]], [3.2, "asphalt", [925.82, -389.39], [930.8, -384.4], [938, -382.4], [947, -382.6], [959.4, -385.4]],
+  [2.2, "asphalt", ...Array.from({ length: 19 }, (_, i): Vec2 => { const a = Math.PI * (0.235 + 1.53 * i / 18); return [965.4 + 6.1 * Math.cos(a), -387.4 + 6.1 * Math.sin(a)]; })],
   [2.4, "asphalt", [961.4, -392], [959.8, -398.6], [962.4, -406], [969, -411.4]],
 ];
 
@@ -171,6 +168,12 @@ const REPLACED: [Vec2, Vec2][] = [
   [[709.4, -139.7], [729.5, -121.9]], [[840.5, -86], [810.4, -49]], [[840.5, -86], [771.8, -142]], [[824.7, -98.7], [794.6, -61.6]], [[739.4, -106], [810.4, -49]], [[740.7, -134.4], [754.2, -122.5]], [[800.1, -36.5], [810.4, -49]],
   [[682.6, -140], [709.4, -139.7]], [[742.8, -160.7], [763.5, -195.8]], [[897.7, -245.3], [844.1, -253.4]],
 ];
+
+/** Ends where a wide trail narrows to the half width of the one it runs on into. */
+export const NARROWED: [Vec2, number][] = [[[751.37, -255.44], 1.5], [[402.45, -61.60], 1]];
+
+/** Where the south sidewalk of Seagram reaches the wide mouth of the lot beside the club, and its point inside. */
+export const LOT_MOUTH: [Vec2, Vec2] = [[875.35, 12.08], [872.232475664028, 9.569961800231905]];
 
 /** Buildings that the map does not have, or has in another shape, as boxes above their floor in their own frame. */
 export interface A10Plan { plot: Plot; floor: number; volumes: Volume[] }
@@ -231,7 +234,10 @@ function endAtPad(points: Vec2[]): Vec2[] {
 export function withA10Access(source: WorldData): WorldData {
   const world = { ...source };
   const joins: Vec2[] = [];
-  const curbside = [[36, SEAGRAM_WALK], ...[120, 200, 236, 249, 291, 301, 323, 392].map(s => [s, SEAGRAM_WALK])].map(([s, v]) => seagram(s, v));
+  const kerbside: Vec2[] = [[36, SEAGRAM_WALK], ...[120, 200, 236, 249, 291, 301, 323, 392].map(s => [s, SEAGRAM_WALK])].map(([s, v]) => seagram(s, v));
+  // It has a point at the edge of the lot's mouth, where its paving stops.
+  const mouth = kerbside.findIndex(q => Math.hypot(q[0] - LOT_MOUTH[1][0], q[1] - LOT_MOUTH[1][1]) < 0.05);
+  const curbside = [...kerbside.slice(0, mouth + 1), LOT_MOUTH[0], ...kerbside.slice(mouth + 1)];
   const paths = world.paths.flatMap((p): Path[] => {
     const pts = p.points, first = pts[0];
     // The lane behind the club is part of its lot
@@ -245,6 +251,9 @@ export function withA10Access(source: WorldData): WorldData {
     if (p.kind === "sidewalk" && pts.some(q => near(q, [682.6, -140])) && pts.length > 4) return [{ ...p, points: near(first, [682.6, -140]) ? [first, ...curbside] : [...[...curbside].reverse(), pts[pts.length - 1]] }];
     // The path behind the south diamond ends at the gate beside the dugout.
     if (near(first, [844.1, -253.4]) && pts.length > 4) return [{ ...p, width: 3.2, surface: "asphalt", points: endAtPad([...pts.filter(([e]) => e < 822.5).reverse(), [824.4, -239.2]]) }];
+    // The north sidewalk and the walk of the last house run on to the edge of the map.
+    if (p.kind === "sidewalk" && pts.length > 1 && near(pts[pts.length - 1], [966, 103.5])) return [{ ...p, points: [...pts, [973.2, 109.2]] }];
+    if (p.kind === "footway" && near(pts[pts.length - 1], [967.6, 114.5])) return [{ ...p, points: [...pts, [973.6, 118.7]] }];
     const [, width, surface] = SURFACED.find(([q]) => near(first, q)) ?? [];
     return [width && pts.length > 1 ? { ...p, width, surface: surface ?? p.surface } : p];
   });

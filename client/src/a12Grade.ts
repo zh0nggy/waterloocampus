@@ -2,8 +2,9 @@ import type { Vec2, WorldData } from "@wc/shared";
 import type { GradeZone } from "./a05Grade";
 import { site, toSite } from "./a05Site";
 import { A12_PLANS, COMPLEX_FLOOR, PAVILION_FLOOR, SERVERY_DECK } from "./a12Plans";
-import { A12_LOTS, A12_ROADS, A12_ROAD_LOTS, DIAMONDS, EVENT_COURT, PICNIC_BEDS, SKATE_CENTRE, SKATE_R, SPLASH_PLAZA } from "./a12Site";
+import { A12_LOTS, A12_ROADS, A12_ROAD_LOTS, DIAMONDS, EVENT_COURT, PICNIC_BEDS, SKATE_CENTRE, SKATE_R, SPLASH_PLAZA, TIMBER_BRIDGE } from "./a12Site";
 import type { Terrain } from "./terrain";
+import { pointInRing as inRing } from "./pavement";
 
 // Finished ground in the south of Waterloo Park (A12). Bauer is level from one
 // sidewalk to the other, each lot and court is one plane, every building stands
@@ -24,14 +25,6 @@ const clamp = (t: number) => Math.max(0, Math.min(1, t)), smooth = (t: number) =
 type Level = (e: number, n: number) => number;
 type Box = [e0: number, e1: number, n0: number, n1: number];
 
-const inRing = (e: number, n: number, ring: Vec2[]): boolean => {
-  let odd = false;
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    const [a, b] = ring[i], [c, d] = ring[j];
-    if (b > n !== d > n && e < (c - a) * (n - b) / (d - b) + a) odd = !odd;
-  }
-  return odd;
-};
 /** Distance to a line and metres along it. */
 function onLine(e: number, n: number, line: Vec2[]): { d: number; s: number } {
   let best = { d: Infinity, s: 0 }, past = 0;
@@ -220,6 +213,19 @@ function settled(terrain: Terrain): Float32Array {
   return h;
 }
 
+/** The ditch below the timber bridge at the tracks. The survey caught the deck itself, which left a bank standing through it. */
+function ditch(terrain: Terrain): GradeZone {
+  const [a, b] = TIMBER_BRIDGE, len = Math.hypot(b[0] - a[0], b[1] - a[1]), u: Vec2 = [(b[0] - a[0]) / len, (b[1] - a[1]) / len], reach = 5.2;
+  const at = (s: number, w: number): Vec2 => toSite(a[0] + u[0] * s - u[1] * w, a[1] + u[1] * s + u[0] * w), bed = terrain.heightAt(...a) - 0.6;
+  return {
+    ring: [at(0.4, -reach), at(len + 3, -reach), at(len + 3, reach), at(0.4, reach)],
+    level: (x, z, ground) => {
+      const [e, n] = site(x, z), s = (e - a[0]) * u[0] + (n - a[1]) * u[1], w = Math.abs((n - a[1]) * u[0] - (e - a[0]) * u[1]);
+      return ground + (Math.min(ground, bed) - ground) * smooth(Math.min(s - 0.4, len + 0.6 - s) / 2.4) * smooth((reach - w) / 2.8);
+    },
+  };
+}
+
 /** The zone here comes ahead of those west of it, whose ground it continues. */
 export function a12Grades(terrain: Terrain, world: WorldData, west: GradeZone[]): GradeZone[] {
   if (terrain.isFlat) return west;
@@ -237,7 +243,7 @@ export function a12Grades(terrain: Terrain, world: WorldData, west: GradeZone[])
     share[j * w + i] = smooth(Math.min(e > 510 && e < 930 && n < N1 - 12 ? 1 : onLine(e, n, rim).d / 9, wet / 3));
   }
   const part = sampled(share, w, d);
-  return [{
+  return [ditch(terrain), {
     ring: RING.map(p => toSite(...p)),
     level: (x, z, survey) => {
       const [e, n] = site(x, z), joined = e < 510 ? west.find(q => inRing(x, z, q.ring)) : undefined, ground = joined?.level(x, z, survey) ?? survey;

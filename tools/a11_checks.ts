@@ -3,11 +3,13 @@ import * as THREE from "three";
 import type { Vec2, WorldData } from "@wc/shared";
 import { clearBays } from "../client/src/a02Lots";
 import { A11_ADDED, A11_APARTMENTS, A11_BUILDINGS, A11_SOUTH, A11_TERRACES, doorsAlong, trimSouth } from "../client/src/a11Plans";
-import { A11_LOTS, A11_ROADS, A11_ROWS, inA11 } from "../client/src/a11Site";
+import { A11_CARRIAGEWAY, A11_LOTS, A11_ROADS, A11_ROWS, inA11, WIDE_CARRIAGEWAY } from "../client/src/a11Site";
 import { computeMapBounds } from "../client/src/bounds";
 import { FootprintCollider, type Obstacle } from "../client/src/collision";
 import { A11_GOALS, A11_LAMPS, A11_TREES, DOG_RUN, lampSpots, TIMBER_FENCES } from "../client/src/landmarks/a11Grounds";
-import { MASK_ANY_ROAD, PavementIndex, pointInRing } from "../client/src/pavement";
+import { WALL_OVERRUNS } from "../client/src/landmarks/a04Walls";
+import { WP_ARMOUR_BOULDERS } from "../client/src/landmarks/waterlooParkSouth";
+import { MASK_ALL_PATHS, MASK_ANY_ROAD, PavementIndex, pointInRing } from "../client/src/pavement";
 import type { Terrain } from "../client/src/terrain";
 
 const say = (p: Vec2) => p.map(v => v.toFixed(1)).join(",");
@@ -104,12 +106,48 @@ export function westmountFaults(scene: THREE.Object3D, world: WorldData, terrain
     const top = down.intersectObject(built, true)[0]?.point.y ?? -Infinity;
     expect(top > ground(e, n) + height * 0.45 && top < ground(e, n) + height + 3, "building", `${id} is ${(top - ground(e, n)).toFixed(1)} m high, not ${height}`);
   }
+  // University and Westmount are divided here: no yellow line, and no kerb across a carriageway.
+  const sides = world.paths.filter(p => p.kind === "arterial" && (p.width === A11_CARRIAGEWAY || p.width === WIDE_CARRIAGEWAY) && /^(University|Westmount)/.test(p.name ?? "")).flatMap(p => p.points.slice(1).map((b, i) => ({ a: p.points[i], b, half: p.width! / 2 })));
+  const onSide = (x: number, y: number, inset: number) => sides.some(({ a, b, half }) => {
+    const u = b[0] - a[0], v = b[1] - a[1], len = Math.hypot(u, v), t = ((x - a[0]) * u + (y - a[1]) * v) / len;
+    return t > 1 && t < len - 1 && Math.abs((y - a[1]) * u - (x - a[0]) * v) < (half - inset) * len;
+  });
+  expect(sides.length > 20, "carriageway", `only ${sides.length} pieces of carriageway`);
+  const paint = scene.getObjectByName("paths-markings"), kerbs = scene.getObjectByName("paths-curbs"), surfaces = scene.getObjectByName("paths-surfaces");
+  assert(paint instanceof THREE.Mesh && kerbs instanceof THREE.Mesh && surfaces instanceof THREE.Mesh, "Missing the paving meshes");
+  for (const [mesh, kind] of [[paint, "yellow line"], [kerbs, "kerb"]] as const) {
+    const at = mesh.geometry.getAttribute("position"), tint = mesh.geometry.getAttribute("color"), found = new Set<string>();
+    for (let i = 0; i < at.count; i += 3) {
+      if (mesh === paint && tint.getX(i) < tint.getZ(i) * 3) continue;
+      const x = (at.getX(i) + at.getX(i + 1) + at.getX(i + 2)) / 3, y = -(at.getZ(i) + at.getZ(i + 1) + at.getZ(i + 2)) / 3;
+      if (y < -380 && y > north && x > 60 && onSide(x, y, 0.6)) found.add(`${Math.round(x)},${Math.round(y)}`);
+    }
+    for (const spot of [...found].slice(0, 6)) expect(false, "carriageway", `a ${kind} in the middle of it at ${spot}`);
+  }
+  // Side paths end at the edge of the gravel trails, which keep their colour from side to side.
+  const gravel = new THREE.Color(0xb6aea0), trails = world.paths.filter(p => p.through);
+  expect(trails.length >= 3, "trail", `only ${trails.length} through trails`);
+  // Looked up by 4 m squares, as the paving of the whole map is one mesh
+  const laid = surfaces.geometry.getAttribute("position"), tint = surfaces.geometry.getAttribute("color"), squares = new Map<string, Vec2[][]>(), square = (x: number, y: number) => `${Math.floor(x / 4)},${Math.floor(y / 4)}`;
+  const spotsOf = trails.flatMap(trail => [...trace(trail.points, 1)].filter(({ end }) => end >= 2.5).flatMap(({ p: [e, n], u }) => [-1, 0, 1].map((side): Vec2 => [e - u[1] * side, n + u[0] * side])))
+    .filter(p => !pavement.inPathMask(...p, MASK_ANY_ROAD, 0.3) && !pavement.inParking(...p));
+  for (const p of spotsOf) squares.set(square(...p), []);
+  for (let i = 0; i < laid.count; i += 3) {
+    if (Math.abs(tint.getX(i) - gravel.r) + Math.abs(tint.getZ(i) - gravel.b) < 0.02) continue;
+    const tri = [0, 1, 2].map((k): Vec2 => [laid.getX(i + k), -laid.getZ(i + k)]), xs = tri.map(p => Math.floor(p[0] / 4)), ys = tri.map(p => Math.floor(p[1] / 4));
+    if (Math.max(...xs) - Math.min(...xs) > 50 || Math.max(...ys) - Math.min(...ys) > 50) continue;
+    for (let x = Math.min(...xs); x <= Math.max(...xs); x++) for (let y = Math.min(...ys); y <= Math.max(...ys); y++) squares.get(`${x},${y}`)?.push(tri);
+  }
+  for (const p of spotsOf) expect(!squares.get(square(...p))!.some(tri => pointInRing(...p, tri)), "trail", `other paving across it at ${say(p)}`);
   // The ground, roads and buildings all reach the same south edge
   const edge = computeMapBounds(world, terrain).minN;
   expect(Math.abs(edge + 860.05) < 0.02, "edge", `the map ends at ${edge.toFixed(1)}`);
   let past = 0;
   built.traverse(o => { if (o instanceof THREE.Mesh && !(o instanceof THREE.InstancedMesh)) { const at = o.geometry.getAttribute("position"); for (let i = 0; i < at.count; i++) if (at.getZ(i) > 860.1) past++; } });
   expect(past === 0, "edge", `${past} corners lie past the south edge`);
+  // Every window and door lies on its wall, and no stone stands on paving.
+  for (const p of WALL_OVERRUNS) expect(false, "opening", `runs past the end of its wall at ${say(p)}`);
+  for (const p of WP_ARMOUR_BOULDERS) expect(!pavement.inPathMask(...p, MASK_ALL_PATHS, 0.7) && !pavement.inParking(...p), "stone", `on paving at ${say(p)}`);
   return { faults, summary: `${spots} lot spots, ${mapped} route points, ${doors.length} doors, ${bays.length} bays, ${A11_LAMPS.length} lamps and ${A11_BUILDINGS.size} buildings` };
 }
 

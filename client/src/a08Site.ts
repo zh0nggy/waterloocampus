@@ -339,21 +339,21 @@ function settled(terrain: Terrain): (x: number, z: number) => number {
   const spans = A08_WALLS.flatMap(line => line.slice(1).map((b, i): [Vec2, Vec2] => [line[i], b]));
   const side = (a: Vec2, b: Vec2, x: number, z: number) => (b[0] - a[0]) * (z - a[1]) - (b[1] - a[1]) * (x - a[0]);
   const parted = (x: number, z: number, u: number, v: number) => spans.some(([a, b]) => side(a, b, x, z) * side(a, b, u, v) < 0 && side([x, z], [u, v], ...a) * side([x, z], [u, v], ...b) < 0);
-  const cuts = new Map<number, number[]>();
+  const cuts = new Array<number[] | undefined>(free.length);
   for (const [a, b] of spans) for (let j = Math.floor(Math.min(a[1], b[1]) - Z0) - 1; j <= Math.max(a[1], b[1]) - Z0 + 2; j++) for (let i = Math.floor(Math.min(a[0], b[0]) - X0) - 1; i <= Math.max(a[0], b[0]) - X0 + 2; i++) {
     const k = j * w + i, open = [[-1, 0], [1, 0], [0, -1], [0, 1]].flatMap(([u, v]) => parted(X0 + i, Z0 + j, X0 + i + u, Z0 + j + v) ? [] : [k + u + v * w]);
-    if (open.length < 4) cuts.set(k, open);
+    if (open.length < 4) cuts[k] = open;
   }
   const cells: number[] = [];
   for (let k = 0; k < free.length; k++) if (free[k]) cells.push(k);
   for (let pass = 0; pass < 160; pass++) for (const k of cells) {
-    const open = cuts.get(k), mean = open ? open.reduce((sum, q) => sum + h[q], 0) / Math.max(1, open.length) : (h[k - 1] + h[k + 1] + h[k - w] + h[k + w]) / 4, p = pull[k];
+    const open = cuts[k], mean = open ? open.reduce((sum, q) => sum + h[q], 0) / Math.max(1, open.length) : (h[k - 1] + h[k + 1] + h[k - w] + h[k + w]) / 4, p = pull[k];
     h[k] += (p > 0.05 ? 1.2 : 1.6) * (mean + p * (aim[k] - mean) - h[k]);
   }
   return (x, z) => {
     const u = Math.max(0, Math.min(w - 1.001, x - X0)), v = Math.max(0, Math.min(d - 1.001, z - Z0)), i = Math.floor(u), j = Math.floor(v), k = j * w + i, s = u - i, t = v - j;
     const corners: [number, number, number, number][] = [[k, (1 - s) * (1 - t), i, j], [k + 1, s * (1 - t), i + 1, j], [k + w, (1 - s) * t, i, j + 1], [k + w + 1, s * t, i + 1, j + 1]];
-    if (corners.some(([q]) => cuts.has(q))) {
+    if (corners.some(([q]) => cuts[q])) {
       const open = corners.filter(([, , a, b]) => !parted(x, z, X0 + a, Z0 + b)), weight = open.reduce((sum, c) => sum + c[1], 0);
       if (weight > 1e-6) return open.reduce((sum, [q, c]) => sum + h[q] * c, 0) / weight;
     }

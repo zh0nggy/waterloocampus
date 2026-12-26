@@ -1,19 +1,24 @@
 import { stationBounds } from "./transitPlaza";
 import C from "clipper-lib";
-import type { ParkingLot, Railway, Vec2 } from "@wc/shared";
+import type { ParkingLot, Path, Railway, Vec2 } from "@wc/shared";
 import { A06_JOINED_LOTS, PUMP_RING, PUMP_SLAB, STATION_LOT, STATION_PAVING } from "./a06Site";
 import { A04_LOT_IDS } from "./a04Site";
 import { A07_LOT_IDS } from "./a07Site";
 import { A08_LOT_IDS, A08_ROAD_LOTS } from "./a08Site";
 import { A09_LOT_IDS, A09_PIECES, A09_ROAD_LOTS } from "./a09Site";
-import { A10_LOT_IDS, A10_ROAD_LOTS } from "./a10Site";
-import { A11_LOT_IDS, A11_RING } from "./a11Site";
+import { A10_LOT_IDS, A10_ROAD_LOTS, LOT_MOUTH } from "./a10Site";
+import { A11_LOT_IDS, A11_RING, A11_ROAD_LOTS, A11_SEAMS } from "./a11Site";
 import { A12_LOT_IDS, A12_RING, A12_ROAD_LOTS } from "./a12Site";
+import { A14_LOT_IDS, A14_RING } from "./a14Site";
+import { site } from "./a05Site";
+import { CAMPUS_COLORS, RING_ROAD } from "./campusPaving";
 import { A01_GUARD, A02_POLY, A03_POLY, A04_POLY, A05_POLY, A06_POLY, A07_POLY, A08_POLY, A10_POLY } from "./terrain";
 
 // Boolean operations use integer coordinates. The same rounded vertices go to
 // both sides of each joint, including the opening through a raised curb.
 const scale = 10000;
+/** Widest slit between two campus paths and largest enclosed scrap of lawn that are paved over, in metres and square metres. */
+const SLIT = 0.7, SCRAP = 3;
 const toMetres = (ring: C.Path): Vec2[] => ring.map(({ X, Y }) => [X / scale, Y / scale]);
 
 function contour(points: Vec2[], hole = false): C.Path {
@@ -101,7 +106,7 @@ function inA05(buffer: number, x: number, y: number, u: number, v: number): bool
 // endpoints outside, stopping on the original miter at the next map node.
 export function inDistrict([x, y]: Vec2, [u, v]: Vec2 = [x, y]): boolean {
   return intersects(A01_GUARD, 12, x, y, u, v) || intersects(A02_POLY, 8, x, y, u, v) ||
-    intersects(A03_POLY, eastMargin, x, y, u, v) || inA05(eastMargin, x, y, u, v) || inA06([x,y], [u,v]) || inA04([x, y], [u, v]) || inAlbert([x, y], [u, v]) || inA09([x, y], [u, v]) || inSeagram([x, y], [u, v]) || intersects(A11_RING, eastMargin, x, y, u, v) || intersects(A12_RING, eastMargin, x, y, u, v) ||
+    intersects(A03_POLY, eastMargin, x, y, u, v) || inA05(eastMargin, x, y, u, v) || inA06([x,y], [u,v]) || inA04([x, y], [u, v]) || inAlbert([x, y], [u, v]) || inA09([x, y], [u, v]) || inSeagram([x, y], [u, v]) || intersects(A11_RING, eastMargin, x, y, u, v) || A11_SEAMS.some(seam => intersects(seam, 0, x, y, u, v)) || intersects(A12_RING, eastMargin, x, y, u, v) || intersects(A14_RING, eastMargin, x, y, u, v) ||
     intersects(stationBounds, 0, x, y, u, v);
 }
 
@@ -151,13 +156,14 @@ function junction(corners: Vec2[]): Vec2[] {
 }
 
 type Layer = "surface" | "border" | "joint";
-type Draw = (rings: Vec2[][], color: number, rise: number, layer: Layer) => void;
+export type PavingPlan = ReturnType<DistrictPaving["plan"]>;
 
 /** Assemble the paved footprints before adding borders. Openings are the
  * actual intersections of the outlines, not distances to nearby centrelines. */
 export class DistrictPaving {
   private roads = new Map<number, C.Paths>();
   private walks = new Map<number, C.Paths>();
+  private trails = new Map<number, C.Paths>();
   private lots: C.Paths = [];
   private driveLots: C.Paths = [];
   private sidewalks: C.Paths = [];
@@ -165,7 +171,9 @@ export class DistrictPaving {
   private joints: C.Paths = [];
   private eastJoints: C.Paths = [];
   private neighbours: C.Paths = [];
-  private ends = new Map<string, { corners: Vec2[]; color: number; road: boolean }>();
+  /** Where asphalt meets the lawn without a raised curb. */
+  private flat: C.Paths = [];
+  private ends = new Map<string, { corners: Vec2[]; color: number; road: boolean; first: boolean; sidewalk: boolean }>();
 
   private readonly trackBeds: C.Paths;
   readonly onTrack: (e: number, n: number) => boolean;
@@ -184,16 +192,23 @@ export class DistrictPaving {
       const rings = [contour(lot.footprint), ...(lot.holes ?? []).map(h => contour(h, true))];
       if (lot.id === STATION_LOT) this.roads.set(STATION_PAVING, rings);
       else if (A09_ROAD_LOTS.has(lot.id)) { const tone = A09_ROAD_LOTS.get(lot.id)!; this.roads.set(tone, [...this.roads.get(tone) ?? [], ...rings]); }
+      else if (A11_ROAD_LOTS.has(lot.id)) this.roads.set(0x4b4f56, [...this.roads.get(0x4b4f56) ?? [], ...rings]);
       else if (A08_ROAD_LOTS.has(lot.id) || A10_ROAD_LOTS.has(lot.id) || A12_ROAD_LOTS.has(lot.id)) this.roads.set(0x54585f, [...this.roads.get(0x54585f) ?? [], ...rings]);
-      else (A06_JOINED_LOTS.has(lot.id) || A04_LOT_IDS.has(lot.id) || A07_LOT_IDS.has(lot.id) || A08_LOT_IDS.has(lot.id) || A09_LOT_IDS.has(lot.id) || A10_LOT_IDS.has(lot.id) || A11_LOT_IDS.has(lot.id) || A12_LOT_IDS.has(lot.id) ? this.driveLots : this.lots).push(...rings);
+      else (A06_JOINED_LOTS.has(lot.id) || A04_LOT_IDS.has(lot.id) || A07_LOT_IDS.has(lot.id) || A08_LOT_IDS.has(lot.id) || A09_LOT_IDS.has(lot.id) || A10_LOT_IDS.has(lot.id) || A11_LOT_IDS.has(lot.id) || A12_LOT_IDS.has(lot.id) || A14_LOT_IDS.has(lot.id) ? this.driveLots : this.lots).push(...rings);
     }
     this.add(PUMP_RING, PUMP_SLAB, true);
   }
 
-  add(points: Vec2[], color: number, road: boolean): void {
-    const layers = road ? this.roads : this.walks;
+  add(points: Vec2[], color: number, road: boolean, first = false): void {
+    const layers = road ? this.roads : first ? this.trails : this.walks;
     if (!layers.has(color)) layers.set(color, []);
     layers.get(color)!.push(contour(points));
+  }
+
+  /** An open court with planted islands. A walk that crosses an island covers it. */
+  court([ring, ...islands]: Vec2[][], color: number, road: boolean): void {
+    this.add(ring, color, road);
+    (road ? this.roads : this.walks).get(color)!.push(...islands.map(r => contour(r, true)));
   }
 
   /** A piece of sidewalk that ends the asphalt trails meeting it. */
@@ -202,7 +217,7 @@ export class DistrictPaving {
     this.sidewalks.push(contour(points));
   }
 
-  segment(a: Vec2, b: Vec2, corners: Vec2[], color: number, road: boolean, half: number, sidewalk = false, through = sidewalk): void {
+  segment(a: Vec2, b: Vec2, corners: Vec2[], color: number, road: boolean, half: number, sidewalk = false, through = sidewalk, first = false, cut: Path["cut"] = [undefined, undefined]): void {
     // Short legs and acute turns can fold a miter back on itself. Include
     // both full cross-sections in the union and bevel their outside corners.
     if (inA06(a, b) || inA04(a, b) || inAlbert(a, b) || !road && (intersects(A02_POLY, 8, ...a, ...b) || intersects(A03_POLY, eastMargin, ...a, ...b) ||
@@ -210,21 +225,23 @@ export class DistrictPaving {
       const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
       const section = ([x, y]: Vec2, sign: number): Vec2 =>
         [x - sign * half * dy / len, y + sign * half * dx / len];
-      corners = [section(a, 1), section(a, -1), section(b, -1), section(b, 1)];
+      // An end along the border of the map keeps its slant
+      corners = [section(a, 1), section(a, -1), section(b, -1), section(b, 1)].map((q, i) => cut[i < 2 ? 0 : 1] ? corners[i] : q);
     }
-    this.add(corners, color, road);
+    this.add(corners, color, road, first);
     if (sidewalk) {
       const strip = contour(corners);
       this.sidewalks.push(strip);
       // The short driveway aprons carry the through sidewalk. The
       // Campus Court aisle stays asphalt.
-      if (through && (inA06(a, b) || inA04(a, b) || inAlbert(a, b) || apronNodes.some(([x, y]) => (a[0] === x && a[1] === y) || (b[0] === x && b[1] === y)))) {
+      if (through && !LOT_MOUTH.every(q => [a, b].some(p => Math.hypot(p[0] - q[0], p[1] - q[1]) < 0.05)) && (inA06(a, b) || inA04(a, b) || inAlbert(a, b) || apronNodes.some(([x, y]) => (a[0] === x && a[1] === y) || (b[0] === x && b[1] === y)))) {
         this.continuousWalks.push(strip);
       }
     }
     for (const [i, point] of [a, b].entries()) {
-      const key = [road, color, ...point].join("/");
-      const end = this.ends.get(key) ?? { corners: [], road, color };
+      const key = [road, first, color, ...point].join("/");
+      const end = this.ends.get(key) ?? { corners: [], road, color, first, sidewalk: false };
+      end.sidewalk ||= sidewalk;
       end.corners.push(corners[2 * i], corners[2 * i + 1]);
       this.ends.set(key, end);
     }
@@ -238,25 +255,34 @@ export class DistrictPaving {
   }
 
   // Keep the border open where a run continues into the neighbouring district.
+  flush(points: Vec2[]): void {
+    this.flat.push(contour(points));
+  }
+
   continuation(points: Vec2[]): void {
     this.neighbours.push(contour(points));
   }
 
-  render(draw: Draw, options: {
+  /** Keep the clipped outlines separate from the much larger draped triangle buffers. */
+  plan(options: {
     roadPriority: number[]; aprons: Vec2[][]; service: number; concrete: number; joint: number;
     asphalt: number; cycle: number; boardwalk: Vec2[]; elevated: Vec2[][];
   }) {
-    for (const { corners, color, road } of this.ends.values()) {
+    for (const { corners, color, road, first, sidewalk } of this.ends.values()) {
       if (corners.length < 4) continue;
       const hull = junction(corners);
-      if (hull.length >= 3) this.add(hull, color, road);
+      if (hull.length < 3) continue;
+      this.add(hull, color, road, first);
+      // A trail ends at the whole corner of a sidewalk, too.
+      if (sidewalk) this.sidewalks.push(contour(hull));
     }
+    const layers: { rings: Vec2[][]; color: number; rise: number; layer: Layer }[] = [];
     const emitEx = (exPolys: C.ExPolygon[], color: number, rise = 0, layer: Layer = "surface") => {
       for (let i = 0; i < exPolys.length; i++) {
         const { outer, holes } = exPolys[i];
         const rings: Vec2[][] = [toMetres(outer)];
         for (let h = 0; h < holes.length; h++) rings.push(toMetres(holes[h]));
-        draw(rings, color, rise, layer);
+        layers.push({ rings, color, rise, layer });
       }
     };
 
@@ -293,13 +319,25 @@ export class DistrictPaving {
     // Roads and lots own their crossings. A cycle track keeps its full
     // width across pedestrian approaches, including the sidewalk joints.
     layer(this.walks.get(options.cycle) ?? [], options.cycle);
+    // A through trail keeps its full width, so the paths beside it end at its edge.
+    for (const [color, paths] of this.trails) layer(paths, color);
+    // Unit paving crosses asphalt courts and runs up to the edge of a sidewalk.
+    const campus = new Map<number, C.Paths>();
+    const sidewalks = expand(expand(clip(this.sidewalks), 0.12), -0.12);
+    const elevated = clip(options.elevated.map(r => contour(r)));
+    if ([...CAMPUS_COLORS].some(color => this.walks.has(color))) {
+      // It stops at the sides of a stair, or it would show between the treads.
+      const stairs = elevated.length ? expand(elevated, -0.05) : [];
+      const street = [...sidewalks, ...stairs];
+      for (const color of [...CAMPUS_COLORS].reverse()) if (this.walks.has(color)) campus.set(color, layer(clip(this.walks.get(color)!, street), color));
+    }
     // Close the slits between sidewalk sections, so that no asphalt shows at their bends.
-    layer(clip(this.walks.get(options.asphalt) ?? [], expand(expand(clip(this.sidewalks), 0.12), -0.12)), options.asphalt);
+    layer(clip(this.walks.get(options.asphalt) ?? [], sidewalks), options.asphalt);
     // The WCRI timber walk replaces the path surface across the deck.
     layer([contour(options.boardwalk)], 0x9a7756);
     const concrete = layer(this.walks.get(options.concrete) ?? [], options.concrete);
     for (const [color, paths] of this.walks) {
-      if (color !== options.cycle && color !== options.asphalt && color !== options.concrete) layer(paths, color);
+      if (color !== options.cycle && color !== options.asphalt && color !== options.concrete && !CAMPUS_COLORS.has(color)) layer(paths, color);
     }
     // Clip complete markings to the material that was actually triangulated.
     emitEx(clipExPolygons(this.joints, concrete, C.ClipType.ctIntersection), options.joint, 0.005, "joint");
@@ -310,29 +348,55 @@ export class DistrictPaving {
     // Union the full paved footprint once before offsetting the perimeter edging.
     taken = clip(taken);
 
+    // Paths on campus join up: a slit of lawn between two of them, or a scrap that they enclose, is paved like its neighbour.
+    if (campus.size) {
+      const quad = clip([contour(A14_RING)], [contour(RING_ROAD.map(p => site(...p)))], C.ClipType.ctIntersection), within = (paths: C.Paths) => clip(paths, quad, C.ClipType.ctIntersection);
+      const size = (paths: C.Paths) => Math.abs(paths.reduce((sum, ring) => sum + C.Clipper.Area(ring), 0)) / scale ** 2;
+      const whole = clip([...within(taken), ...within(expand(within(drives), 0.21)), ...within(elevated)]), closed = expand(expand(whole, SLIT / 2), -SLIT / 2);
+      const scraps = clipExPolygons(closed).flatMap(({ holes }) => holes.filter(hole => size([hole]) < SCRAP).map(hole => [...hole].reverse()));
+      for (const { outer, holes } of clipExPolygons(within([...closed, ...scraps]), [...whole])) {
+        const gap = [outer, ...holes];
+        if (size(gap) < 0.01) continue;
+        const beside = expand(gap, 0.12), [color, length] = [...campus, [options.concrete, concrete] as const].map(([color, visible]) => [color, size(clip(visible, beside, C.ClipType.ctIntersection))]).reduce((a, b) => b[1] > a[1] ? b : a);
+        if (length < 0.005) continue;
+        emitEx([{ outer, holes }], color);
+        (campus.get(color) ?? concrete).push(...gap);
+        taken.push(...gap);
+      }
+      taken = clip(taken);
+    }
+
     // Offset once around the whole network. The higher vehicle curb stops
     // at every walk or crossing. The narrow flush edging closes the rest.
-    const underSteps = options.elevated.length ? expand(clip(options.elevated.map(r => contour(r))), 0.13) : [];
+    const underSteps = elevated.length ? expand(elevated, 0.13) : [];
     // The neighbour's end may be turned slightly, so overlap it to keep a curb out of the slit.
     const beyond = this.neighbours.length ? expand(clip(this.neighbours), 0.1) : [];
     const blocked = [...taken, ...beyond, ...underSteps];
     // A curb that doubles back at the mouth of a drive meets itself in a neck of no width, and
     // the triangles then cover the lawn inside. Part it wherever it is under 2 cm wide.
     const parted = (paths: C.Paths, least: number) => clipExPolygons(expand(expand(paths, -least / 2), least / 2));
-    const curbs = clip(expand(drives, 0.21), [...blocked, ...this.trackBeds]), curbEx = parted(curbs, 0.02);
+    const curbs = clip(expand(drives, 0.21), [...blocked, ...this.trackBeds, ...this.flat]), curbEx = parted(curbs, 0.02);
     const curbRise = 0.075;
     emitEx(curbEx, 0xcecabf, curbRise, "border");
     const curb = C.JS.ExPolygonsToPaths(curbEx);
-    const edgeEx = parted(clip(expand(taken, 0.095), [...blocked, ...curbs]), 0.01);
+    // Campus paving meets the lawn without a border. Its own slabs turn down into the ground.
+    // Rounding leaves hairlines between its pieces, which must not get a border of their own.
+    const units = expand(clip([...campus.values()].flat()), 0.004);
+    const edgeEx = parted(clip(expand(units.length ? clip(taken, units) : taken, 0.095), [...blocked, ...curbs]), 0.01);
     emitEx(edgeEx, 0xbcb9ae, 0, "border");
     const edge = C.JS.ExPolygonsToPaths(edgeEx);
+    for (const [color, visible] of campus) {
+      const lip = clipExPolygons(expand(visible, 0.02), [...blocked, ...curbs, ...edge]);
+      emitEx(lip, color, 0, "border");
+      edge.push(...C.JS.ExPolygonsToPaths(lip));
+    }
     const paved = footprintTest(clip([...taken, ...edge]));
     const raised = footprintTest(curb);
-    return { paved, raised, curbRise };
+    return { layers, footprint: { paved, raised, curbRise } };
   }
 
   /** The same finished edges drive movement whether built here or in a worker. */
-  static riseAt({ paved, raised, curbRise }: ReturnType<DistrictPaving["render"]>) {
+  static riseAt({ paved, raised, curbRise }: PavingPlan["footprint"]) {
     return (e: number, n: number) => contains(paved, e, n) ? 0 : contains(raised, e, n) ? curbRise : undefined;
   }
 }

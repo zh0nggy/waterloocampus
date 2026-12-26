@@ -3,7 +3,7 @@ import type { Vec2 } from "@wc/shared";
 import { A12_MEDIANS, A12_STREET, BEDS, BORDERS, BRIDGE_WIDTH, COURT, DIAMONDS, LAKE_BRIDGE, PICNIC_BEDS, SKATE_CENTRE, TIMBER_BRIDGE } from "../a12Site";
 import { complex, COMPLEX_FLOOR, HOMES_SOUTH, HOMES_WEST, PICNIC, PICNIC_POSTS, SAIL, SERVERY_DECK, SERVERY_POSTS, SHADE_POSTS } from "../a12Plans";
 import type { Obstacle } from "../collision";
-import { MASK_ALL_PATHS, MASK_ANY_ROAD, type PavementIndex } from "../pavement";
+import { MASK_ALL_PATHS, MASK_ANY_ROAD, type PavementIndex, pointInRing as inside, ringTest } from "../pavement";
 import type { Terrain } from "../terrain";
 import { DARK, STEEL, WHITE } from "./a04Walls";
 import { addLeafyShrub } from "./a05Buildings";
@@ -26,10 +26,13 @@ const CLAY = color(0xc9b596), TURF = color(0x5f9150), MULCH = color(0x6d5442), B
 
 const round = ([e, n]: Vec2, r: number, sides = 10): Vec2[] => Array.from({ length: sides }, (_, i) => [e + Math.cos(i / sides * Math.PI * 2) * r, n + Math.sin(i / sides * Math.PI * 2) * r]);
 const turned = (e: number, n: number, w: number, d: number, yaw: number): Vec2[] => [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => [e + Math.cos(yaw) * i * w / 2 - Math.sin(yaw) * j * d / 2, n + Math.sin(yaw) * i * w / 2 + Math.cos(yaw) * j * d / 2]);
-const inside = (e: number, n: number, ring: Vec2[]): boolean => { let odd = false; for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) { const [a, b] = ring[i], [c, d] = ring[j]; if (b > n !== d > n && e < (c - a) * (n - b) / (d - b) + a) odd = !odd; } return odd; };
-/** Ground that is mown, planted or surfaced by hand, so no long grass or wild trees grow on it. */
-export const isPlanted = (e: number, n: number): boolean => DIAMONDS.some(d => inside(e, n, d.track)) || PICNIC_BEDS.some(r => inside(e, n, r)) || BORDERS.some(r => inside(e, n, r)) || Object.values(BEDS).some(list => list.some(b => b.kind !== "grass" && inside(e, n, b.ring))) || inside(e, n, HEAP);
 const HEAP: Vec2[] = [[620.1, -510.7], [623, -504], [627.1, -499.7], [638.4, -493.4], [644.7, -496.9], [640, -501.5], [630, -506.5]];
+const planted = [
+  ...DIAMONDS.map(d => d.track), ...PICNIC_BEDS, ...BORDERS, HEAP,
+  ...Object.values(BEDS).flat().filter(b => b.kind !== "grass").map(b => b.ring),
+].map(ringTest);
+/** Ground that is mown, planted or surfaced by hand, so no long grass or wild trees grow on it. */
+export const isPlanted = (e: number, n: number): boolean => planted.some(contains => contains(e, n));
 
 /** A straight square bar between two points in space. */
 function bar(b: EastBuckets, p: P3, q: P3, size: number, col: THREE.Color): void {

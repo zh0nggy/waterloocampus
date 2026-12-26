@@ -127,9 +127,9 @@ export function buildA10Grounds(b: EastBuckets, buildings: Vec2[][], pavement: P
   // The platform between the tracks: a buff deck with yellow edges and a ramp at each end
   const stop = terrain.seagramStop;
   if (stop) {
-    const { half, ramp } = SeagramStop, p = (s: number, v: number, up = 0): [number, number, number] => { const [e, n] = stop.at(s, v); return [e, stop.level(s) + up, -n]; };
+    const { half, ramp, top, toe } = SeagramStop, p = (at: number, v: number, up = 0): [number, number, number] => { const s = at < top ? toe(v) : at, [e, n] = stop.at(s, v); return [e, stop.level(s, v) + up, -n]; };
     const quad = (acc: EastBuckets["trim"], s0: number, s1: number, v0: number, v1: number, up: number, col: THREE.Color) => acc.quad(p(s0, v0, up), p(s1, v0, up), p(s1, v1, up), p(s0, v1, up), col);
-    const cuts = [-ramp, 0, ...Array.from({ length: 12 }, (_, i) => stop.length * (i + 1) / 12), stop.length + ramp];
+    const cuts = [-ramp, top, ...Array.from({ length: 12 }, (_, i) => stop.length * (i + 1) / 12), stop.length + ramp];
     cuts.slice(1).forEach((s1, i) => {
       const s0 = cuts[i];
       quad(b.trim, s0, s1, -half, half, 0, color(0xcfc6b0));

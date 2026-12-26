@@ -57,8 +57,9 @@ export const MASK_ALL_PATHS = 127;
 // Additional flag for paths that share the smoothed concrete walking surface.
 export const MASK_CONCRETE_WALK = 128;
 export const MASK_ASPHALT_WALK = 256;
+const UNIT_PAVING: ReadonlySet<string> = new Set(["slabs", "pavers", "planks", "herringbone", "setts"]);
 export function isConcreteWalk(p: Path): boolean {
-  return !p.bridge && (p.kind === "sidewalk" || (p.kind === "footway" && !p.surface));
+  return !p.bridge && (p.kind === "sidewalk" || (p.kind === "footway" && (!p.surface || UNIT_PAVING.has(p.surface))));
 }
 
 export function isAsphaltWalk(p: Path): boolean {
@@ -71,7 +72,7 @@ export function isPavedWalk(p: Path): boolean {
 
 export function pathHalfWidth(p: Path): number {
   if (p.width !== undefined) return p.width / 2;
-  if (p.kind === "footway" && p.surface) return p.surface === "dirt" ? 0.8 : 1.4;
+  if (p.kind === "footway" && p.surface) return p.surface === "dirt" ? 0.8 : UNIT_PAVING.has(p.surface) ? 1.2 : 1.4;
   return PAVEMENT_HALF_W[p.kind];
 }
 
@@ -116,10 +117,19 @@ export function forEachCurbRun(
 export function pointInRing(x: number, y: number, ring: Vec2[]): boolean {
   let inside = false;
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    const [xi, yi] = ring[i], [xj, yj] = ring[j];
-    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+    const yi = ring[i][1], yj = ring[j][1];
+    if ((yi > y) === (yj > y)) continue;
+    const xi = ring[i][0], xj = ring[j][0];
+    if (x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
   }
   return inside;
+}
+
+/** Prepare a fixed outline once for repeated grass and terrain samples. */
+export function ringTest(ring: Vec2[]) {
+  const { minX, maxX, minY, maxY } = polyBox(ring);
+  return (x: number, y: number) =>
+    x >= minX && x <= maxX && y >= minY && y <= maxY && pointInRing(x, y, ring);
 }
 
 function distSqToSeg(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
@@ -155,6 +165,8 @@ export class PavementIndex {
   readonly concretePads: Vec2[][] = [];
   /** Rise above the shared grade, or undefined beyond the finished outlines. */
   districtRiseAt?: (e: number, n: number) => number | undefined;
+  /** Rise of the lawn beside campus paving. */
+  turfRiseAt?: (e: number, n: number) => number;
   private readonly invCellSize: number;
   private segGrid: (number[] | undefined)[];
   private segMinCx = 0;

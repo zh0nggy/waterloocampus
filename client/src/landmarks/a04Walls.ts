@@ -78,7 +78,12 @@ export class Mass {
   wall(side: Side, line: number, left: number): Wall { return new Wall(this, side, line, left); }
 }
 
+/** Openings drawn past the end of a wall whose length is known, for the scene check. */
+export const WALL_OVERRUNS: Vec2[] = [];
+
 export class Wall {
+  /** Length where the builder gives it. Openings must end within it. */
+  len = Infinity;
   private readonly along: Vec2;
   private readonly out: Vec2;
   private readonly origin: Vec2;
@@ -100,6 +105,7 @@ export class Wall {
   base(t: number, out = 0.6): number { return this.m.terrain.heightAt(...this.at(t, out)) + this.m.terrain.parkingLift - this.m.floor; }
 
   rect(acc: Accum, t0: number, t1: number, y0: number, y1: number, col: THREE.Color, out = 0.02, tile = 4): void {
+    if (this.len < Infinity && (t0 < -0.2 || t1 > this.len + 0.2)) WALL_OVERRUNS.push(this.at((t0 + t1) / 2));
     acc.quad(this.p(t0, y0, out), this.p(t1, y0, out), this.p(t1, y1, out), this.p(t0, y1, out), col, (t1 - t0) / tile, (y1 - y0) / tile);
   }
   /** A box standing off the wall from `back` to `front`. */

@@ -9,6 +9,17 @@ export const A11_SOUTH = 859.7;
 const area = (ring: Vec2[]) => ring.reduce((sum, [x, y], i) => { const [u, v] = ring[(i + 1) % ring.length]; return sum + x * v - u * y; }, 0);
 export const ccw = (ring: Vec2[]): Vec2[] => area(ring) < 0 ? [...ring].reverse() : ring;
 
+/** The curb of the street a distance from its middle, along a run of its points. */
+export const beside = (line: Vec2[], left: number): Vec2[] => line.map((p, i) => {
+  const a = line[Math.max(0, i - 1)], b = line[Math.min(line.length - 1, i + 1)], len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  return [p[0] - (b[1] - a[1]) / len * left, p[1] + (b[0] - a[0]) / len * left];
+});
+/** Asphalt that eases the curb from one width of the street to the next. */
+export const taper = (line: Vec2[], from: number, to: number): Vec2[] => {
+  const half = (i: number) => (from + (to - from) * i / (line.length - 1)) / 2, l = line.map((_, i) => beside(line, half(i))[i]), r = line.map((_, i) => beside(line, -half(i))[i]);
+  return ccw([...l, ...r.reverse()]);
+};
+
 /** The part of an outline that lies on the map. */
 export function trimSouth(ring: Vec2[]): Vec2[] {
   const out: Vec2[] = [], edge = -A11_SOUTH;

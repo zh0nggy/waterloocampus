@@ -37,6 +37,7 @@ const BIG_MARGIN_PX = 0;
 interface Bounds { minX: number; minY: number; maxX: number; maxY: number }
 
 export interface MapCallbacks {
+  prepareTeleport?(east: number, north: number): Promise<void>;
   /** Called with local (east, north) metres when the user presses Teleport. */
   onTeleport(east: number, north: number, yaw?: number): void;
   onWalk(east: number, north: number, label: string): boolean;
@@ -71,6 +72,7 @@ export class CampusMap {
 
   private dirty = true;
   private marker: { x: number; y: number; stop?: Stop } | null = null;
+  private mapSession = 0;
   private route: Waypoint[] = [];
   private player = { x: 0, y: 0, yaw: 0 };
 
@@ -190,6 +192,7 @@ export class CampusMap {
   setOpen(open: boolean): void {
     if (open === this.open) return;
     this.open = open;
+    this.mapSession++;
     if (open) {
       this.cb.onOpen();
       this.ui.back.showModal();
@@ -529,9 +532,26 @@ export class CampusMap {
     name.classList.remove("hint");
   }
 
-  private teleport(): void {
-    if (!this.marker) return;
-    this.cb.onTeleport(this.marker.x, this.marker.y, this.marker.stop?.yaw);
+  private async teleport(): Promise<void> {
+    const marker = this.marker;
+    if (!marker) return;
+    if (this.cb.prepareTeleport) {
+      const session = this.mapSession;
+      this.ui.go.disabled = true;
+      this.ui.name.textContent = "Loading destination…";
+      try {
+        await this.cb.prepareTeleport(marker.x, marker.y);
+      } catch (error) {
+        console.warn("Could not load destination:", error);
+        if (session === this.mapSession && marker === this.marker) {
+          this.ui.name.textContent = "Couldn't load destination. Try again.";
+          this.ui.go.disabled = false;
+        }
+        return;
+      }
+      if (session !== this.mapSession || marker !== this.marker) return;
+    }
+    this.cb.onTeleport(marker.x, marker.y, marker.stop?.yaw);
     this.marker = null;
     this.setOpen(false);
   }

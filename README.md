@@ -17,10 +17,33 @@ tools/    Python data pipeline (OpenStreetMap -> client/public/data/world.json)
 
 ```
 npm install
+npm run build        # bake the campus for fast startup and build client/dist
 npm run dev          # client at http://localhost:5173
 npm run dev:server   # game server at ws://localhost:8787
 npm run data         # re-fetch campus data from OpenStreetMap (needs Python + requests)
 ```
+
+### Fast startup
+
+The first build runs the scene generator in Node. Allow a few minutes and
+roughly 1 GB of disk space for the generated files and build cache. Run
+`npm run preview -w client` to try the production build. Deploy the whole
+`client/dist` directory, including `baked/`. Serve the `.bin` files as raw
+binary files. They contain their own gzip streams, which the client unpacks.
+The revisioned directories under `baked/` can be cached as immutable.
+
+Startup loads the campus map, collision and walking data, and detailed
+scenery within 100 m of the arrival point. Distant areas use simplified
+terrain and building outlines until the player approaches them. A map jump
+waits for the destination's detail before moving the player.
+
+Development uses a matching bake from `client/.vite/baked/` when available.
+After editing the world or generator, the browser builds the scene from
+source until you run `npm run build` again and reload. Use `?procedural=1`
+to compare with the original generator. The same fallback runs if the
+initial files are unavailable or the browser lacks gzip streaming support.
+Builds reuse unchanged revisions. Generated cache directories can be
+removed when the dev server is stopped.
 
 ## Explore campus
 
@@ -103,14 +126,14 @@ Run `npm run export:area -- A05 --out <new-directory>` to export an area's built
 - [x] **A08 — Lester–Albert North** (`10.8 ha`, 51 bldgs / 5 lots, `?pos=699,778`) — Hickory St W (north side), Hemlock St, Albert St north, Lester/Columbia NE (`lesterColumbia.ts`, `streetscape.ts`)
 
 ### Seagram & Waterloo Park (`A09–A12`)
-- [ ] **A09 — Seagram Lots, New Residence & WP NW** (`12.9 ha`, 2 bldgs / 3 lots, `?pos=432,-256`) — Lot C, Seagram Parking Lot, New Residence Building, Univ/Seagram intersection, Laurel Creek north (`seagramSouth.ts`, `waterlooParkSouth.ts`, `streetscape.ts`)
-- [ ] **A10 — Seagram East, KW Granite & WP NE** (`17.4 ha`, 3 bldgs / 5 lots, `?pos=787,-266`) — KW Granite Club, Seagram/ION LRT crossing, Waterloo Park NE fields & trails (`seagramSouth.ts`, `waterlooParkSouth.ts`, `streetscape.ts`)
-- [ ] **A11 — Waterloo Park West & Univ–Westmount** (`13.6 ha`, 7 bldgs / 1 lot, `?pos=313,-682`) — Univ/Westmount intersection, EMS station, Gazebo West, west park trails & bridges (`waterlooParkSouth.ts`, `streetscape.ts`)
-- [ ] **A12 — Waterloo Park East & WMRC** (`17.9 ha`, 13 bldgs / 12 lots, `?pos=732,-671`) — Waterloo Memorial Recreation Complex, Community Pavilion, Servery, Service Centre, Silver Lake, Laurier–WP ION Station (`waterlooParkSouth.ts`, `streetscape.ts`)
+- [x] **A09 — Seagram Lots, New Residence & WP NW** (`12.9 ha`, 2 bldgs / 3 lots, `?pos=432,-256`) — Lot C, Seagram Parking Lot, New Residence Building, Univ/Seagram intersection, Laurel Creek north (`seagramSouth.ts`, `waterlooParkSouth.ts`, `streetscape.ts`)
+- [x] **A10 — Seagram East, KW Granite & WP NE** (`17.4 ha`, 3 bldgs / 5 lots, `?pos=787,-266`) — KW Granite Club, Seagram/ION LRT crossing, Waterloo Park NE fields & trails (`seagramSouth.ts`, `waterlooParkSouth.ts`, `streetscape.ts`)
+- [x] **A11 — Waterloo Park West & Univ–Westmount** (`13.6 ha`, 7 bldgs / 1 lot, `?pos=313,-682`) — Univ/Westmount intersection, EMS station, Gazebo West, west park trails & bridges (`waterlooParkSouth.ts`, `streetscape.ts`)
+- [x] **A12 — Waterloo Park East & WMRC** (`17.9 ha`, 13 bldgs / 12 lots, `?pos=732,-671`) — Waterloo Memorial Recreation Complex, Community Pavilion, Servery, Service Centre, Silver Lake, Laurier–WP ION Station (`waterlooParkSouth.ts`, `streetscape.ts`)
 
 ### Ring Road Core Campus (`A13–A16`)
 - [ ] **A13 — Main Campus South (Arts, Env & SCH)** (`18.1 ha`, 14 bldgs / 9 lots, `?pos=87,-346`) — SCH, Hagey Hall, PAS, EV1/EV2/EV3, Modern Languages, Arts Lecture Hall, Tatham Centre, Minota Hagey (`ringRoadCore.ts`, `ringRoadCoreSE.ts`, `streetscape.ts`)
-- [ ] **A14 — Main Campus Central-East (Eng & Phys)** (`9.0 ha`, 14 bldgs / 2 lots, `?pos=198,28`) — Dana Porter Library, Physics, EIT, E2, E3, CPH, DWE, RCH, Graduate House (`ringRoadCore.ts`, `ringRoadCoreSE.ts`, `streetscape.ts`)
+- [x] **A14 — Main Campus Central-East (Eng & Phys)** (`9.0 ha`, 14 bldgs / 2 lots, `?pos=198,28`) — Dana Porter Library, Physics, EIT, E2, E3, CPH, DWE, RCH, Graduate House (`ringRoadCore.ts`, `ringRoadCoreSE.ts`, `streetscape.ts`)
 - [ ] **A15 — Main Campus Central-West (SLC/PAC/MC)** (`10.0 ha`, 15 bldgs / 3 lots, `?pos=-109,94`) — SLC, PAC, QNC, MC, Biology 1 & 2, Chemistry 2, ESC, STC, Needles Hall (`ringRoadCore.ts`, `ringRoadCoreNW.ts`, `streetscape.ts`)
 - [ ] **A16 — Main Campus North (DC, BMH & Services)** (`12.2 ha`, 12 bldgs / 7 lots, `?pos=-62,362`) — Davis Centre (DC), M3, BMH, AHS Expansion, LHI, GSC, Central Services, Commissary, ERC (`ringRoadCore.ts`, `ringRoadCoreNW.ts`, `streetscape.ts`)
 

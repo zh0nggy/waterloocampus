@@ -6,8 +6,9 @@ import { A07_LOT_IDS } from "./a07Site";
 import { A08_LOT_IDS } from "./a08Site";
 import { A09_LOT_IDS, A09_POLY, A09_ROAD_LOTS } from "./a09Site";
 import { A10_LOT_IDS, type SeagramStop } from "./a10Site";
-import { A11_LOT_IDS, A11_RING } from "./a11Site";
+import { A11_LOT_IDS, A11_RING, A11_ROAD_LOTS, A11_SEAMS } from "./a11Site";
 import { A12_LOT_IDS, A12_RING } from "./a12Site";
+import { A14_LOT_IDS, A14_RING } from "./a14Site";
 import type { GradeZone } from "./a05Grade";
 import { A05_LOT_LEVELS, A05_SLOPED_LOTS, a05LotLevel, a05PadLevel, LESTER_LOTS, type SiteSteps, site, toSite } from "./a05Site";
 import { campusDoors } from "./a03Access";
@@ -19,7 +20,7 @@ import type { Building, Entrance, ParkingLot, Path, Railway, TerrainMeta, Vec2, 
 import type { MapBounds } from "./bounds";
 import {
   isAnyRoad, isPavedWalk, pathHalfWidth, MASK_ASPHALT_WALK, MASK_ANY_ROAD, MASK_CONCRETE_WALK, MASK_WALKWAY,
-  PATH_KIND_BIT, type PavementIndex,
+  PATH_KIND_BIT, type PavementIndex, pointInRing,
 } from "./pavement";
 
 const IS_LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
@@ -140,6 +141,8 @@ const A09_BOX = makePolyBox(A09_POLY);
 const A10_BOX = makePolyBox(A10_POLY);
 const A11_BOX = makePolyBox(A11_RING);
 const A12_BOX = makePolyBox(A12_RING);
+const A14_BOX = makePolyBox(A14_RING);
+const SEAM_BOXES = A11_SEAMS.map(ring => ({ ring, box: makePolyBox(ring) }));
 
 function inRingBox(e: number, n: number, ring: Vec2[], box: PolyBox): boolean {
   return e >= box.minX && e <= box.maxX && n >= box.minY && n <= box.maxY && pointInRing(e, n, ring);
@@ -167,7 +170,9 @@ function inPhillipGrade(e: number, n: number): boolean {
     withinRingBox(e, n, A09_POLY, A09_BOX, 12, 144) ||
     withinRingBox(e, n, A10_POLY, A10_BOX, 12, 144) ||
     withinRingBox(e, n, A11_RING, A11_BOX, 12, 144) ||
-    withinRingBox(e, n, A12_RING, A12_BOX, 12, 144);
+    withinRingBox(e, n, A12_RING, A12_BOX, 12, 144) ||
+    withinRingBox(e, n, A14_RING, A14_BOX, 12, 144) ||
+    SEAM_BOXES.some(({ ring, box }) => inRingBox(e, n, ring, box));
 }
 
 function inDistrictGrade(e: number, n: number): boolean {
@@ -175,15 +180,6 @@ function inDistrictGrade(e: number, n: number): boolean {
     inRingBox(e, n, A02_POLY, A02_BOX) ||
     inRingBox(e, n, A03_POLY, A03_BOX) ||
     inPhillipGrade(e, n);
-}
-
-function pointInRing(x: number, y: number, ring: Vec2[]): boolean {
-  let inside = false;
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    const [xi, yi] = ring[i], [xj, yj] = ring[j];
-    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
-  }
-  return inside;
 }
 
 function distSqToRing(x: number, y: number, ring: Vec2[]): number {
@@ -1014,7 +1010,7 @@ export class Terrain {
     // Cluster nearby/touching lots (within 7.0 m) via Union-Find so adjacent lots share ONE exact flat elevation
     // and never fight over shared 3 m terrain vertices.
     // Seagram Lots' streets take their level from the road and rail rules
-    lots = lots.filter(({ id }) => !A09_ROAD_LOTS.has(id));
+    lots = lots.filter(({ id }) => !A09_ROAD_LOTS.has(id) && !A11_ROAD_LOTS.has(id));
     const nLots = lots.length;
     const lotBoxes = lots.map((lot) => {
       let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
@@ -1041,7 +1037,7 @@ export class Terrain {
       return ring.some(([x, y]) => pointInRing(x, y, A01_GUARD));
     });
     // The WCRI drives and the lots between Phillip and Lester climb with the hill the same way.
-    const climbs = (id: string) => A05_SLOPED_LOTS.has(id) || A06_SLOPED_LOTS.has(id) || A04_LOT_IDS.has(id) || A07_LOT_IDS.has(id) || A08_LOT_IDS.has(id) || A09_LOT_IDS.has(id) || A10_LOT_IDS.has(id) || A11_LOT_IDS.has(id) || A12_LOT_IDS.has(id);
+    const climbs = (id: string) => A05_SLOPED_LOTS.has(id) || A06_SLOPED_LOTS.has(id) || A04_LOT_IDS.has(id) || A07_LOT_IDS.has(id) || A08_LOT_IDS.has(id) || A09_LOT_IDS.has(id) || A10_LOT_IDS.has(id) || A11_LOT_IDS.has(id) || A12_LOT_IDS.has(id) || A14_LOT_IDS.has(id);
     const sloped = lots.map((lot, i) => lotInA01[i] || climbs(lot.id));
     const levels = { ...A05_LOT_LEVELS, ...a06LotLevels(this.parkingLift) };
     const ownLevel = (id: string) => id in levels || climbs(id);
@@ -3460,7 +3456,7 @@ export class Terrain {
       if (rise !== undefined || (pavement.districtRiseAt && inDistrictGrade(east, north))) {
         // Beyond a squared-off end, the old round centreline mask can still
         // report pavement on the lawn. Trust the finished footprint here.
-        if (rise !== undefined) y += this.parkingLift + rise;
+        y += rise !== undefined ? this.parkingLift + rise : pavement.turfRiseAt?.(east, north) ?? 0;
       } else if (lotId) {
         y = this.parkingSurface(lotId).heightAt(east, north) + this.parkingLift;
       } else if (pavement.inPathMask(east, north, MASK_ANY_ROAD)) {
@@ -3687,6 +3683,7 @@ export class Terrain {
     geo.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
     geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
     geo.setIndex(new THREE.BufferAttribute(indices, 1));
+    geo.boundingSphere = new THREE.Box3().setFromArray(positions).getBoundingSphere(new THREE.Sphere());
 
     const mat = new THREE.MeshStandardMaterial({
       vertexColors: true,

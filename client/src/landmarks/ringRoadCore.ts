@@ -3,6 +3,7 @@ import type { Building, ParkingLot, Vec2, WorldData } from "@wc/shared";
 import type { PavementIndex } from "../pavement";
 import type { Obstacle } from "../collision";
 import { Terrain } from "../terrain";
+import { inA14 } from "../a14Site";
 import { isInColleges } from "./colleges";
 import { isInColumbiaNorth } from "./columbiaNorth";
 import { isInWestResidences } from "./westResidences";
@@ -76,7 +77,8 @@ const ALL_SKIP_ENTRANCE_IDS = new Set<string>([
 
 const TREE_KINDS: TreeKind[] = ["pine", "spruce", "columnar", "broad", "young"];
 
-const CORE_TREES: SurveyedTree[] = RING_ROAD_CORE_SAT_TREES.map(([e, n, k, h]) => ({
+// The quarter round Engineering 2 is planted with its own courts.
+const CORE_TREES: SurveyedTree[] = RING_ROAD_CORE_SAT_TREES.filter(([e, n]) => !inA14(e, n)).map(([e, n, k, h]) => ({
   e,
   n,
   kind: TREE_KINDS[k] ?? "broad",
@@ -199,7 +201,7 @@ export function buildRingRoadCoreLandmarks(
     pavement,
     terrain,
     (e, n) => {
-      if (!isInRingRoadCore(e, n, 0)) return true;
+      if (!isInRingRoadCore(e, n, 0) || inA14(e, n)) return true;
       // Avoid double-grass inside adjacent already-built districts
       if (isInColleges(e, n, 0) || isInWestResidences(e, n, 0) || isInColumbiaNorth(e, n, 0)) return true;
       // Keep Indigenous Outdoor Gathering Space circular paved plaza clear

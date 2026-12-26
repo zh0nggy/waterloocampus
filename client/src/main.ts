@@ -1,6 +1,8 @@
 import * as THREE from "three";
+import type { WorldData } from "@wc/shared";
 import { clipWorldToBounds, computeMapBounds, createBoundaryBarrier } from "./bounds";
-import { buildSceneAsync, createSun, loadWorld, yieldFrame } from "./world";
+import { buildSceneAsync, createSun, daylight, loadWorld, yieldFrame } from "./world";
+import { loadCampus } from "./campusStream";
 import { FootprintCollider } from "./collision";
 import { Player } from "./player";
 import { CampusMap } from "./map";
@@ -92,8 +94,7 @@ function setProgress(pct: number, message: string, expectedMs = 500): void {
     }
     const dist = target - from;
     const duration = target >= 1
-      // Keep the final stretch gradual even when cached loads finish quickly.
-      ? THREE.MathUtils.clamp(dist * 4200, 350, 1400)
+      ? THREE.MathUtils.clamp(dist * 1200, 150, 400)
       // Cap cruising speed so fast phases never jump, and leave headroom so slow phases keep gliding.
       : Math.max(dist * 4500, expectedMs * 1.5, 350);
     const easing = target >= 1 ? EASE_FINISH : EASE_RIDE;
@@ -117,8 +118,40 @@ function setProgress(pct: number, message: string, expectedMs = 500): void {
   });
 }
 
-async function start(): Promise<void> {
-  const loadStart = performance.now();
+const revision = "__CAMPUS_REVISION__";
+// Read the current preload on each navigation. A dev server can stay open
+// while a build finishes and makes the matching tiles available.
+const campusRoot = document.querySelector<HTMLLinkElement>("link[data-campus]")?.dataset.campus;
+const params = new URLSearchParams(location.search);
+
+function arrival(world: WorldData) {
+  const pos = params.get("pos")?.split(",").map(Number);
+  const name = params.get("spawn")?.trim().toLowerCase();
+  if (pos?.length === 2 && pos.every(Number.isFinite)) return { e: pos[0], n: pos[1], yaw: undefined };
+  if (name) {
+    const match = name === "uwp" ? "claudette millar" : name;
+    const building = world.buildings.find(b => b.name?.toLowerCase().includes(match));
+    if (building) return { e: building.footprint[0][0], n: building.footprint[0][1], yaw: undefined };
+  }
+  return destinations[0];
+}
+
+async function loadScene() {
+  const anisotropy = renderer.capabilities.getMaxAnisotropy();
+  if (campusRoot && typeof DecompressionStream !== "undefined" && !params.has("procedural")) {
+    try {
+      setProgress(28, "Loading campus…", 800);
+      const baked = await loadCampus(campusRoot, revision, anisotropy);
+      const { e, n } = arrival(baked.world);
+      setProgress(70, "Loading nearby buildings…", 1200);
+      await baked.stream.prepare(e, n);
+      daylight(scene);
+      scene.add(baked.stream.group);
+      return baked;
+    } catch (error) {
+      console.warn("Baked campus unavailable, rebuilding locally:", error);
+    }
+  }
   setProgress(1, "Downloading campus data…", 500);
 
   // Track real download bytes for both world.json and terrain.bin in parallel (0% -> 12%).
@@ -158,14 +191,19 @@ async function start(): Promise<void> {
     scene,
     world,
     terrain,
-    renderer.capabilities.getMaxAnisotropy(),
+    anisotropy,
     (fraction, label, expectedMs) => setProgress(12 + fraction * 68, label, expectedMs),
     {
-      revision: "__CAMPUS_REVISION__",
+      revision,
       createWorker: () => new Worker(new URL("./paths.worker.ts", import.meta.url), { type: "module" }),
     },
   );
+  return { world, terrain, bounds, obstacles, stream: undefined };
+}
 
+async function start(): Promise<void> {
+  const loadStart = performance.now();
+  const { world, terrain, bounds, obstacles, stream } = await loadScene();
   setProgress(85, "Preparing your map…", 450);
   await yieldFrame();
   const boundaryBarrier = createBoundaryBarrier(bounds, terrain);
@@ -205,6 +243,11 @@ async function start(): Promise<void> {
       close: bigmapBack.querySelector("[data-close]")!,
     },
     {
+      prepareTeleport: stream && (async (e, n) => {
+        const point = player.landingPoint(e, n);
+        if (!point) throw new Error("No open ground near destination");
+        await stream.prepare(point[0], -point[2]);
+      }),
       onTeleport(e, n, yaw) {
         guide.cancel();
         player.teleport(e, n, yaw);
@@ -221,18 +264,10 @@ async function start(): Promise<void> {
 
   // Start on the Arts Quad path with the sign in view. Preserve the original
   // named spawns, survey coordinates and explicit first-person deep links.
-  const params = new URLSearchParams(location.search);
-  const pos = params.get("pos")?.split(",").map(Number);
-  const name = params.get("spawn")?.trim().toLowerCase();
-  const start = destinations[0];
-  if (pos?.length === 2 && pos.every(Number.isFinite)) {
-    player.teleport(pos[0], pos[1]);
-  } else if (name) {
-    const match = name === "uwp" ? "claudette millar" : name;
-    const building = world.buildings.find(b => b.name?.toLowerCase().includes(match));
-    if (building) player.teleport(...building.footprint[0]);
-    else player.teleport(start.e, start.n, start.yaw);
-  } else player.teleport(start.e, start.n, start.yaw);
+  const start = arrival(world);
+  player.teleport(start.e, start.n, start.yaw);
+  // The collider may have moved an indoor or out-of-bounds spawn onto open ground.
+  await stream?.prepare(player.position.x, -player.position.z);
 
   if (params.has("yaw") && Number.isFinite(Number(params.get("yaw")))) {
     player.yaw = player.facing = Number(params.get("yaw"));
@@ -307,6 +342,7 @@ async function start(): Promise<void> {
   function draw(dt: number): void {
     player.update(dt, guide.steer(dt, controls.read()));
     const east = player.position.x, north = -player.position.z;
+    if (dt > 0) stream?.update(east, north, player.yaw);
     pedestrians.update(dt, east, north, player.yaw);
     followSun(player.position);
     boundaryBarrier.update(east, north);
@@ -320,7 +356,7 @@ async function start(): Promise<void> {
   draw(0);
   setProgress(100, "Campus ready");
   if (import.meta.env.DEV) Object.assign(window, {
-    __game: { camera, player, scene, map, terrain, bounds, guide, loadTimeMs: performance.now() - loadStart },
+    __game: { camera, player, scene, map, terrain, bounds, guide, stream, loadTimeMs: performance.now() - loadStart },
   });
 
   // Camera inspection links need to go straight to their requested view.

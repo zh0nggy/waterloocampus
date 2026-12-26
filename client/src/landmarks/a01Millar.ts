@@ -27,7 +27,7 @@ type Point = [number, number, number];
 type Buckets = UWPBuckets;
 
 /** Square bar between two points. */
-function bar(b: Buckets, p: Point, q: Point, r: number, col: THREE.Color): void {
+export function bar(b: { trim: Pick<Buckets["trim"], "quad"> }, p: Point, q: Point, r: number, col: THREE.Color): void {
   const axis = new THREE.Vector3(q[0] - p[0], q[1] - p[1], q[2] - p[2]).normalize();
   const side = new THREE.Vector3().crossVectors(axis, Math.abs(axis.y) > 0.9 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0)).normalize();
   const up = new THREE.Vector3().crossVectors(side, axis);

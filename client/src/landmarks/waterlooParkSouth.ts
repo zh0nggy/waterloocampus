@@ -54,9 +54,10 @@ const WP_CREEK_BRIDGES: {
  * Limestone armour-stone boulders lining the Waterloo Park south park drive near Gazebo West & Servery
  * (verified on 2026-10 panos CAoSHENJQUJJaERDeXdDMEVQZjlFWDJlc3FKa3R1S18. & CAoSHENJQUJJaERBU2NXLTVWT2tBUXI0WFpSYXU5UUI.).
  */
-const WP_ARMOUR_BOULDERS: Vec2[] = [
-  [412, -640], [420, -637], [428, -635], [436, -634], [444, -634], [452, -635], [460, -636],
-  [418, -648], [427, -646], [436, -645], [447.4, -643.4],
+export const WP_ARMOUR_BOULDERS: Vec2[] = [
+  // On the verge south of the drive, clear of its curb
+  [415.7, -645.9], [422.3, -642.8], [429.1, -640.8], [436.4, -639.6], [444.3, -639.1], [452.2, -638.6], [457.2, -638.4],
+  [418, -650], [427, -646], [436, -645], [447.4, -643.4],
   [478, -626], [488, -622],
   // Along the lane south of the bays by the dog run
   [372.4, -716.6], [370.8, -721], [369.1, -725.4], [367, -729.8],

@@ -69,11 +69,17 @@ export function seagramFaults(scene: THREE.Object3D, world: WorldData, terrain: 
   for (let s = -SeagramStop.ramp - 1.5; s <= stop.length + SeagramStop.ramp + 1.5; s += 0.25) {
     const y = h(stop.at(s, 1.2));
     if (last !== undefined) expect(Math.abs(y - last) < 0.2, "platform", `steps ${(y - last).toFixed(2)} m at ${s.toFixed(1)}`);
-    if (s > 0 && s < stop.length) expect(y - ground(...stop.at(s, 0)) > 0.3, "platform", `sinks to the ground at ${s.toFixed(1)}`);
+    if (s > SeagramStop.top && s < stop.length) expect(y - ground(...stop.at(s, 0)) > 0.3, "platform", `sinks to the ground at ${s.toFixed(1)}`);
     last = y;
   }
-  // Diamonds lie level inside a closed fence and do not reach a path or a lot.
   const pavement = new PavementIndex(world.paths, world.parking ?? []);
+  // Its ramp ends at the edge of the sidewalk and leaves the walk clear.
+  for (let v = -2.1; v <= 2.1; v += 0.3) {
+    const toe = SeagramStop.toe(v), edge = stop.at(toe - 0.1, v);
+    for (let s = toe + 0.1; s <= stop.length + SeagramStop.ramp; s += 0.25) expect(!pavement.inPathMask(...stop.at(s, v), 0xffff, 0), "platform", `covers a walk at ${say(stop.at(s, v))}`);
+    expect(pavement.inPathMask(...edge, 0xffff, 0) && Math.abs(stop.level(toe, v) - h(edge)) < 0.03, "platform", `ramp misses the walk at ${say(edge)}`);
+  }
+  // Diamonds lie level inside a closed fence and do not reach a path or a lot.
   for (const d of DIAMONDS) for (let u = -48; u <= 52; u += 4) for (let v = 6; v <= 68; v += 4) {
     if (!pointInRing(u, v, FENCE)) continue;
     const p = fieldPoint(d, u, v);

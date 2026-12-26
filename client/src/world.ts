@@ -1,22 +1,28 @@
 import { E5Stair, e5Point, IslandAccess, withA02Access } from "./a02Access";
 import { CMH_PLAZA, CMH_SIDE, SERVICE_APRONS } from "./landmarks/uwp";
 import { LANDING, MillarLevels } from "./a01Millar";
-import { DistrictPaving, inDistrict } from "./districtPaving";
+import { DistrictPaving, inDistrict, type PavingPlan } from "./districtPaving";
 import { a03Eases, a03GradeZones, a03Holds, a03StationZones } from "./a03Grade";
 import { withA03Access } from "./a03Access";
 import { PHILLIP_WIDTH, REZ_ONE_PLAZA, wcriDeck, withA05Access } from "./a05Access";
-import { CLAYFIELD_DECK, FORECOURTS, GALLERY_RING, LANE_KERB, LANE_MOUTH, LESTER_WIDTH, PHILLIP_LINES, SITE_EAST, SiteSteps, toSite, TRAIL_END, TRAIL_MOUTH, UNIVERSITY_LANE, UNIVERSITY_WIDTH } from "./a05Site";
+import { CLAYFIELD_DECK, FORECOURTS, GALLERY_RING, LANE_KERB, LANE_MOUTH, LESTER_WIDTH, PHILLIP_LINES, SITE_EAST, site, SiteSteps, toSite, TRAIL_END, TRAIL_MOUTH, UNIVERSITY_LANE, UNIVERSITY_WIDTH } from "./a05Site";
 import { a02Eases, a02GradeZones, a02Holds, A02_COURTS } from "./a02Grade";
 import { ALBERT_CORNER, ALBERT_NORTH, a04Flights, a04Grades, HOME_DRIVES, inA04, withA04Access, PHILLIP_NARROW, PHILLIP_TAPER, PHILLIP_WIDE } from "./a04Site";
 import { a07Flights, a07Grades, withA07Access } from "./a07Site";
 import { a08Flights, a08Grades, withA08Access } from "./a08Site";
 import { a09Grades, inRingMouth, withA09Access } from "./a09Site";
 import { a10Grades } from "./a10Grade";
-import { SEAGRAM_WIDTH, SeagramStop, withA10Access } from "./a10Site";
+import { NARROWED, SEAGRAM_WIDTH, SeagramStop, withA10Access } from "./a10Site";
 import { a11Grades } from "./a11Grade";
-import { A11_LANES, withA11Access } from "./a11Site";
+import { a14Paint } from "./a14Paint";
+import { TURF_EDGE, turfRise } from "./turfEdge";
+import { CAMPUS_COLORS, CAMPUS_PAVING, campusPavingMaterial, isCampusSurface, type CampusSurface } from "./campusPaving";
+import { A11_CONTINUATIONS, A11_CURB_WALK, A11_GRAVEL, A11_LANES, A11_ROAD_LOTS, withA11Access } from "./a11Site";
 import { a12Grades } from "./a12Grade";
 import { A12_LANES, a12Flights, withA12Access } from "./a12Site";
+import { a14Grades } from "./a14Grade";
+import { levelA14 } from "./a14Plans";
+import { a14Flights, COURTS, FLUSH, inA14, LAUREL_TRAIL, QUAD_BANDS, withA14Access } from "./a14Site";
 import { a06Grades, a06Flights, a06Holds, PUMP_SLAB, STATION_DRIVE, STATION_PAVING, withA06Access } from "./a06Site";
 import { a05Eases, a05GradeZones } from "./a05Grade";
 import { front, withA01Access } from "./a01Access";
@@ -41,6 +47,7 @@ import {
   MASK_ANY_ROAD,
   MASK_MAIN_ROAD,
   PAVEMENT_HALF_W,
+  pointInRing,
   MASK_WALKWAY,
   PavementIndex,
 } from "./pavement";
@@ -252,8 +259,8 @@ function restoreMapParkingLanes(rawPaths: Path[], world: WorldData): Vec2[][] {
 }
 
 function finalizeWorld(data: WorldData): WorldData {
-  const world = withA12Access(withA11Access(withA10Access(withA09Access(withA08Access(withA07Access(
-    withA04Access(withA06Access(withA05Access(withA03Access(withA02Access(withA01Access(withMappedPathFixes(data)))))))))))));
+  const world = withA14Access(withA12Access(withA11Access(withA10Access(withA09Access(withA08Access(withA07Access(
+    withA04Access(withA06Access(withA05Access(withA03Access(withA02Access(withA01Access(withMappedPathFixes(data))))))))))))));
   return { ...world, parkingLanes: restoreMapParkingLanes(data.paths, world) };
 }
 
@@ -536,15 +543,6 @@ function ringArea(ring: Vec2[]): number {
     a += x1 * y2 - x2 * y1;
   }
   return a / 2;
-}
-
-function pointInRing(x: number, y: number, ring: Vec2[]): boolean {
-  let inside = false;
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    const [xi, yi] = ring[i], [xj, yj] = ring[j];
-    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
-  }
-  return inside;
 }
 
 function distToRing(x: number, y: number, ring: Vec2[]): number {
@@ -1268,6 +1266,68 @@ function pushMiterBar(
   pushPavementWall(acc, right1, right0, yBotOff, yTopOff, col, terrain);
 }
 
+/** Lawn that rises to the edge of the campus paving, so that walks lie level with the grass. Returns the edges it follows. */
+function pushTurfEdges(acc: MeshAccumulator, lips: Vec2[][], paved: (e: number, n: number) => number | undefined, terrain: Terrain): number[] {
+  const edges: number[] = [], normal = new THREE.Vector3(), colour = new THREE.Color(), lift = terrain.parkingLift;
+  const beds = terrain.railways.flatMap(({ points }) => points.slice(1).map((b, i) => [points[i], b] as const));
+  const nearTrack = (e: number, n: number): boolean => beds.some(([[x, y], [u, v]]) => {
+    if (e < Math.min(x, u) - 2.3 || e > Math.max(x, u) + 2.3 || n < Math.min(y, v) - 2.3 || n > Math.max(y, v) + 2.3) return false;
+    const t = Math.max(0, Math.min(1, ((e - x) * (u - x) + (n - y) * (v - y)) / ((u - x) ** 2 + (v - y) ** 2 || 1)));
+    return Math.hypot(e - x - t * (u - x), n - y - t * (v - y)) < 2.2;
+  });
+  const base = new THREE.Color(0x7fa35a), ridge = new THREE.Color(0x88ab62), bank = new THREE.Color(0x768555);
+  const probe = (e: number, n: number): boolean => paved(e, n) !== undefined;
+  for (const ring of lips) {
+    if (ring.length < 3) continue;
+    // A lip is a band two centimetres wide with lawn on one side and its own paving on the other. An edge with
+    // open ground just beyond it faces the lawn. The other edges lie against the paving or close the ends.
+    const face = ring.map((p, i): Vec2 | undefined => {
+      const q = ring[(i + 1) % ring.length], u = q[0] - p[0], v = q[1] - p[1], l = Math.hypot(u, v);
+      if (l < 0.03) return undefined;
+      for (const s of [1, -1]) if ([0.5, 0.2, 0.8, 0.05, 0.95].some(t => {
+        const e = p[0] + u * t, n = p[1] + v * t, x = s * v / l * 0.007, y = -s * u / l * 0.007;
+        return !probe(e + x, n + y) && probe(e - x, n - y);
+      })) return [s * v / l, -s * u / l];
+      return undefined;
+    });
+    const short = ring.map((p, i) => { const q = ring[(i + 1) % ring.length]; return Math.hypot(q[0] - p[0], q[1] - p[1]) < 0.03; });
+    /** Direction in which the lawn leaves a corner, halfway between both edges that meet there. */
+    const corner = (i: number, step: 1 | -1): Vec2 => {
+      const own = face[i]!, size = ring.length;
+      let j = (i + step + size) % size;
+      while (short[j] && j !== i) j = (j + step + size) % size;
+      const other = face[j];
+      if (!other || other[0] * own[0] + other[1] * own[1] < -0.7) return own;
+      const x = own[0] + other[0], y = own[1] + other[1], l = Math.hypot(x, y) || 1, k = 1 / Math.max(0.6, l / 2) / l;
+      return [x * k, y * k];
+    };
+    ring.forEach((p, i) => {
+      if (!face[i]) return;
+      const q = ring[(i + 1) % ring.length], from = corner(i, -1), to = corner(i, 1), len = Math.hypot(q[0] - p[0], q[1] - p[1]), n = Math.max(1, Math.ceil(len / 0.8));
+      for (let k = 0; k < n; k++) {
+        const at = (t: number, w: number): Vec2 => { const d: Vec2 = [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t]; return [p[0] + (q[0] - p[0]) * t + d[0] * w, p[1] + (q[1] - p[1]) * t + d[1] * w]; };
+        const t0 = k / n, t1 = (k + 1) / n, mid = at((t0 + t1) / 2, 0.1);
+        // Beside a crossing the track bed runs right up to the walk
+        if (paved(...mid) !== undefined || nearTrack(...mid)) continue;
+        edges.push(...at(t0, 0), ...at(t1, 0));
+        const rows = [0, 0.34, 0.67, 1].map(f => [t0, t1].map(t => { const c = at(t, f * TURF_EDGE), y = terrain.heightAt(...c); return { c, y: y + (f === 1 ? -0.02 : lift * (1 - f) - 0.004), g: y, m: terrain.normalAt(...c, normal).toArray() }; }));
+        for (let r = 0; r < 3; r++) {
+          const [a, b] = rows[r], [d, c] = rows[r + 1];
+          // The same tones as the lawn around it
+          colour.copy(base).lerp(ridge, Math.max(0, Math.min(1, (a.g - 2) / 14)) * 0.45);
+          const slope = Math.sqrt(1 / Math.max(0.01, a.m[1] * a.m[1]) - 1);
+          if (slope > 0.14) colour.lerp(bank, Math.min(1, (slope - 0.14) / 0.35) * 0.55);
+          for (const [u, v, w] of [[a, b, c], [a, c, d]]) {
+            const up = (v.c[0] - u.c[0]) * (w.c[1] - u.c[1]) - (v.c[1] - u.c[1]) * (w.c[0] - u.c[0]), [x, z] = up > 0 ? [v, w] : [w, v];
+            acc.pushSmoothTriXYZ(u.c[0], u.y, -u.c[1], u.m[0], u.m[1], u.m[2], x.c[0], x.y, -x.c[1], x.m[0], x.m[1], x.m[2], z.c[0], z.y, -z.c[1], z.m[0], z.m[1], z.m[2], colour.r, colour.g, colour.b);
+          }
+        }
+      }
+    });
+  }
+  return edges;
+}
+
 function pushPavementWall(
   acc: MeshAccumulator, a: Vec2, b: Vec2, yBotOff: number, yTopOff: number, col: THREE.Color, terrain: Terrain,
 ): void {
@@ -1322,6 +1382,44 @@ function pushPavementWall(
       cr, cg, cb,
     );
     px = nx; py = ny; h = y;
+  }
+}
+
+/** The end section of a path that the map border cuts off, along the border instead of square to the path. */
+function borderSection(m: Vec2, border: "north" | "east"): Vec2 {
+  const along: Vec2 = border === "north" ? [0, 1] : [1, 0], lean = (m[0] * along[0] + m[1] * along[1]) / Math.hypot(...m);
+  // A path that nearly follows the border keeps its square end
+  return Math.abs(lean) < 0.4 ? m : [along[0] / lean, along[1] / lean];
+}
+
+/** Compacted crushed limestone of the park's trails (Waterloo Park Street View 2026-10). */
+const GRAVEL = 0xb6aea0;
+
+/** Lengths of the short steps that lane lines are drawn in. */
+const laneSteps = (len: number) => { const n = Math.max(1, Math.ceil(len / 0.25)); return { n, step: len / n }; };
+
+/** Lane lines that end exactly where they are hidden, such as at a crosswalk or where streets merge. */
+function pushLaneLine(
+  acc: MeshAccumulator, p0: Vec2, p1: Vec2, m0: Vec2, m1: Vec2, offset: number, width: number, yOff: number,
+  dash: [length: number, gap: number] | undefined, col: THREE.Color, terrain: Terrain, shown: boolean[],
+): void {
+  const len = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]), { n, step } = laneSteps(len);
+  const at = (d: number, side: number): Vec2 => { const [x, y] = lerp2(p0, p1, d / len), m = lerp2(m0, m1, d / len); return [x + m[0] * (offset + side), y + m[1] * (offset + side)]; };
+  const spans: [number, number][] = [];
+  if (dash) for (let d = 0.4; d < len - 0.7; d += dash[0] + dash[1]) spans.push([d, Math.min(len - 0.2, d + dash[0])]);
+  else spans.push([0, len]);
+  // Nor is a dash that is mostly hidden
+  for (const [start, end] of spans) if (!dash || shown.slice(Math.floor(start / step), Math.ceil(end / step)).filter(Boolean).length * step > 1.2) for (let k = Math.floor(start / step); k < n && k * step < end;) {
+    if (!shown[k]) { k++; continue; }
+    // Runs of up to 2 m follow the ground closely enough
+    let until = k + 1;
+    while (until < n && shown[until] && until - k < 8 && until * step < end) until++;
+    const a = Math.max(start, k * step), b = Math.min(end, until * step), half = width / 2;
+    k = until;
+    if (b - a < 0.02) continue;
+    const [q0, q1, q2, q3] = [at(a, half), at(a, -half), at(b, -half), at(b, half)];
+    pushConformalSmoothTri(acc, q0, q1, q2, yOff, col, terrain);
+    pushConformalSmoothTri(acc, q0, q2, q3, yOff, col, terrain);
   }
 }
 
@@ -1421,10 +1519,11 @@ function buildWalkwayGrade(world: WorldData, pavement: PavementIndex, terrain: T
 function applySiteGrade(world: WorldData, parking: ParkingLot[], terrain: Terrain): void {
   const plazaEases = a02Eases(terrain), courtEases = a01Eases(terrain), driveEases = a03Eases(terrain);
   const plazaZones = a02GradeZones(terrain, parking);
-  terrain.gradeSite([...a05GradeZones(parking, world.buildings, terrain, [...a03StationZones(terrain, plazaZones), ...plazaZones, ...a03GradeZones(terrain, parking), ...a04Grades(terrain), ...a06Grades(terrain), ...a07Grades(terrain), ...a08Grades(terrain), ...a09Grades(terrain, world.paths), ...a12Grades(terrain, world, a11Grades(terrain)), ...a10Grades(terrain, world.paths), ...a01GradeZones(terrain)]),
+  terrain.gradeSite([...a05GradeZones(parking, world.buildings, terrain, [...a03StationZones(terrain, plazaZones), ...plazaZones, ...a03GradeZones(terrain, parking), ...a04Grades(terrain), ...a06Grades(terrain), ...a07Grades(terrain), ...a08Grades(terrain), ...a09Grades(terrain, world.paths), ...a12Grades(terrain, world, a11Grades(terrain)), ...a10Grades(terrain, world.paths), ...a01GradeZones(terrain), ...a14Grades(terrain, world)]),
     ...a02Holds(parking, world.buildings), ...a03Holds(parking, world.buildings), ...a01Holds(parking, world.buildings), ...a06Holds(parking, world.buildings)],
     (x, z) => a05Eases(x, z) || plazaEases(x, z) || courtEases(x, z) || driveEases(x, z));
   prepareSteps(terrain);
+  levelA14(world.buildings, terrain);
 }
 
 // Prepare before landmarks so thresholds, pavement and player movement use the same heights.
@@ -1441,18 +1540,20 @@ export function prepareSteps(terrain: Terrain): void {
     terrain.heightAt(...e5Point(12.8, 40)) + terrain.parkingLift,
   );
   terrain.millar = terrain.isFlat ? undefined : new MillarLevels();
-  terrain.a05Steps = new SiteSteps((e, n) => terrain.heightAt(e, n) + terrain.parkingLift, [...a12Flights, ...a06Flights, ...a07Flights, ...a08Flights, ...a04Flights]);
+  terrain.a05Steps = new SiteSteps((e, n) => terrain.heightAt(e, n) + terrain.parkingLift, [...a14Flights, ...a12Flights, ...a06Flights, ...a07Flights, ...a08Flights, ...a04Flights]);
 }
 
 const TRAIL_ASPHALT = 0x5c6168;
+const CAMPUS_KINDS = Object.keys(CAMPUS_PAVING) as CampusSurface[];
 const JOINT_COLOR = 0xbdb9b0;
 
 export function beginPaths(paths: Path[], parking: ParkingLot[], pavement: PavementIndex, ground: Terrain) {
   const district = new DistrictPaving(parking, ground.railways);
   const concrete = PATH_STYLE.footway.color;
-  const surfaceAcc = new MeshAccumulator(ground.isFlat ? 65536 : 14_600_000, false);
-  const curbAcc = new MeshAccumulator(ground.isFlat ? 65536 : 12_800_000, false);
-  const markingAcc = new MeshAccumulator(ground.isFlat ? 32768 : 1_750_000, false);
+  // Size for the full campus to avoid copying gigabytes of buffers as the mesh grows.
+  const surfaceAcc = new MeshAccumulator(ground.isFlat ? 65536 : 34_000_000, false);
+  const curbAcc = new MeshAccumulator(ground.isFlat ? 65536 : 24_000_000, false);
+  const markingAcc = new MeshAccumulator(ground.isFlat ? 32768 : 2_500_000, false);
 
   const curbCol = new THREE.Color(0xcbc7be);
   const sidewalkEdgeCol = new THREE.Color(0xc5c1b8);
@@ -1604,6 +1705,15 @@ export function beginPaths(paths: Path[], parking: ParkingLot[], pavement: Pavem
   };
   const walkCrossings = paths.flatMap(p => p.kind !== "crossing" || [p.points[0], p.points[p.points.length - 1]].every(q => bikeEnds.has(q.join("/"))) ? [] :
     p.points.slice(1).map((b, i): [Vec2, Vec2] => [p.points[i], b]));
+  const zebras = paths.flatMap(p => p.kind !== "crossing" ? [] : p.points.slice(1).map((b, i): [Vec2, Vec2] => [p.points[i], b]));
+  /** Outlines that carry a street from one width to the next, below its own lines. */
+  const streetPieces = parking.filter(l => A11_ROAD_LOTS.has(l.id)).map(l => l.footprint);
+  const streets = paths.flatMap((p, path) => p.bridge || p.kind !== "arterial" && p.kind !== "road" ? [] : p.points.slice(1).map((b, i) => ({ a: p.points[i], b, half: pathHalfWidth(p) - 0.3, path })));
+  /** On the asphalt of another street, between its square ends. */
+  const onStreetPiece = (x: number, y: number, near: typeof streets) => near.some(({ a, b, half }) => {
+    const u = b[0] - a[0], v = b[1] - a[1], len = Math.hypot(u, v) || 1, t = ((x - a[0]) * u + (y - a[1]) * v) / len;
+    return t > 0.02 && t < len - 0.02 && Math.abs((y - a[1]) * u - (x - a[0]) * v) < half * len;
+  });
   /** Where a line first meets the asphalt, and its direction there. */
   const roadMouth = (run: Vec2[]): { at: Vec2; dir: Vec2 } | undefined => {
     for (let i = 1; i < run.length; i++) {
@@ -1657,9 +1767,11 @@ export function beginPaths(paths: Path[], parking: ParkingLot[], pavement: Pavem
     let surfYOff = CONCRETE_OFFSET;
     if (p.kind === "service" && p.width === STATION_DRIVE) pathColor = STATION_PAVING;
     if (p.kind === "service" && HOME_DRIVES.has(p.width ?? 0)) pathColor = PUMP_SLAB;
+    const slabWalk = (p.kind === "sidewalk" || p.kind === "cycleway") && isCampusSurface(p.surface);
+    if (slabWalk && isCampusSurface(p.surface)) pathColor = CAMPUS_PAVING[p.surface];
     if (p.kind === "footway" && p.surface) {
       if (p.surface === "gravel") {
-        pathColor = 0xb6aea0; // compacted crushed-limestone park trail (Waterloo Park Street View 2026-10)
+        pathColor = GRAVEL;
         surfYOff = 0.0;
       } else if (p.surface === "dirt") {
         pathColor = 0x8e7c66; // natural woodland dirt footpath
@@ -1667,6 +1779,8 @@ export function beginPaths(paths: Path[], parking: ParkingLot[], pavement: Pavem
       } else if (p.surface === "asphalt") {
         pathColor = TRAIL_ASPHALT; // paved multi-use asphalt park trail
         surfYOff = ASPHALT_OFFSET; // through asphalt covers concrete branch caps on the shared grade
+      } else if (isCampusSurface(p.surface)) {
+        pathColor = CAMPUS_PAVING[p.surface];
       }
     }
     const style = baseStyle;
@@ -1804,12 +1918,15 @@ export function beginPaths(paths: Path[], parking: ParkingLot[], pavement: Pavem
 
         const merged = inDistrict(p0, p1);
         const apronHW = cycling && merged ? Math.max(1, lanes[i < (pts.length - 1) / 2 ? 0 : 1]!) : 1.0;
-        const l0: Vec2 = [x1 + px * apronHW, n1 + pn * apronHW];
-        const r0: Vec2 = [x1 - px * apronHW, n1 - pn * apronHW];
-        const l1: Vec2 = [x2 + px * apronHW, n2 + pn * apronHW];
-        const r1: Vec2 = [x2 - px * apronHW, n2 - pn * apronHW];
+        const cuts = [i === 0 && p.cut?.[0], i === pts.length - 2 && p.cut?.[1]], [s0, s1] = cuts.map(border => border ? borderSection([px, pn], border) : [px, pn] as Vec2);
+        const l0: Vec2 = [x1 + s0[0] * apronHW, n1 + s0[1] * apronHW];
+        const r0: Vec2 = [x1 - s0[0] * apronHW, n1 - s0[1] * apronHW];
+        const l1: Vec2 = [x2 + s1[0] * apronHW, n2 + s1[1] * apronHW];
+        const r1: Vec2 = [x2 - s1[0] * apronHW, n2 - s1[1] * apronHW];
+        /** Beyond the end of the map, where a slanted crosswalk is cut off. */
+        const offMap = (x: number, n: number) => cuts.some((border, end) => { const [q, r] = end ? [p1, p0] : [p0, p1]; return border && (border === "north" ? (x - q[0]) * (r[0] - q[0]) : (n - q[1]) * (r[1] - q[1])) < 0; });
         if (merged && !overOuterRoad(p0, p1)) district.segment(p0, p1, [l0, r0, r1, l1],
-          cycling ? PATH_STYLE.cycleway.color : concrete, false, apronHW, !cycling, false);
+          cycling ? PATH_STYLE.cycleway.color : isCampusSurface(p.surface) ? CAMPUS_PAVING[p.surface] : concrete, false, apronHW, !cycling && !isCampusSurface(p.surface), false);
         const steps = merged ? 0 : Math.max(1, Math.ceil(len / 0.35));
         let prevA = l0, prevB = r0;
         let prevInA = insideRoadOrLotBorderXY(prevA[0], prevA[1]);
@@ -1850,6 +1967,7 @@ export function beginPaths(paths: Path[], parking: ParkingLot[], pavement: Pavem
             ? [[inset, 0], [-inset, 0], [0, inset], [0, -inset]].every(([a, b]) => pavement.inParking(x + a, n + b) || pavement.inPathMask(x + a, n + b, MASK_ANY_ROAD, 0))
             : !pavement.inParking(x, n) && pavement.inPathMask(x, n, MASK_ANY_ROAD, -inset);
           const onLane = over.some(lane => Math.abs(lane.side([cx, cn])) < lane.half - 0.24);
+          if (offMap(ax, an) || offMap(bx, bn)) continue;
           if (!onLane && (!onAsphalt(cx, cn, 0.45) || !onAsphalt(ax, an, 0.3) || !onAsphalt(bx, bn, 0.3))) continue;
           pushMiterQuad(
             markingAcc,
@@ -1867,6 +1985,7 @@ export function beginPaths(paths: Path[], parking: ParkingLot[], pavement: Pavem
       }
       continue;
     }
+    if (p.court) continue;
 
     const miters = computeMiterVectors(pts);
     const joined = new Set<number>();
@@ -1884,7 +2003,41 @@ export function beginPaths(paths: Path[], parking: ParkingLot[], pavement: Pavem
       miters[i] = computeMiterVectors(bend)[1];
       joined.add(i);
     }
+    for (const i of [0, last]) {
+      const half = p.kind === "footway" ? NARROWED.find(([q]) => Math.hypot(q[0] - pts[i][0], q[1] - pts[i][1]) < 0.05)?.[1] : undefined;
+      if (half && half < hw) miters[i] = [miters[i][0] * half / hw, miters[i][1] * half / hw];
+    }
+    // Where the map ends, the street ends along its border on both sides.
+    for (const [i, j, border] of [[0, 1, p.cut?.[0]], [last, last - 1, p.cut?.[1]]] as const) if (border) {
+      const m = miters[i] = borderSection(miters[i], border), [x, y] = pts[i], len = Math.hypot(x - pts[j][0], y - pts[j][1]);
+      const out: Vec2 = [(x - pts[j][0]) / len, (y - pts[j][1]) / len], reach = hw + 0.4, side = (s: number, d: number): Vec2 => [x + m[0] * s + out[0] * d, y + m[1] * s + out[1] * d];
+      district.continuation([side(reach, 0), side(-reach, 0), side(-reach, 2), side(reach, 2)]);
+    }
     const isWalk = p.kind === "sidewalk" || p.kind === "footway" || p.kind === "cycleway";
+    const lanes = p.width === undefined || isWalk || p.kind === "service" ? undefined : A11_LANES.get(p.width) ?? A12_LANES.get(p.width);
+    const leftOf = (i: number) => Math.sign(-(pts[i + 1][1] - pts[i][1]) * miters[i][0] + (pts[i + 1][0] - pts[i][0]) * miters[i][1]);
+    const [west, east, south, north] = lanes ? [Math.min(...pts.map(q => q[0])), Math.max(...pts.map(q => q[0])), Math.min(...pts.map(q => q[1])), Math.max(...pts.map(q => q[1]))] : [0, 0, 0, 0];
+    const beside = (a: Vec2, b: Vec2) => Math.max(a[0], b[0]) > west - 20 && Math.min(a[0], b[0]) < east + 20 && Math.max(a[1], b[1]) > south - 20 && Math.min(a[1], b[1]) < north + 20;
+    const others = lanes ? streets.filter(s => s.path !== pathIdx && beside(s.a, s.b)) : [], bars = lanes ? zebras.filter(([a, b]) => beside(a, b)) : [];
+    /** For each lane line, the steps of each segment that show it. */
+    const laneRuns = (lanes ?? []).map(([offset]) => {
+      const steps = pts.slice(1).flatMap((b, i) => {
+        const a = pts[i], { n, step } = laneSteps(Math.hypot(b[0] - a[0], b[1] - a[1]));
+        return Array.from({ length: n }, (_, k) => {
+          const t = (k + 0.5) / n, [x, y] = lerp2(a, b, t), m = lerp2(miters[i], miters[i + 1], t), cx = x + m[0] * leftOf(i) * offset, cn = y + m[1] * leftOf(i) * offset;
+          const hidden = pavement.inParking(cx, cn) && !streetPieces.some(ring => pointInRing(cx, cn, ring)) || onStreetPiece(cx, cn, others) || bars.some(([c, d]) => distToSegment(cx, cn, c, d) < 1.7);
+          return { i, step, shown: !hidden };
+        });
+      });
+      // Neither a gap under 0.6 m nor a scrap of line under 3 m between two gaps is painted.
+      for (const [shown, least] of [[false, 0.6], [true, 3]] as const) for (let k = 0; k < steps.length;) {
+        let end = k, length = 0;
+        while (end < steps.length && steps[end].shown === steps[k].shown) length += steps[end++].step;
+        if (steps[k].shown === shown && k > 0 && end < steps.length && length < least) for (let q = k; q < end; q++) steps[q].shown = !shown;
+        k = end;
+      }
+      return pts.slice(1).map((_, i) => steps.filter(s => s.i === i).map(s => s.shown));
+    });
 
     for (let i = 0; i < pts.length - 1; i++) {
       const p0 = pts[i], p1 = pts[i + 1];
@@ -1898,7 +2051,7 @@ export function beginPaths(paths: Path[], parking: ParkingLot[], pavement: Pavem
       const r1: Vec2 = [p1[0] - m1[0] * hw, p1[1] - m1[1] * hw];
       const merged = !p.bridge && inDistrict(p0, p1);
       if (merged) {
-        if (p.kind !== "footway" && p.kind !== "cycleway" || !overOuterRoad(p0, p1)) district.segment(p0, p1, [l0, r0, r1, l1], p.kind === "sidewalk" ? concrete : pathColor, !isWalk, hw, p.kind === "sidewalk");
+        if (p.kind !== "footway" && p.kind !== "cycleway" || !overOuterRoad(p0, p1)) district.segment(p0, p1, [l0, r0, r1, l1], p.kind === "sidewalk" && !slabWalk ? concrete : pathColor, !isWalk, hw, p.kind === "sidewalk" && !slabWalk, undefined, p.through, [i === 0 ? p.cut?.[0] : undefined, i === pts.length - 2 ? p.cut?.[1] : undefined]);
       } else if (!p.bridge && ((i > 0 ? inDistrict(pts[i - 1], p0) : ends.get(key(p0, p))?.some(q => inDistrict(p0, q))) ||
                  (i + 2 < pts.length ? inDistrict(p1, pts[i + 2]) : ends.get(key(p1, p))?.some(q => inDistrict(p1, q))))) {
         district.continuation([l0, r0, r1, l1]);
@@ -1919,11 +2072,9 @@ export function beginPaths(paths: Path[], parking: ParkingLot[], pavement: Pavem
       const skipMark = (cx: number, cn: number) =>
         pavement.inParking(cx, cn) || pavement.inPathMask(cx, cn, MASK_MAIN_ROAD, -0.5, pathIdx, i);
 
-      const lanes = p.width === undefined || p.kind === "service" ? undefined : A11_LANES.get(p.width) ?? A12_LANES.get(p.width);
       if (lanes) {
-        const left = Math.sign(-(p1[1] - p0[1]) * m0[0] + (p1[0] - p0[0]) * m0[1]);
-        for (const [offset, line] of lanes) pushMiterStripe(markingAcc, p0, p1, m0, m1, left * offset, 0.12, paintHeight + 0.009,
-          line === "dash" ? 3 : 0, line === "dash" ? 4.5 : 0, line === "yellow" ? yellowPaint : whitePaint, paintSurface, skipMark);
+        for (const [k, [offset, line]] of lanes.entries()) pushLaneLine(markingAcc, p0, p1, m0, m1, leftOf(i) * offset, 0.12, paintHeight + 0.009,
+          line === "dash" ? [3, 4.5] : undefined, line === "yellow" ? yellowPaint : whitePaint, paintSurface, laneRuns[k][i]);
       } else if (p.kind === "arterial" && p.width === UNIVERSITY_WIDTH) {
         // Its surveyed lines are drawn with the street details of A05.
       } else if (p.kind === "arterial" && oneWay.has(pathIdx)) {
@@ -1959,14 +2110,17 @@ export function beginPaths(paths: Path[], parking: ParkingLot[], pavement: Pavem
         }
       } else if (p.kind === "road" && p.width !== LESTER_WIDTH && p.width !== PHILLIP_WIDE && p.width !== PHILLIP_NARROW && p.width !== SEAGRAM_WIDTH) {
         const skipRoad = (cx: number, cn: number) => skipMark(cx, cn) || inRingMouth(cx, cn);
-        pushMiterStripe(markingAcc, p0, p1, m0, m1, 0, 0.12, paintHeight + 0.008, 3.2, 3.2, yellowPaint, paintSurface, skipRoad);
-        pushMiterStripe(markingAcc, p0, p1, m0, m1, hw - 0.30, 0.11, paintHeight + 0.008, 0, 0, whitePaint, paintSurface, skipRoad);
-        pushMiterStripe(markingAcc, p0, p1, m0, m1, -(hw - 0.30), 0.11, paintHeight + 0.008, 0, 0, whitePaint, paintSurface, skipRoad);
-      } else if (p.kind === "cycleway" && p.width !== UNIVERSITY_LANE) {
-        pushMiterStripe(markingAcc, p0, p1, m0, m1, 0, 0.08, paintHeight + 0.008, 2.0, 2.8, whitePaint, paintSurface, (cx, cn) =>
-          (walkNearRoadOrLot && insideRoadOrLotBorderXY(cx, cn)) || (!!p.name && onStreet(cx, cn)) || walkCrossings.some(([a, b]) => distToSegment(cx, cn, a, b) < 1.7));
+        // Along the Engineering quad (A14) one unbroken line that stops at the crossings, and no edge lines
+        const quad = inA14(...p0) && inA14(...p1), gap = quad ? 0 : 3.2;
+        pushMiterStripe(markingAcc, p0, p1, m0, m1, 0, 0.12, paintHeight + 0.008, gap, gap, yellowPaint, paintSurface, (cx, cn) => skipRoad(cx, cn) || quad && zebras.some(([a, b]) => distToSegment(cx, cn, a, b) < 2.4));
+        if (!quad) for (const off of [hw - 0.30, -(hw - 0.30)]) pushMiterStripe(markingAcc, p0, p1, m0, m1, off, 0.11, paintHeight + 0.008, 0, 0, whitePaint, paintSurface, skipRoad);
+      } else if (p.kind === "cycleway" && p.width !== UNIVERSITY_LANE && !slabWalk) {
+        // The trail beside Ring Road has one unbroken line from its north crossing to University Avenue
+        const solid = [p0, p1].every(q => LAUREL_TRAIL.some(v => { const [x, z] = toSite(...q); return Math.hypot(x - v[0], z - v[1]) < 0.5; }));
+        pushMiterStripe(markingAcc, p0, p1, m0, m1, 0, 0.08, paintHeight + 0.008, solid ? 0 : 2.0, solid ? 0 : 2.8, solid ? yellowPaint : whitePaint, paintSurface, (cx, cn) =>
+          (walkNearRoadOrLot && insideRoadOrLotBorderXY(cx, cn)) || (!!p.name && onStreet(cx, cn)) || !solid && walkCrossings.some(([a, b]) => distToSegment(cx, cn, a, b) < 1.7));
       }
-      if (p.kind === "sidewalk") {
+      if (p.kind === "sidewalk" && !slabWalk) {
         for (let d = 1.8; d < len - 0.4; d += 1.8) {
           const tm = d / len;
           const cx = p0[0] + (p1[0] - p0[0]) * tm, cn = p0[1] + (p1[1] - p0[1]) * tm;
@@ -2111,7 +2265,7 @@ export function beginPaths(paths: Path[], parking: ParkingLot[], pavement: Pavem
     // A miter already closes the outside of a bend. Full discs at interior
     // vertices protrude on both sides of an acute turn.
     for (const vi of [0, last]) {
-      if (joined.has(vi) || inDistrict(pts[vi], pts[vi === 0 ? 1 : last - 1])) continue;
+      if (joined.has(vi) || p.cut?.[vi ? 1 : 0] || inDistrict(pts[vi], pts[vi === 0 ? 1 : last - 1])) continue;
       const [px, pn] = pts[vi];
       if (isWalk) {
         // Keep walkway junction caps strictly outside road/parking curb borders so they never poke onto roads!
@@ -2124,6 +2278,8 @@ export function beginPaths(paths: Path[], parking: ParkingLot[], pavement: Pavem
       } else {
         // Road/service junction cap: skip if deep inside a parking lot or higher-priority main road.
         if (pavement.inParkingDeep(px, pn, 0.55)) continue;
+        // A street that runs on as an outline of asphalt needs none where the two meet.
+        if (p.kind === "arterial" && pavement.nearestParkingEdge(px, pn, 0.6)) continue;
         if (p.kind === "service" && pavement.inPathMask(px, pn, MASK_MAIN_ROAD, -0.35, pathIdx)) continue;
         pushConformalDisc(surfaceAcc, px, pn, hw, styleY, surfCol, terrain, ROAD_CAP_SEGMENTS);
       }
@@ -2133,14 +2289,19 @@ export function beginPaths(paths: Path[], parking: ParkingLot[], pavement: Pavem
 
   // The linear runs are independent of landmark generation. Only the final
   // polygon union needs the buildings' entrance pads.
-  return () => finishPaths(pavement, ground, district, surfaceAcc, curbAcc, markingAcc);
+  const elevated = (ground.e5Stair?.slabs ?? []).map(s => [e5Point(s.start, s.left), e5Point(s.start, s.right),
+    e5Point(s.end, s.right), e5Point(s.end, s.left)]);
+  return {
+    plan: () => planPaving(pavement, ground, district, elevated),
+    finish: (plan: PavingPlan) => finishPaths(pavement, ground, plan, elevated, surfaceAcc, curbAcc, markingAcc),
+  };
 }
 
-function finishPaths(pavement: PavementIndex, ground: Terrain, district: DistrictPaving,
-  surfaceAcc: MeshAccumulator, curbAcc: MeshAccumulator, markingAcc: MeshAccumulator) {
+function planPaving(pavement: PavementIndex, ground: Terrain, district: DistrictPaving, elevated: Vec2[][]) {
   const concrete = PATH_STYLE.footway.color;
-  const skirtBotOff = ground.isFlat ? 0 : -0.35;
   for (const pad of pavement.concretePads) district.add(pad, concrete, false);
+  for (const { ring, lawns = [], color = concrete, road = false } of COURTS) district.court([ring, ...lawns].map(r => r.map(p => site(...p))), road ? PATH_STYLE.service.color : color, road);
+  for (const ring of FLUSH) district.flush(ring);
   district.add(CMH_PLAZA, concrete, false);
   district.add(CMH_SIDE, concrete, false);
   // Paving between the receiving drive and Millar's garden terrace.
@@ -2154,38 +2315,59 @@ function finishPaths(pavement: PavementIndex, ground: Terrain, district: Distric
   district.add(PHILLIP_TAPER, PATH_STYLE.road.color, true);
   district.add(ALBERT_CORNER, PATH_STYLE.arterial.color, true);
   district.continuation(ALBERT_NORTH);
+  for (const end of A11_CONTINUATIONS) district.continuation(end);
+  district.add(A11_GRAVEL, GRAVEL, false);
+  district.add(A11_CURB_WALK, concrete, false);
   // The shared drive and parallel asphalt trail form a single paved
   // frontage. Fill the narrow median between their surveyed centrelines.
   district.add([[288.17, 205.88], [330.25, 229.37], [344.72, 235.76],
     [346.02, 232.99], [322.19, 220.09], [290.04, 202.52]], TRAIL_ASPHALT, false);
+  return district.plan({
+    roadPriority: [PATH_STYLE.arterial.color, PATH_STYLE.road.color, PUMP_SLAB, STATION_PAVING, PATH_STYLE.service.color],
+    asphalt: TRAIL_ASPHALT, cycle: PATH_STYLE.cycleway.color, boardwalk: wcriDeck,
+    elevated: elevated.concat(ground.island?.ramps.map(r => r.outline) ?? [],
+      ground.a05Steps?.flights.flatMap(f => f.steps.map(step => step.ring)) ?? [], QUAD_BANDS, [GALLERY_RING], ground.millar?.slabs.map(s => s.ring) ?? []),
+    aprons: [...SERVICE_APRONS, ...A02_COURTS], service: PATH_STYLE.service.color, concrete, joint: JOINT_COLOR,
+  });
+}
+
+function finishPaths(pavement: PavementIndex, ground: Terrain, { layers, footprint }: PavingPlan, elevated: Vec2[][],
+  surfaceAcc: MeshAccumulator, curbAcc: MeshAccumulator, markingAcc: MeshAccumulator) {
   const slabs = ground.e5Stair?.slabs ?? [];
-  const elevated = slabs.map(s => [e5Point(s.start, s.left), e5Point(s.start, s.right),
-    e5Point(s.end, s.right), e5Point(s.end, s.left)]);
-  const footprint = district.render((rings, color, rise, layer) => {
+  const skirtBotOff = ground.isFlat ? 0 : -0.35;
+  // Unit paving goes last, so that each kind is one run of triangles with its own joints.
+  const units = new Map<CampusSurface, [Vec2, Vec2, Vec2][]>(), lips: Vec2[][] = [];
+  // Drawn without the depth bias of paving, which would show through it
+  const millarSides = new MeshAccumulator(ground.isFlat ? 65536 : 2_000_000, false);
+  for (const { rings, color, rise, layer } of layers) {
     const vectors = rings.map(r => r.map(([e, n]) => new THREE.Vector2(e, n)));
     const points = rings.flat();
     // Distinguish the drive from the slightly lighter parking bays.
     const col = new THREE.Color(color === PATH_STYLE.service.color ? TRAIL_ASPHALT : color);
+    const unitEdge = layer === "border" && CAMPUS_COLORS.has(color);
     const top = ground.parkingLift + rise;
-    const acc = layer === "joint" ? markingAcc : layer === "border" ? curbAcc : surfaceAcc;
+    const acc = layer === "joint" ? markingAcc : layer !== "border" ? surfaceAcc : unitEdge ? millarSides : curbAcc;
+    const unit = layer === "surface" ? CAMPUS_KINDS.find(kind => CAMPUS_PAVING[kind] === color) : undefined;
     for (const [a, b, c] of THREE.ShapeUtils.triangulateShape(vectors[0], vectors.slice(1))) {
-      pushConformalSmoothTri(acc, points[a], points[b], points[c], top, col, ground);
+      if (unit) {
+        const tris = units.get(unit);
+        if (tris) tris.push([points[a], points[b], points[c]]); else units.set(unit, [[points[a], points[b], points[c]]]);
+      }
+      else pushConformalSmoothTri(acc, points[a], points[b], points[c], top, col, ground);
     }
     if (layer === "border") {
       for (const ring of rings) {
+        if (unitEdge) lips.push(ring);
         for (let i = 0; i < ring.length; i++) {
-          pushPavementWall(acc, ring[(i + 1) % ring.length], ring[i], skirtBotOff, top, col, ground);
+          // The lawn rises to campus paving, so its sides only close the joint
+          pushPavementWall(acc, ring[(i + 1) % ring.length], ring[i], unitEdge ? top - 0.12 : skirtBotOff, top, col, ground);
         }
       }
     }
-  }, {
-    roadPriority: [PATH_STYLE.arterial.color, PATH_STYLE.road.color, PUMP_SLAB, STATION_PAVING, PATH_STYLE.service.color],
-    asphalt: TRAIL_ASPHALT, cycle: PATH_STYLE.cycleway.color, boardwalk: wcriDeck,
-    elevated: elevated.concat(ground.island?.ramps.map(r => r.outline) ?? [],
-      ground.a05Steps?.flights.flatMap(f => f.steps.map(step => step.ring)) ?? [], [GALLERY_RING], ground.millar?.slabs.map(s => s.ring) ?? []),
-    aprons: [...SERVICE_APRONS, ...A02_COURTS], service: PATH_STYLE.service.color, concrete, joint: JOINT_COLOR,
-  });
+  }
   pavement.districtRiseAt = DistrictPaving.riseAt(footprint);
+  const turf = ground.isFlat ? [] : pushTurfEdges(millarSides, lips, pavement.districtRiseAt, ground);
+  pavement.turfRiseAt = turfRise(turf, ground.parkingLift);
 
   // The approach, tactile edges and cheeks share both end sections.
   const island = ground.island;
@@ -2246,19 +2428,36 @@ function finishPaths(pavement: PavementIndex, ground: Terrain, district: Distric
     side(d, a, s.y0, s.y0);
   }
   // Rez-One, WCRI and the office gallery use level treads throughout.
-  const block = (ring: Vec2[], y: number) => {
+  const block = (ring: Vec2[], y: number, tint: THREE.Color = slab, walls = curbAcc) => {
     const [a, b, c, d] = ring;
-    surfaceAcc.pushFlatQuadXYZ(a[0], y, -a[1], b[0], y, -b[1], c[0], y, -c[1], d[0], y, -d[1], slab.r, slab.g, slab.b);
+    surfaceAcc.pushFlatQuadXYZ(a[0], y, -a[1], b[0], y, -b[1], c[0], y, -c[1], d[0], y, -d[1], tint.r, tint.g, tint.b);
     for (const [i, p] of ring.entries()) {
       const q = ring[(i + 1) % ring.length];
-      curbAcc.pushFlatQuadXYZ(p[0], y, -p[1], p[0], Math.min(y, ground.heightAt(...p)) - 0.6, -p[1],
+      walls.pushFlatQuadXYZ(p[0], y, -p[1], p[0], Math.min(y, ground.heightAt(...p)) - 0.6, -p[1],
         q[0], Math.min(y, ground.heightAt(...q)) - 0.6, -q[1], q[0], y, -q[1], 0.56, 0.54, 0.49);
     }
   };
-  for (const flight of ground.a05Steps?.flights ?? []) for (const { ring, y } of flight.steps) block(ring, y);
   if (ground.a05Steps && !ground.isFlat) block(GALLERY_RING, CLAYFIELD_DECK);
   // Millar's steps, ramps and garden terrace. Ramps slope, and the garden steps curve.
-  const millarSides = new MeshAccumulator(1024, false), biased = surfaceAcc.count;
+  const biased = surfaceAcc.count;
+  // Outdoor steps and decks stand clear of the ground, so they are drawn without the depth bias too
+  for (const flight of ground.a05Steps?.flights ?? []) {
+    if (flight.timber) continue;
+    const tint = flight.asphalt ? new THREE.Color(PATH_STYLE.service.color) : flight.paved ? new THREE.Color(CAMPUS_PAVING.slabs) : slab;
+    if (!flight.ramp) { for (const { ring, y } of flight.steps) block(ring, y, tint, millarSides); continue; }
+    // A ramp is one level landing and one sloping slab with solid sides
+    block(flight.steps[0].ring, flight.top, tint, millarSides);
+    const { origin: [e, n], dir: [u, v], half, length, top, foot } = flight;
+    const at = (s: number, w: number): Vec2 => [e + s * u - w * v, n + s * v + w * u];
+    const ring = [at(0, -half), at(length, -half), at(length, half), at(0, half)], ys = [top, foot + 0.01, foot + 0.01, top];
+    const [a, b, c, d] = ring;
+    surfaceAcc.pushFlatQuadXYZ(a[0], ys[0], -a[1], b[0], ys[1], -b[1], c[0], ys[2], -c[1], d[0], ys[3], -d[1], tint.r, tint.g, tint.b);
+    for (const [i, p] of ring.entries()) {
+      const j = (i + 1) % 4, q = ring[j];
+      millarSides.pushFlatQuadXYZ(p[0], ys[i], -p[1], p[0], Math.min(ys[i], ground.heightAt(...p)) - 0.6, -p[1],
+        q[0], Math.min(ys[j], ground.heightAt(...q)) - 0.6, -q[1], q[0], ys[j], -q[1], 0.56, 0.54, 0.49);
+    }
+  }
   const finishes = { slab, edge: new THREE.Color(0xc3beb2), lawn: new THREE.Color(0x7fa35a), soil: new THREE.Color(0x55493b) };
   for (const { ring, level, finish } of ground.millar?.slabs ?? []) {
     const col = finishes[finish], at = ring.map(([e, n]) => level(e, n));
@@ -2289,6 +2488,21 @@ function finishPaths(pavement: PavementIndex, ground: Terrain, district: Distric
     }
   }
 
+  const unitRuns: { kind: CampusSurface; start: number }[] = [];
+  for (const [kind, tris] of units) {
+    unitRuns.push({ kind, start: surfaceAcc.count });
+    const col = new THREE.Color(CAMPUS_PAVING[kind]);
+    for (const tri of tris) pushConformalSmoothTri(surfaceAcc, ...tri, ground.parkingLift, col, ground);
+  }
+
+  for (const { quads, color, lift = 0.012 } of a14Paint()) {
+    const tint = new THREE.Color(color);
+    for (const [a, b, c, d] of quads) {
+      pushConformalSmoothTri(markingAcc, a, b, c, ground.parkingLift + lift, tint, ground);
+      pushConformalSmoothTri(markingAcc, a, c, d, ground.parkingLift + lift, tint, ground);
+    }
+  }
+
   // Warning panels where the crossing from the lot reaches Millar's curb.
   if (ground.millar) for (const [v0, v1] of [[0.4, 1.78], [1.84, 3.2]]) {
     const at = ([[-7.45, v0], [-6.8, v0], [-6.8, v1], [-7.45, v1]] as Vec2[]).map(([u, v]) => front(u, v));
@@ -2298,13 +2512,13 @@ function finishPaths(pavement: PavementIndex, ground: Terrain, district: Distric
 
   return {
     surface: surfaceAcc.pathBuffers(), curb: curbAcc.pathBuffers(),
-    sides: millarSides.pathBuffers(), markings: markingAcc.pathBuffers(), biased, footprint,
+    sides: millarSides.pathBuffers(), markings: markingAcc.pathBuffers(), biased, unitRuns, footprint, turf: { edges: turf, lift: ground.parkingLift },
   };
 }
 
 export type PathGeometry = ReturnType<typeof finishPaths>;
 
-function pathGroup({ surface, curb, sides, markings, biased }: PathGeometry): THREE.Group {
+function pathGroup({ surface, curb, sides, markings, biased, unitRuns }: PathGeometry): THREE.Group {
   const group = new THREE.Group();
   group.name = "campus-roads-and-sidewalks";
   const add = (buffers: PathGeometry["surface"], name: string, roughness: number, polyOffset: number) => {
@@ -2312,6 +2526,8 @@ function pathGroup({ surface, curb, sides, markings, biased }: PathGeometry): TH
     if (!count) return;
     const geo = new THREE.BufferGeometry();
     for (const [key, array] of Object.entries(buffers)) geo.setAttribute(key, new THREE.BufferAttribute(array, 3));
+    // Campus-wide batches need only a conservative sphere. Avoid a second pass over millions of vertices.
+    geo.boundingSphere = new THREE.Box3().setFromArray(buffers.position).getBoundingSphere(new THREE.Sphere());
     const mat = new THREE.MeshStandardMaterial({
       vertexColors: true,
       roughness,
@@ -2324,9 +2540,14 @@ function pathGroup({ surface, curb, sides, markings, biased }: PathGeometry): TH
       // Millar's treads need no depth bias. With it they would show over shoes and rail posts.
       const plain = mat.clone();
       plain.polygonOffset = false;
+      const plainEnd = unitRuns[0]?.start ?? count, finishes = [mat, plain];
       geo.addGroup(0, biased, 0);
-      geo.addGroup(biased, count - biased, 1);
-      mesh.material = [mat, plain];
+      if (plainEnd > biased) geo.addGroup(biased, plainEnd - biased, 1);
+      for (const [i, { kind, start }] of unitRuns.entries()) {
+        geo.addGroup(start, (unitRuns[i + 1]?.start ?? count) - start, finishes.length);
+        finishes.push(campusPavingMaterial(kind, mat));
+      }
+      mesh.material = finishes;
     }
     mesh.name = name;
     mesh.receiveShadow = true;
@@ -2393,7 +2614,7 @@ function buildParkingLots(
 }
 
 /** Keep faces, clothing and lettering readable on the shaded side of a building. */
-function daylight(scene: THREE.Scene): void {
+export function daylight(scene: THREE.Scene): void {
   scene.background = new THREE.Color(0xd5e7f0);
   scene.fog = new THREE.Fog(scene.background, 150, 950);
   scene.add(new THREE.HemisphereLight(0xf0f7ff, 0x9b9e84, 1.45));
@@ -2432,9 +2653,19 @@ async function gradeCampusAsync(
   return { lotHeights, waterInfo };
 }
 
-function buildPaths(paths: Path[], parking: ParkingLot[], pavement: PavementIndex, ground: Terrain) {
-  const finish = beginPaths(paths, parking, pavement, ground);
-  return pathGroup(finish());
+export type PavingData = Pick<PathGeometry, "footprint" | "turf">;
+
+export function bindPaving(pavement: PavementIndex, data: PavingData): void {
+  pavement.districtRiseAt = DistrictPaving.riseAt(data.footprint);
+  pavement.turfRiseAt = turfRise(data.turf.edges, data.turf.lift);
+}
+
+function buildPaths(paths: Path[], parking: ParkingLot[], pavement: PavementIndex, ground: Terrain,
+  capture?: (paving: PavingData) => void) {
+  const roads = beginPaths(paths, parking, pavement, ground);
+  const data = roads.finish(roads.plan());
+  capture?.({ footprint: data.footprint, turf: data.turf });
+  return pathGroup(data);
 }
 
 export function buildScene(
@@ -2442,6 +2673,7 @@ export function buildScene(
   world: WorldData,
   terrain: Terrain = Terrain.flat(),
   maxAnisotropy = 8,
+  capture?: (paving: PavingData) => void,
 ): Obstacle[] {
   daylight(scene);
 
@@ -2457,7 +2689,7 @@ export function buildScene(
   const landmarks = buildLandmarks(world, parking, pavement, terrain, lotHeights, maxAnisotropy);
   scene.add(landmarks.group);
   scene.add(buildBuildings(world.buildings, terrain, world.entrances, maxAnisotropy, landmarks.handledIds, landmarks.handledPartKeys));
-  scene.add(buildPaths(world.paths, parking, pavement, terrain));
+  scene.add(buildPaths(world.paths, parking, pavement, terrain, capture));
   scene.add(buildRailways(terrain.railways, pavement, terrain, maxAnisotropy));
   if (parking.length) {
     const parkingMesh = buildParkingLots(parking, terrain, landmarks.handledParkingIds);
@@ -2524,7 +2756,7 @@ function startRoadWorker(createWorker: () => Worker) {
       const data = await geometry;
       clearTimeout(timeout);
       if (!data) return;
-      pavement.districtRiseAt = DistrictPaving.riseAt(data.footprint);
+      bindPaving(pavement, data);
       return pathGroup(data);
     },
     stop: () => worker?.terminate(),
@@ -2583,7 +2815,7 @@ export async function buildSceneAsync(
       saveGrade(revision, { terrain: grade, lotHeights, lakeHeights: waterInfo.lakeHeights, preCarveHeights: waterInfo.preCarveHeights });
     }
     scene.add(terrain.buildGroundGroup());
-    if (grade) roads?.begin({ paths: world.paths, parking, grade, normals: terrain.groundNormals() });
+    if (grade && revision) roads?.begin({ revision, paths: world.paths, parking, grade, normals: terrain.groundNormals() });
 
     const waterEnd = isCached ? 0.19 : 0.49;
     const landmarkEnd = isCached ? 0.90 : 0.92;

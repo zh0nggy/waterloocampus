@@ -2,7 +2,7 @@ import type { Building, ParkingLot, Path, PathKind, PathSurface, Vec2, WorldData
 import type { BayRow } from "./a02Lots";
 import { joinSidewalk } from "./a05Access";
 import { toSite } from "./a05Site";
-import { A11_ADDED, A11_APARTMENTS, A11_SOUTH, A11_TERRACES, ccw, doorsAlong, trimSouth, WITH_GARAGES } from "./a11Plans";
+import { A11_ADDED, A11_APARTMENTS, A11_SOUTH, A11_TERRACES, ccw, doorsAlong, taper, trimSouth, WITH_GARAGES } from "./a11Plans";
 
 // Westmount and Father David Bauer (A11): roads, lots, walks and marked bays,
 // in local metres [east, north]. The map data stops at north -774, so all of
@@ -14,11 +14,14 @@ export const inA11 = (e: number, n: number): boolean => n < -478 && e < 495 && n
 
 /** Full widths of the streets here. Each one has its own lane lines. */
 export const A11_CARRIAGEWAY = 8.62, A11_EASTBOUND = 7.62, A11_WESTBOUND = 10.62, A11_WESTMOUNT = 14.42, A11_BAUER = 12.62, A11_BAUER_ONE_WAY = 6.82, A11_SLIP = 5.42, A11_JUNCTION = 10.4;
+/** One side of Westmount west of here, as wide as the map draws it. */
+export const WIDE_CARRIAGEWAY = 12.4;
 /** A line as [metres to the left of the centreline, "solid" | "dash" | "yellow"], looking along the path. */
 export type LaneLine = [number, "solid" | "dash" | "yellow"];
 export const A11_LANES = new Map<number, LaneLine[]>([
   // Two lanes with a bike lane at the right curb
   [A11_CARRIAGEWAY, [[3.96, "solid"], [0.75, "dash"], [-2.45, "solid"]]],
+  [WIDE_CARRIAGEWAY, [[5.85, "solid"], [0.95, "dash"], [-3.95, "solid"]]],
   [A11_EASTBOUND, [[3.46, "solid"], [0, "dash"], [-3.46, "solid"]]],
   [A11_WESTBOUND, [[4.96, "solid"], [1.65, "dash"], [-1.65, "dash"], [-4.96, "solid"]]],
   [A11_WESTMOUNT, [[6.86, "solid"], [3.5, "dash"], [0.14, "yellow"], [-0.14, "yellow"], [-3.5, "dash"], [-6.86, "solid"]]],
@@ -65,7 +68,20 @@ const LOTS: Record<string, Vec2[]> = {
   "a11-luther": [[423.66, -805.77], [454.25, -842.67], [458.55, -839.15], [463.4, -835], [461.6, -827.4], [443.1, -804.3], [439.3, -807.3], [432.24, -798.75]],
 };
 export const A11_LOTS: Record<string, Vec2[]> = Object.fromEntries(Object.entries(LOTS).map(([id, ring]) => [id, ccw(ring)]));
-export const A11_LOT_IDS = new Set(Object.keys(A11_LOTS));
+/** A point some metres from a towards b. */
+const towards = (a: Vec2, b: Vec2, metres: number): Vec2 => { const t = metres / Math.hypot(b[0] - a[0], b[1] - a[1]); return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]; };
+/** Asphalt that eases University and Westmount to the width of their carriageways, where the streets drawn before are wider. */
+const STREET_TAPERS: Record<string, Vec2[]> = {
+  // Across both sides of University where they leave the junction with Seagram
+  "a11-taper-seagram": [[230.44, -385.43], [254.29, -393.78], [253.29, -396.6], [229.48, -388.28]],
+  "a11-taper-southbound": taper([[235.64, -389.36], [232.44, -397.72], towards([232.44, -397.72], [202.34, -476.76], 22)], WIDE_CARRIAGEWAY, A11_CARRIAGEWAY),
+  "a11-taper-northbound": taper([[247.87, -393.65], [244.57, -402.35], towards([244.57, -402.35], [211.37, -490.57], 22)], WIDE_CARRIAGEWAY, A11_CARRIAGEWAY),
+  "a11-taper-eastbound": taper([[39.76, -664.65], towards([39.76, -664.65], [80.73, -683.7], 26)], WIDE_CARRIAGEWAY, A11_CARRIAGEWAY),
+  "a11-taper-westbound": taper([[40.21, -652.58], towards([40.21, -652.58], [113.6, -682.74], 26)], WIDE_CARRIAGEWAY, A11_CARRIAGEWAY),
+};
+/** Pieces of street, in the asphalt of the avenue. */
+export const A11_ROAD_LOTS = new Set(Object.keys(STREET_TAPERS));
+export const A11_LOT_IDS = new Set([...Object.keys(A11_LOTS), ...A11_ROAD_LOTS]);
 
 /** Bays 2.7 m wide on the left of the line from a to b, which runs along their heads. */
 const row = (a: Vec2, b: Vec2, deep = 5.2, extra: Partial<BayRow> = {}): BayRow => {
@@ -108,6 +124,8 @@ const ROUTES: Route[] = [
   // Westmount Place and Luther Village
   ["footway", 1.4, [[392.4, -836.8], [384.65, -834.27], [343.16, -867.76]]], ["sidewalk", 1.6, [[432.01, -787.01], [466.72, -830.62]]], ["sidewalk", 1.6, [[460.6, -842.2], [459.6, -843.9], [472.4, -859.7], [540.18, -942.12]]],
   ["sidewalk", 1.5, [[505.94, -850.3], [490.25, -826.03], [487.18, -824.02], [485.79, -823.61], [483.9, -824.9], [482.2, -827.2], [473.83, -837.13], [472.48, -840.65], [472.42, -844], [473.26, -847.24], [474.92, -849.78], [486.82, -864.02]]],
+  // Landings at the bus stops on University
+  ["footway", 5.6, [[223.36, -483], [218.96, -481.35]]], ["footway", 5.2, [[133, -715.6], [127.9, -713.55]]],
   // The park
   ["footway", undefined, [[397.64, -776.64], [406.07, -780.05], [410.53, -781.22]], "gravel"], ["footway", undefined, [[400.76, -790.17], [400.4, -783.31], [397.64, -776.64]], "gravel"],
   ["footway", undefined, [[331.49, -660.4], [329.07, -660.92], [326.3, -660.58], [323.35, -658.76], [322.05, -654.12], [318.75, -647.83], [315.45, -645.6], [312.25, -644.48], [308.52, -645.69], [303.5, -651.45], [300.81, -653.51], [297.69, -657.39], [296.57, -661.26], [296.73, -665.13], [296.3, -668.06], [293.96, -671.42], [290.15, -676.67], [288.41, -681.15], [287.72, -685.36], [290.23, -689.76], [293.44, -690.79], [298.04, -690.53], [305.66, -691.47], [314.15, -693.72], [321.52, -696.29], [330.3, -699.75], [335.48, -700.43], [347.78, -700.77], [356.11, -699.56], [361.48, -700.43], [365.85, -703.01]], "dirt"],
@@ -122,8 +140,16 @@ const beside = ([a, b]: [Vec2, Vec2], along: number, left: number): Vec2 => {
 const shifted = (line: Vec2[], left: number): Vec2[] => line.map((p, i) => beside([line[Math.max(0, i - 1)], line[Math.min(line.length - 1, i + 1)]], 0, left).map((v, k) => v - line[Math.max(0, i - 1)][k] + p[k]) as Vec2);
 const fork: [Vec2, Vec2] = [[201.78, -730.87], [221.13, -745.24]], split: [Vec2, Vec2] = [[444.7, -758.51], [438.7, -766.51]];
 
+/** Westmount away from University: the junction, the end of the taper and the end of the mapped piece. */
+const WESTBOUND: Vec2[] = [[120.89, -685.65], [40.21, -652.58], [-181.26, -515.48]];
+
 /** The mapped pieces of the streets, by their first point, with the width or line they take here. */
 const RESHAPED: { at: Vec2; to?: Vec2; kind: PathKind; width: number; points?: Vec2[] }[] = [
+  // Between Seagram and Westmount each side of University has two lanes and a bike lane, on both sides of a grass median
+  { at: [235.64, -389.36], kind: "arterial", width: A11_CARRIAGEWAY }, { at: [157.95, -592.12], kind: "arterial", width: A11_CARRIAGEWAY },
+  { at: [133.35, -691.04], to: [141.19, -672.03], kind: "arterial", width: A11_CARRIAGEWAY }, { at: [141.19, -672.03], kind: "arterial", width: A11_CARRIAGEWAY },
+  // So has Westmount on the other side of the junction
+  { at: [-192.44, -526.84], to: [39.76, -664.65], kind: "arterial", width: WIDE_CARRIAGEWAY }, { at: [39.76, -664.65], kind: "arterial", width: A11_CARRIAGEWAY }, { at: [80.73, -683.7], kind: "arterial", width: A11_CARRIAGEWAY },
   // The southbound bike lane is paint on the road, along its right curb
   { at: [107.57, -717.37], kind: "cycleway", width: 1.4, points: shifted([[107.57, -717.37], [97.96, -741.72], [86.8, -774.1], [80.63, -793.85], [75.75, -814.15], [71.87, -837.4], [69.84, -854.19], [69.37, -860.91]], -3.2) },
   { at: [110.32, -747.75], kind: "arterial", width: A11_CARRIAGEWAY }, { at: [93.15, -798.65], kind: "arterial", width: A11_CARRIAGEWAY },
@@ -140,6 +166,10 @@ const RESHAPED: { at: Vec2; to?: Vec2; kind: PathKind; width: number; points?: V
 ];
 /** First points of mapped lanes that a lot above takes the place of. */
 const REPLACED: Vec2[] = [[330.8, -756.44]];
+/** First and last points of the short walks that the paving of two bus stops takes the place of. */
+const STOP_WALKS: [Vec2, Vec2][] = [[[222.75, -484.62], [221.4, -481.71]], [[129.74, -713.45], [132.53, -711.83]]];
+/** The gravel trails of the park run on through their junctions. */
+const TRAILS: Vec2[] = [[416, -636.09], [275.59, -782.92]];
 
 const WEST_WALK: Vec2 = [138.04, -722.3];
 /** From a door straight out to the nearest of some lines, or nothing if they are further than `reach`. */
@@ -191,6 +221,14 @@ export function withA11Access(world: WorldData): WorldData {
   const paths = world.paths.flatMap((p): Path[] => {
     const first = p.points[0], last = p.points[p.points.length - 1];
     if (REPLACED.some(q => near(first, q)) && p.kind === "service") return [];
+    if (p.kind === "footway" && STOP_WALKS.some(([a, b]) => near(first, a) && near(last, b) || near(first, b) && near(last, a))) return [];
+    // The link from the trail to the park lane is as firm as the trail
+    if (p.surface === "dirt" && near(first, [416, -636.09]) && near(last, [416.33, -640.91])) return [{ ...p, surface: "gravel" }];
+    if (p.surface === "gravel" && TRAILS.some(q => near(first, q) || near(last, q))) return [{ ...p, through: true }];
+    if (p.kind === "arterial" && near(first, WESTBOUND[0]) && near(last, WESTBOUND[2])) {
+      const turn = p.points.findIndex(q => near(q, WESTBOUND[1]));
+      return [{ ...p, width: A11_CARRIAGEWAY, points: p.points.slice(0, turn + 1) }, { ...p, width: WIDE_CARRIAGEWAY, points: p.points.slice(turn) }];
+    }
     const change = RESHAPED.find(r => r.kind === p.kind && near(first, r.at) && (!r.to || near(last, r.to)));
     return [change ? { ...p, width: change.width, points: change.points ?? p.points } : p];
   });
@@ -198,8 +236,8 @@ export function withA11Access(world: WorldData): WorldData {
   // The new walks and drives meet the mapped sidewalks at shared points.
   for (const [, , points] of ROUTES) joins.push(points[0], points[points.length - 1]);
   const routes = ROUTES.map(([kind, width, points, surface]): Path => ({ kind, points, ...(width === undefined ? {} : { width }), ...(surface ? { surface } : {}) }));
-  const joined = [...paths, ...STREETS, ...routes].map(p => p.kind === "sidewalk" ? joinSidewalk(p, joins) : p);
-  const lots: ParkingLot[] = [...(world.parking ?? []).filter(l => !A11_LOT_IDS.has(l.id)), ...Object.entries(A11_LOTS).map(([id, footprint]): ParkingLot => ({ id, footprint, surveyed: true }))];
+  const joined = [...paths, ...STREETS, ...routes].map(p => p.kind === "sidewalk" || p.kind === "footway" && near(p.points[0], [132.53, -711.83]) ? joinSidewalk(p, joins) : p);
+  const lots: ParkingLot[] = [...(world.parking ?? []).filter(l => !A11_LOT_IDS.has(l.id)), ...Object.entries(A11_LOTS).map(([id, footprint]): ParkingLot => ({ id, footprint, surveyed: true })), ...Object.entries(STREET_TAPERS).map(([id, footprint]): ParkingLot => ({ id, footprint, surveyed: true, road: true }))];
   const added = Object.entries(A11_ADDED).map(([id, { ring, height, name }]): Building => ({ id, name: name ?? null, kind: "other", height, footprint: trimSouth(ring) }));
   // The creek ends at the curb of the court, where it goes underground
   // Only a puddle of it would show again at the edge of the map
@@ -209,6 +247,25 @@ export function withA11Access(world: WorldData): WorldData {
 
 /** The area drawn here, clockwise and convex. The south side is the edge of the map. */
 export const A11_RING: Vec2[] = [[212, -478], [495, -482], [495, -861], [72, -861], [122, -692]];
+/** Convex pieces beside the area whose paving joins on to it: the southbound side of University with its walk, the
+ *  approaches to the junction with Westmount, and the corner where the Laurel Trail crosses University. */
+export const A11_SEAMS: Vec2[][] = [
+  [[186, -466], [212, -478], [122, -692], [96, -681]],
+  [[41.5, -643], [124, -684], [104, -745], [41.5, -692]],
+  [[380, 38], [396, 38], [396, 24], [380, 24]],
+  // Two joints of paths beside A09, so that both paths of each are joined
+  [[314.5, -80.1], [316, -80.1], [316, -81.6], [314.5, -81.6]],
+  [[576.2, -305.5], [577.7, -305.5], [577.7, -307], [576.2, -307]],
+];
+/** Westmount west of here, where its curbs run on beyond the joined paving. */
+export const A11_CONTINUATIONS: Vec2[][] = [
+  [[37.15, -670.27], [43.4, -656.8], [35, -652.6], [28.7, -666]],
+  [[37.6, -658.2], [42.82, -646.96], [33.6, -642.4], [28.4, -653.6]],
+];
+/** Gravel between the trail and the park lane, where the two run too close for a verge. */
+export const A11_GRAVEL: Vec2[] = [[404, -644.1], [408.6, -640.5], [416, -636.5], [416.4, -640.9], [409.3, -645.3], [404.6, -648.7]];
+/** The walk along University is laid up to the curb until there is room for a verge. */
+export const A11_CURB_WALK: Vec2[] = [[231.68, -377.43], [235.07, -378.62], [225.31, -406.31], [221.17, -404.85]];
 /** Street lights in and beside the area have surveyed places. */
 export const hasA11Lamps = (e: number, n: number): boolean => A11_RING.every((a, i) => {
   const b = A11_RING[(i + 1) % A11_RING.length], u = b[0] - a[0], v = b[1] - a[1];

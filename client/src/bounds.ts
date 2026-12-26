@@ -220,6 +220,12 @@ function ringOverlapsBounds(ring: Vec2[], bounds: MapBounds): boolean {
   return maxX >= bounds.minE && minX <= bounds.maxE && maxY >= bounds.minN && minY <= bounds.maxN;
 }
 
+/** Which way the border runs through a point, or nothing away from it. */
+function borderAt([e, n]: Vec2, { minE, maxE, minN, maxN }: MapBounds): "north" | "east" | undefined {
+  const on = (a: number, b: number) => Math.abs(a - b) < 1e-3;
+  return on(e, minE) || on(e, maxE) ? "north" : on(n, minN) || on(n, maxN) ? "east" : undefined;
+}
+
 /**
  * Cut off all world geometry strictly past `bounds` so no off-map roads, tracks, creeks,
  * lakes, parking lots, or buildings are indexed, graded, tessellated, or uploaded to WebGL.
@@ -230,7 +236,10 @@ export function clipWorldToBounds(world: WorldData, bounds: MapBounds): WorldDat
   const paths: Path[] = [];
   for (const p of world.paths) {
     const pieces = clipPolylineToBounds(p.points, bounds);
-    for (const pts of pieces) paths.push({ ...p, points: pts });
+    for (const pts of pieces) {
+      const cut = [pts[0], pts[pts.length - 1]].map(q => borderAt(q, bounds)) as Path["cut"];
+      paths.push({ ...p, points: pts, ...(cut!.some(Boolean) ? { cut } : {}) });
+    }
   }
 
   const parking: ParkingLot[] = [];

@@ -38,7 +38,9 @@ export class A11Builder {
     const [x, z] = toSite(...a), [x1, z1] = toSite(...b);
     const m = new Mass(this.b, this.group, this.terrain, { x, z, angle: Math.atan2(z - z1, x1 - x) }, floor);
     const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    return { a, b, len: Math.hypot(x1 - x, z1 - z), out: [(b[1] - a[1]) / len, -(b[0] - a[0]) / len], wall: m.wall("S", 0, 0) };
+    const wall = m.wall("S", 0, 0);
+    wall.len = Math.hypot(x1 - x, z1 - z);
+    return { a, b, len: wall.len, out: [(b[1] - a[1]) / len, -(b[0] - a[0]) / len], wall };
   }
   faces(ring: Vec2[], floor: number): Face[] { return ring.map((a, i) => this.face(a, ring[(i + 1) % ring.length], floor)); }
   cut(ring: Vec2[], floor: number, col: THREE.Color, top: (p: Vec2) => number): void { if (ring.some(p => p[1] < -A11_SOUTH)) this.cuts.push({ ring, floor, col, top }); }
@@ -309,7 +311,7 @@ function station(k: A11Builder): void {
     if (bay) {
       w.rect(b.trim, 1.3, len - 1.3, -0.1, 4.95, color(0x5b564e), 0.15);
       for (const t of [1.55, len / 2 + 0.12]) w.shutter(t, t + len / 2 - 1.67, 0.02, 4.7, color(0xeceae4), 6, [2, 3], 0.15);
-    } else if (out[1] > 0.4) {
+    } else if (out[1] > 0.4 && len > 20) {
       for (const t of [3, 8.4, 13.8]) w.glaze(t, t + 2.6, 1, 2.7, { panes: 3 });
       w.door(18.6, 19.6, 0.02, 2.15, DARK, { glass: 0.5 });
       w.slope(b.panel, 18.1, 20.1, [[0, 2.5], [1.2, 2.5], [1.2, 2.65], [0, 2.7]], pale);

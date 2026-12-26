@@ -4,6 +4,7 @@ import { site, toSite } from "./a05Site";
 import { A11_BLOCKS, A11_TERRACES, ccw, EMS_HALL, EMS_WING, LUTHER, SHELL_CANOPY, SHELL_STORE, TOWER } from "./a11Plans";
 import { A11_CREEK, A11_LOTS, A11_ROADS } from "./a11Site";
 import type { Terrain } from "./terrain";
+import { pointInRing as inRing } from "./pavement";
 
 // Finished ground along Westmount and Bauer (A11). Streets are level from one
 // sidewalk to the other, every building stands on a level pad, lots are single
@@ -13,14 +14,6 @@ import type { Terrain } from "./terrain";
 const RING: Vec2[] = [[66, -864], [72, -822], [80, -796], [97, -745], [108, -738], [126, -729], [150, -704], [190, -703], [215, -717], [262, -762], [296, -748], [345, -735], [410, -735], [448, -678], [486, -652], [512, -650], [512, -864]];
 const E0 = 64, E1 = 514, N0 = -866, N1 = -648;
 const clamp = (t: number) => Math.max(0, Math.min(1, t));
-const inRing = (e: number, n: number, ring: Vec2[]): boolean => {
-  let odd = false;
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    const [a, b] = ring[i], [c, d] = ring[j];
-    if (b > n !== d > n && e < (c - a) * (n - b) / (d - b) + a) odd = !odd;
-  }
-  return odd;
-};
 /** Distance to a line and metres along it. */
 function onLine(e: number, n: number, line: Vec2[]): { d: number; s: number } {
   let best = { d: Infinity, s: 0 }, past = 0;
@@ -168,16 +161,19 @@ function plane(ring: Vec2[], ground: (e: number, n: number) => number): (e: numb
   return (e, n) => z / m + gu * (e - c[0] - x / m) + gv * (n - c[1] - y / m);
 }
 
-/** The dirt trail along the bank of the creek gets a level tread. */
+/** The dirt trail along the bank of the creek. */
 const TRAIL: Vec2[] = [[306.5, -691], [314.15, -693.72], [321.52, -696.29], [330.3, -699.75], [335.48, -700.43], [341, -701.2]];
-function trailZone(terrain: Terrain): GradeZone {
-  const wide = 5, side = (left: number): Vec2[] => TRAIL.map((p, i) => {
-    const a = TRAIL[Math.max(0, i - 1)], b = TRAIL[Math.min(TRAIL.length - 1, i + 1)], len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+/** University's east walk, on the slope down to the park. */
+const EAST_WALK: Vec2[] = [[222.75, -484.62], [218.98, -494.77], [174.3, -609.63], [167.17, -624.3], [148.62, -670.62]];
+/** A level tread along a path, which eases into the ground some metres to its sides. */
+function tread(terrain: Terrain, line: Vec2[], wide: number, ease: number): GradeZone {
+  const side = (left: number): Vec2[] => line.map((p, i) => {
+    const a = line[Math.max(0, i - 1)], b = line[Math.min(line.length - 1, i + 1)], len = Math.hypot(b[0] - a[0], b[1] - a[1]);
     return [p[0] - (b[1] - a[1]) / len * left, p[1] + (b[0] - a[0]) / len * left];
   });
-  const total = TRAIL.slice(1).reduce((s, b, i) => s + Math.hypot(b[0] - TRAIL[i][0], b[1] - TRAIL[i][1]), 0), raw: number[] = [];
-  for (let i = 1, past = 0; i < TRAIL.length; i++) {
-    const [a, b] = [TRAIL[i - 1], TRAIL[i]], len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  const total = line.slice(1).reduce((s, b, i) => s + Math.hypot(b[0] - line[i][0], b[1] - line[i][1]), 0), raw: number[] = [];
+  for (let i = 1, past = 0; i < line.length; i++) {
+    const [a, b] = [line[i - 1], line[i]], len = Math.hypot(b[0] - a[0], b[1] - a[1]);
     for (let s = raw.length; s <= past + len; s++) raw.push(terrain.heightAt(a[0] + (b[0] - a[0]) * (s - past) / len, a[1] + (b[1] - a[1]) * (s - past) / len));
     past += len;
   }
@@ -185,19 +181,39 @@ function trailZone(terrain: Terrain): GradeZone {
   return {
     ring: [...side(wide), ...side(-wide).reverse()].map(p => toSite(...p)),
     level: (x, z, ground) => {
-      const { d, s } = onLine(...site(x, z), TRAIL), k = Math.min(even.length - 1.001, s), i = Math.floor(k), t = Math.min(clamp((wide - d) / 3.4), clamp(s / 5), clamp((total - s) / 5));
+      const { d, s } = onLine(...site(x, z), line), k = Math.min(even.length - 1.001, s), i = Math.floor(k), t = Math.min(clamp((wide - d) / ease), clamp(s / 5), clamp((total - s) / 5));
       return ground + (even[i] + (even[i + 1] - even[i]) * (k - i) - ground) * t * t * (3 - 2 * t);
     },
   };
 }
 
+/** Only segments within the transition width can affect the grade. */
+function edgeDistance(lines: Vec2[][], reach: number) {
+  const segments = lines.flatMap(line => line.slice(1).map(([x, y], i) => {
+    const [a, b] = line[i], u = x - a, v = y - b, len = Math.hypot(u, v);
+    return { a, b, u, v, lengthSq: len * len,
+      left: Math.min(a, x) - reach, right: Math.max(a, x) + reach,
+      bottom: Math.min(b, y) - reach, top: Math.max(b, y) + reach };
+  }));
+  return (e: number, n: number) => {
+    let best = reach;
+    for (const s of segments) {
+      if (e < s.left || e > s.right || n < s.bottom || n > s.top || !s.lengthSq) continue;
+      const t = clamp(((e - s.a) * s.u + (n - s.b) * s.v) / s.lengthSq);
+      const d = Math.hypot(s.a + t * s.u - e, s.b + t * s.v - n);
+      if (d < best) best = d;
+    }
+    return best;
+  };
+}
+
 export function a11Grades(terrain: Terrain): GradeZone[] {
   if (terrain.isFlat) return [];
-  const level = settled(terrain), rim = closed(RING);
-  return [trailZone(terrain), {
+  const level = settled(terrain), rim = edgeDistance([closed(RING)], 8), creek = edgeDistance(A11_CREEK, 6);
+  return [tread(terrain, TRAIL, 5, 3.4), tread(terrain, EAST_WALK, 3.9, 2.6), {
     ring: RING.map(p => toSite(...p)),
     level: (x, z, ground) => {
-      const [e, n] = site(x, z), out = n < -850 && e > 74 && e < 503 ? 9 : onLine(e, n, rim).d, wet = Math.min(...A11_CREEK.map(line => onLine(e, n, line).d));
+      const [e, n] = site(x, z), out = n < -850 && e > 74 && e < 503 ? 9 : rim(e, n), wet = creek(e, n);
       const t = Math.min(clamp(out / 8), clamp((wet - 3.2) / 2.4)), ease = t * t * (3 - 2 * t);
       return ground + (level(e, n) - ground) * ease;
     },

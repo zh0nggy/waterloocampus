@@ -5,6 +5,7 @@ import { A09_STOPS, hasA09Lamps, seagramPoint } from "../a09Site";
 import { inA10, SeagramStop } from "../a10Site";
 import { hasA11Lamps } from "../a11Site";
 import { hasA12Lamps } from "../a12Site";
+import { hasA14Lamps } from "../a14Site";
 import { onA01Approach } from "./a01Frontages";
 import * as THREE from "three";
 import type { Building, ParkingLot, Path, Vec2, WorldData } from "@wc/shared";
@@ -1036,7 +1037,7 @@ export function buildStreetscape(
           for (const latOff of [roadHW + 0.95, roadHW + 1.55, roadHW + 3.35, roadHW + 4.25]) {
             const le = cx + px * (side * latOff);
             const ln = cn + pn * (side * latOff);
-            if (hasA07Lamps(le, ln) || hasA08Lamps(le, ln) || hasA09Lamps(le, ln) || inA10(le, ln) || hasA11Lamps(le, ln) || hasA12Lamps(le, ln)) break;
+            if (hasA07Lamps(le, ln) || hasA08Lamps(le, ln) || hasA09Lamps(le, ln) || inA10(le, ln) || hasA11Lamps(le, ln) || hasA12Lamps(le, ln) || hasA14Lamps(le, ln)) break;
             if (!isPoleClear(le, ln, 0.55, 0.42)) continue;
             if (placedLamps.some(([pe, pnn]) => (pe - le) ** 2 + (pnn - ln) ** 2 < 24 * 24)) break;
             if (tooCloseToPole(le, ln, 5.0)) continue;

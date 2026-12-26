@@ -666,6 +666,8 @@ export function buildRailways(
         const hAhead = terrain.railHeightAt(te + tx * 0.5, tnPos + tn * 0.5);
         const hBehind = terrain.railHeightAt(te - tx * 0.5, tnPos - tn * 0.5);
         const pitch = Math.atan2(hAhead - hBehind, 1.0);
+        // A tie that lies wholly under a walk is never seen, and could break through where the walk dips
+        if (!isBridge && [-1.25, 0, 1.25].every(w => pavement.inPathMask(te + px * w, tnPos + pn * w, MASK_WALKWAY, 0))) { tieCursor += TIE_SPACING; continue; }
 
         dummyObj.position.set(te, yTie, -tnPos);
         dummyObj.rotation.set(pitch, trackYaw, 0, "YXZ");

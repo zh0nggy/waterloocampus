@@ -236,9 +236,9 @@ class Accum {
       const b1: [number, number, number] = [e + c1 * r0, y0, z + s1 * r0];
       const t1: [number, number, number] = [e + c1 * r1, y1, z + s1 * r1];
       const t0: [number, number, number] = [e + c0 * r1, y1, z + s0 * r1];
-      this.quad(b0, b1, t1, t0, col);
+      this.quad(b1, b0, t0, t1, col);
       if (capTop && r1 > 0.005) {
-        this.tri(t0, t1, [e, y1, z], col);
+        this.tri(t1, t0, [e, y1, z], col);
       }
     }
   }

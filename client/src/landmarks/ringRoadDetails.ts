@@ -41,34 +41,49 @@ export class DetailFrame {
 }
 
 // OSM n11272277599, between Grad House and the Arts Quad. Face away from Dana Porter.
-export const SIGN: Vec2 = [128.09, -106.58];
-export const SIGN_YAW = 1.32;
+export const SIGN: Vec2 = [128, -106.5];
+export const SIGN_YAW = 2.22;
 
+/** Length, thickness and height above the wall, in metres. Used for collision too. */
+export const SIGN_SIZE = [8.3, 0.47, 1.64] as const;
+
+/** The only lettered sign on campus besides STOP signs: cut letters that show from both sides. */
 function buildSign(buckets: EastBuckets, terrain: Terrain): void {
-  const { minY, medY, maxY } = ringTerrainRange(orientedRectRing(...SIGN, 9.2, 0.86, SIGN_YAW), terrain);
-  const top = Math.max(medY + 0.68, maxY + 0.24);
+  const [length, thick] = SIGN_SIZE;
+  const { minY, medY, maxY } = ringTerrainRange(orientedRectRing(...SIGN, length, thick, SIGN_YAW), terrain);
+  const top = Math.max(medY + 0.68, maxY + 0.24), height = top - minY + 0.12;
   const frame = new DetailFrame(buckets.trim, ...SIGN, top, SIGN_YAW);
-  const height = top - minY + 0.12;
-  frame.box(0, -height / 2, 0, 9.2, height, 0.86, new THREE.Color(0xb3b1a7));
-  frame.box(0, -0.045, 0, 9.23, 0.09, 0.89, new THREE.Color(0xcecbbf));
+  frame.box(0, -height / 2, 0, length, height, thick, new THREE.Color(0xb3b1a7));
+  frame.box(0, -0.045, 0, length + 0.03, 0.09, thick + 0.03, new THREE.Color(0xcecbbf));
 
-  const ink = new THREE.Color(0x302e31);
-  const font = new Font(helvetiker);
-  function lettering(text: string, bottom: number, width: number, h: number, depth: number): void {
-    const geometry = new THREE.ExtrudeGeometry(font.generateShapes(text, 1), {
-      depth, curveSegments: 5, bevelEnabled: false,
+  const ink = new THREE.Color(0x242225), font = new Font(helvetiker);
+  /** A line of letters between two places on the wall. `gap` spreads them, and `first` enlarges the first one. */
+  const line = (text: string, from: number, to: number, bottom: number, high: number, depth: number, gap = 0, first = 1) => {
+    const cap = new THREE.ShapeGeometry(font.generateShapes("T", 1)); cap.computeBoundingBox();
+    const unit = cap.boundingBox!.max.y, letters: THREE.BufferGeometry[] = [];
+    let x = 0, start = Infinity, end = -Infinity;
+    [...text].forEach((letter, i) => {
+      if (letter === " ") { x += 0.45; return; }
+      const size = i ? 1 : first, shape = new THREE.ExtrudeGeometry(font.generateShapes(letter, size), { depth, curveSegments: 5, bevelEnabled: false });
+      shape.computeBoundingBox();
+      const { min, max } = shape.boundingBox!;
+      shape.translate(x - min.x, 0, -depth / 2);
+      start = Math.min(start, x); end = Math.max(end, x + max.x - min.x);
+      x += max.x - min.x + 0.09 + gap;
+      letters.push(shape);
     });
-    geometry.computeBoundingBox();
-    const { min, max } = geometry.boundingBox!;
-    geometry.translate(-min.x, -min.y, -depth / 2);
-    geometry.scale(width / (max.x - min.x), h / (max.y - min.y), 1);
-    geometry.translate(-4.32, bottom, 0);
-    frame.geometry(geometry, ink);
-  }
-
-  lettering("WATERLOO", 0, 8.64, 1.05, 0.22);
-  frame.box(-1.32, 1.085, 0, 6.0, 0.075, 0.17, ink);
-  lettering("U N I V E R S I T Y   O F", 1.12, 5.98, 0.39, 0.13);
+    for (const shape of letters) {
+      shape.translate(-start, 0, 0);
+      shape.scale((to - from) / (end - start), high / unit, 1);
+      shape.translate(from, bottom, 0);
+      frame.geometry(shape, ink);
+    }
+  };
+  line("WATERLOO", -3.95, 3.85, 0, 1.03, 0.11);
+  // The upper line stands on a thin rail held by short pins
+  frame.box(-0.17, 1.085, 0, 6.56, 0.03, 0.06, ink);
+  for (const x of [-3.05, -1.7, 0.95, 2.2]) frame.box(x, 1.05, 0, 0.04, 0.06, 0.05, ink);
+  line("UNIVERSITY OF", -3.43, 3.1, 1.1, 0.41, 0.07, 0.16, 1.3);
 }
 
 // Bruce Watson's "Break" (MC Egg): centre and long edge of the basin from OSM w182450369.

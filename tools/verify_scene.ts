@@ -32,6 +32,7 @@ import { A09_LOT_IDS } from "../client/src/a09Site";
 import { A10_LOT_IDS } from "../client/src/a10Site";
 import { A11_LOT_IDS } from "../client/src/a11Site";
 import { A12_LOT_IDS } from "../client/src/a12Site";
+import { A14_LOT_IDS, A14_YARD } from "../client/src/a14Site";
 import { A06_SLOPED_LOTS, icon, ICON_FLOOR, society } from "../client/src/a06Site";
 import { A05_BAY_ROWS, A05_MARKED_LOTS } from "../client/src/landmarks/a05Lots";
 import { Shell } from "../client/src/landmarks/a05Shell";
@@ -46,6 +47,7 @@ import { checkSeagramLots } from "./a09_checks";
 import { checkSeagramPark } from "./a10_checks";
 import { checkWestmountBauer } from "./a11_checks";
 import { checkParkBauer } from "./a12_checks";
+import { checkEngineeringQuad } from "./a14_checks";
 import { checkWcri } from "./a06_checks";
 import { e5Point, e6Doors, e7Court } from "../client/src/a02Access";
 import { platformBays, platformEdge, tprToEN } from "../client/src/transitPlaza";
@@ -287,7 +289,7 @@ function checkExplorer(world: WorldData, terrain: Terrain, obstacles: Obstacle[]
     for (let t = 0; guide.active && t < budget; t += dt) {
       player.update(dt, guide.steer(dt, { sprint: i % 2 === 0 }));
     }
-    assert(!guide.active && Math.hypot(pos.x - stop.e, -pos.z - stop.n) < 1, `Stranded walking to ${stop.name}`);
+    assert(!guide.active && Math.hypot(pos.x - stop.e, -pos.z - stop.n) < 1, `Stranded walking to ${stop.name} at ${pos.x.toFixed(1)},${(-pos.z).toFixed(1)}`);
   }
 
   player.teleport(start.e, start.n, start.yaw);
@@ -357,7 +359,7 @@ function checkTransport(scene: THREE.Scene, terrain: Terrain) {
     assert.equal(actual, hex, `Wrong paving at ${e},${n}`);
   };
   check(338.36, 248.8, 0x5c6168); // E6 loading door
-  check(257.3, 185.1, 0x5c6168); // E3 trail junction
+  check(257.3, 185.1, 0x5c6168); // the trail runs on through the crossing by E3
   check(322, 220.4, 0x5c6168); // E7 parallel trail
   check(303, 221, 0xd9d5cb);
   const markings = scene.getObjectByName("paths-markings") as THREE.Mesh;
@@ -744,6 +746,8 @@ function checkPhillipLester(scene: THREE.Scene, world: WorldData, terrain: Terra
   for (const { origin: [x, y], dir: [u, v], top, foot, length, landing } of steps.flights) {
     const landed = terrain.surfaceHeightAt(x - u * landing / 2, y - v * landing / 2);
     assert(Math.abs(landed - top) < 0.01, `Stair landing at ${x},${y}: ${landed}, expected ${top}`);
+    // A level deck has no risers. It ends at a wall or a railing.
+    if (length < 0.1) continue;
     // Riser heights stay climbable and the last one meets the ground.
     let last = top;
     for (let d = 0.05; d <= length + 0.3; d += 0.1) {
@@ -917,9 +921,12 @@ async function main() {
   checkSeagramPark(scene, world, terrain, obstacles);
   checkWestmountBauer(scene, world, terrain, obstacles);
   checkParkBauer(scene, world, terrain, obstacles);
-  // Numbers such as 134A may stay. The only word on a sign is STOP.
+  checkEngineeringQuad(scene, world, terrain, obstacles);
+  // Numbers such as 134A may stay. The only words are STOP and the cut letters of the WATERLOO sign.
   const wordy = [...signText].filter(text => text !== "STOP" && /\p{L}{2}/u.test(text));
   assert(!wordy.length, `Signs with words: ${wordy.join(", ")}`);
+  const lettered = (fs.readdirSync("client/src", { recursive: true }) as string[]).filter(f => f.endsWith(".ts") && /generateShapes|TextGeometry/.test(fs.readFileSync(`client/src/${f}`, "utf8"))).map(f => f.replaceAll("\\", "/"));
+  assert.deepEqual(lettered, ["landmarks/ringRoadDetails.ts"], "Only the WATERLOO sign has cut letters");
   checkPhillipLester(scene, world, terrain);
   checkPhillipNorth(scene, world, terrain, obstacles);
   checkTransport(scene, terrain);
@@ -1103,7 +1110,7 @@ async function main() {
     samples.splice(0, samples.length, ...samples.filter(([e, n]) => !onPlazaRamp(e, n) && !(lot.id === "w133945881" && onCourtRamp(e, n))));
     let resid = samples.map((q) => q[2]);
     let where = fp[0];
-    if (A05_SLOPED_LOTS.has(lot.id) || A06_SLOPED_LOTS.has(lot.id) || A04_LOT_IDS.has(lot.id) || A07_LOT_IDS.has(lot.id) || A08_LOT_IDS.has(lot.id) || A09_LOT_IDS.has(lot.id) || A10_LOT_IDS.has(lot.id) || A11_LOT_IDS.has(lot.id) || A12_LOT_IDS.has(lot.id) || lot.id === "w87329207" || fp.some(([x, y]) => ptInPoly(x, y, A01_GUARD))) {
+    if (A05_SLOPED_LOTS.has(lot.id) || A06_SLOPED_LOTS.has(lot.id) || A04_LOT_IDS.has(lot.id) || A07_LOT_IDS.has(lot.id) || A08_LOT_IDS.has(lot.id) || A09_LOT_IDS.has(lot.id) || A10_LOT_IDS.has(lot.id) || A11_LOT_IDS.has(lot.id) || A12_LOT_IDS.has(lot.id) || A14_LOT_IDS.has(lot.id) || lot.id === A14_YARD || lot.id === "w87329207" || fp.some(([x, y]) => ptInPoly(x, y, A01_GUARD))) {
       // A01 lots and the two WCRI drives have their own fitted surface: check they are smooth,
       // i.e. no 4 m step deviates from a straight line by more than 5 mm per metre of local curvature budget.
       let worstBump = 0;

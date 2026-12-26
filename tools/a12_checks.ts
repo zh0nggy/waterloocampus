@@ -5,7 +5,9 @@ import { clearBays } from "../client/src/a02Lots";
 import { COMPLEX_LOTS } from "../client/src/a12Grade";
 import { A12_BUILDINGS, A12_OPEN, A12_PLANS, complex, COMPLEX_FLOOR, COMPLEX_STAIRS, HOMES_SOUTH, HOMES_WEST, PICNIC_POSTS, SERVERY_FRONT, SERVERY_POSTS, SERVERY_REAR, SERVICE_CENTRE, WASHROOM } from "../client/src/a12Plans";
 import { A12_LOTS, BEDS, BORDERS, A12_MEDIANS, A12_ROAD_LOTS, A12_ROADS, A12_ROWS, COURT, DIAMONDS, inA12, LAKE_BRIDGE, TIMBER_BRIDGE } from "../client/src/a12Site";
-import { computeMapBounds } from "../client/src/bounds";
+import { A09_PADS, inA09 } from "../client/src/a09Site";
+import { inA10, LOT_MOUTH, NARROWED } from "../client/src/a10Site";
+import { clipWorldToBounds, computeMapBounds } from "../client/src/bounds";
 import { FootprintCollider, type Obstacle } from "../client/src/collision";
 import { MASK_ALL_PATHS, MASK_ANY_ROAD, PavementIndex, pointInRing } from "../client/src/pavement";
 import type { Terrain } from "../client/src/terrain";
@@ -199,6 +201,51 @@ export function parkBauerFaults(scene: THREE.Object3D, world: WorldData, terrain
   }
   const edge = computeMapBounds(world, terrain).minN;
   expect(Math.abs(edge + 860.05) < 0.02, "edge", `the map ends at ${edge.toFixed(1)}`);
+  // Every path that the border cuts off ends along it
+  const bounds = computeMapBounds(world, terrain);
+  let cut = 0;
+  for (const path of clipWorldToBounds(world, bounds).paths) for (const [k, [e, n]] of [path.points[0], path.points[path.points.length - 1]].entries()) {
+    const along = Math.min(Math.abs(e - bounds.minE), Math.abs(e - bounds.maxE)) < 1e-3 ? "north" : Math.min(Math.abs(n - bounds.minN), Math.abs(n - bounds.maxN)) < 1e-3 ? "east" : undefined;
+    if (along) cut++;
+    expect(path.cut?.[k] === along, "edge", `${path.kind} has the wrong end at ${say([e, n])}`);
+  }
+  expect(cut > 20, "edge", `only ${cut} paths reach the border`);
+  // No path stops just short of the border, and none changes its width where it runs on into another.
+  const here = (p: Vec2) => inA09(...p) || inA10(...p) || inA12(...p), flat = clipWorldToBounds(world, bounds).paths.filter(p => !p.bridge && p.points.length > 1);
+  const nodes = new Map<string, { width: number; kind: string; at: Vec2; end: boolean }[]>();
+  for (const { kind, width, surface, points } of flat) points.forEach((at, i) => nodes.set(at.join("/"), [...nodes.get(at.join("/")) ?? [], { width: width ?? 0, kind: `${kind} ${surface ?? ""}`, at, end: i === 0 || i === points.length - 1 }]));
+  for (const list of nodes.values()) {
+    const [{ at, kind, width, end }, other] = list, gap = Math.min(at[0] - bounds.minE, bounds.maxE - at[0], at[1] - bounds.minN, bounds.maxN - at[1]);
+    if (list.length === 1 && end && gap > 1e-3 && gap < 3.5 && (here(at) || at[0] > 500 && at[1] < 120)) expect(false, "edge", `${kind} stops ${gap.toFixed(2)} m short at ${say(at)}`);
+    if (list.length === 2 && end && other.end && here(at) && kind.startsWith("footway") && kind === other.kind && width && other.width) expect(Math.abs(width - other.width) < 0.3 || NARROWED.some(([q]) => Math.hypot(q[0] - at[0], q[1] - at[1]) < 0.05) || A09_PADS.some(ring => pointInRing(...at, ring)), "width", `${kind} steps from ${width} to ${other.width} m at ${say(at)}`);
+  }
+  expect(flat.some(p => p.kind === "sidewalk" && p.points.some((q, i) => i > 0 && [q, p.points[i - 1]].every(r => LOT_MOUTH.some(m => Math.hypot(m[0] - r[0], m[1] - r[1]) < 0.05)))), "walk", "the south sidewalk of Seagram has no point at the lot's mouth");
+  // Fences and light poles of the diamonds stand clear of every path. A path may only end at a fence.
+  const clear = (p: Vec2) => Math.min(...flat.flatMap(({ kind, width = 2, points }) => kind === "crossing" || points.every(q => Math.hypot(q[0] - p[0], q[1] - p[1]) > 90) ? [] : points.slice(1).map((b, i) => {
+    const a = points[i], u = b[0] - a[0], v = b[1] - a[1], t = Math.max(0, Math.min(1, ((p[0] - a[0]) * u + (p[1] - a[1]) * v) / (u * u + v * v || 1)));
+    const atEnd = [points[0], points[points.length - 1]].some(q => Math.hypot(q[0] - p[0], q[1] - p[1]) < 1.5);
+    return atEnd ? Infinity : Math.hypot(p[0] - a[0] - t * u, p[1] - a[1] - t * v) - width / 2;
+  })));
+  for (const { fence, stop, lights, stands, plate } of DIAMONDS) {
+    // The rows of a stand reach 1.4 m back from the line that faces the field.
+    for (const [a, b] of stands) {
+      const u = b[0] - a[0], v = b[1] - a[1], len = Math.hypot(u, v), side = (plate[0] - a[0]) * -v + (plate[1] - a[1]) * u > 0 ? -1 : 1;
+      for (const { p } of trace([a, b])) { const back: Vec2 = [p[0] - v / len * side * 1.4, p[1] + u / len * side * 1.4]; expect(Math.min(clear(p), clear(back)) > 0.2 && ![p, back].some(q => pavement.nearestParkingEdge(...q, 0.4) || pavement.inParking(...q)), "diamond stand", `on or beside paving at ${say(p)}`); }
+    }
+    for (const line of [fence, stop]) for (const { p } of trace(line)) expect(clear(p) > 0.2, "diamond fence", `${(100 * clear(p)).toFixed(0)} cm from a path at ${say(p)}`);
+    for (const p of lights) expect(clear(p) > 0.5, "diamond light", `${(100 * clear(p)).toFixed(0)} cm from a path at ${say(p)}`);
+  }
+  // The ground stays below the timber bridge from end to end
+  {
+    const [a, b] = TIMBER_BRIDGE, len = Math.hypot(b[0] - a[0], b[1] - a[1]), deck = ground(...a);
+    for (let s = 2.2; s < len - 1; s += 0.5) for (const w of [-1.4, 0, 1.4]) {
+      const p: Vec2 = [a[0] + (b[0] - a[0]) * s / len - (b[1] - a[1]) * w / len, a[1] + (b[1] - a[1]) * s / len + (b[0] - a[0]) * w / len];
+      expect(ground(...p) < deck - 0.15, "bridge", `the bank reaches the deck at ${say(p)}`);
+    }
+  }
+  // Paths that meet share their point exactly
+  const joints = world.paths.filter(p => !p.bridge).flatMap(p => [p.points[0], p.points[p.points.length - 1]]).filter(p => inA12(...p)), all = world.paths.flatMap(p => p.points).filter(p => inA12(...p));
+  for (const p of joints) { const miss = all.find(q => { const gap = Math.hypot(p[0] - q[0], p[1] - q[1]); return gap > 0.01 && gap < 0.1; }); expect(!miss, "route", `two paths just miss each other at ${say(p)}`); }
   expect(pavement.inPathMask(697.4, -576.2, MASK_ALL_PATHS), "route", "the picnic walk stops short of the drive");
   return { faults, summary: `${spots} lot spots, ${curbPoints} curb points, ${mapped} route points, ${doors} doors, ${garages} garages, ${bays.length} bays and ${A12_BUILDINGS.size} buildings` };
 }

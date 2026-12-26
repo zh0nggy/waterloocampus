@@ -77,8 +77,8 @@ export class Player {
     return !b || (east >= b.minE + margin && east <= b.maxE - margin && north >= b.minN + margin && north <= b.maxN - margin);
   }
 
-  /** Spawn on open ground, searching outward when a destination falls inside a footprint. */
-  teleport(east: number, north: number, yaw?: number): void {
+  /** Find the actual arrival point before requesting detailed scenery for a map jump. */
+  landingPoint(east: number, north: number): [number, number, number] | undefined {
     const [ce, cn] = this.clampToBounds(east, north);
     const clearance = this.riding ? BIKE_RADIUS : RADIUS + 0.2;
     for (let r = 0; r < 300; r += r < 9 ? 1 : 3) {
@@ -89,16 +89,21 @@ export class Player {
         if (!this.insideBounds(e, n)) continue;
         const y = this.terrain.surfaceHeightAt(e, n);
         if (this.collider.hit(e, n, r > 0 ? 1.1 : clearance, y)) continue;
-        this.position.set(e, y, -n);
-        this.velocity.set(0, 0);
-        this.vy = this.turn = this.slope = this.speed = 0;
-        this.grounded = true;
-        if (yaw !== undefined) this.yaw = this.facing = yaw;
-        this.camY = y;
-        this.camDist = this.zoom;
-        return;
+        return [e, y, -n];
       }
     }
+  }
+
+  teleport(east: number, north: number, yaw?: number): void {
+    const point = this.landingPoint(east, north);
+    if (!point) return;
+    this.position.set(...point);
+    this.velocity.set(0, 0);
+    this.vy = this.turn = this.slope = this.speed = 0;
+    this.grounded = true;
+    if (yaw !== undefined) this.yaw = this.facing = yaw;
+    this.camY = this.position.y;
+    this.camDist = this.zoom;
   }
 
   stop(): void {
