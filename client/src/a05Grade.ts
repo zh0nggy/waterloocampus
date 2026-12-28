@@ -14,6 +14,8 @@ export interface GradeZone {
   level: (x: number, z: number, ground: number) => number;
   /** Set for neighbouring lots and buildings. They hold their ground this far beyond the ring, in metres. */
   holds?: number;
+  /** The zone also finishes the upper banks of creeks inside it. */
+  banks?: true;
 }
 
 const clamp = (t: number) => Math.max(0, Math.min(1, t));

@@ -9,7 +9,10 @@ import { A09_LOT_IDS, A09_PIECES, A09_ROAD_LOTS } from "./a09Site";
 import { A10_LOT_IDS, A10_ROAD_LOTS, LOT_MOUTH } from "./a10Site";
 import { A11_LOT_IDS, A11_RING, A11_ROAD_LOTS, A11_SEAMS } from "./a11Site";
 import { A12_LOT_IDS, A12_RING, A12_ROAD_LOTS } from "./a12Site";
+import { A13_LOT_IDS, A13_PIECES } from "./a13Site";
 import { A14_LOT_IDS, A14_RING } from "./a14Site";
+import { A15_LOT_IDS, A15_PIECES } from "./a15Site";
+import { A16_LOT_IDS, A16_PIECES, A16_SEAMS } from "./a16Site";
 import { site } from "./a05Site";
 import { CAMPUS_COLORS, RING_ROAD } from "./campusPaving";
 import { A01_GUARD, A02_POLY, A03_POLY, A04_POLY, A05_POLY, A06_POLY, A07_POLY, A08_POLY, A10_POLY } from "./terrain";
@@ -106,7 +109,7 @@ function inA05(buffer: number, x: number, y: number, u: number, v: number): bool
 // endpoints outside, stopping on the original miter at the next map node.
 export function inDistrict([x, y]: Vec2, [u, v]: Vec2 = [x, y]): boolean {
   return intersects(A01_GUARD, 12, x, y, u, v) || intersects(A02_POLY, 8, x, y, u, v) ||
-    intersects(A03_POLY, eastMargin, x, y, u, v) || inA05(eastMargin, x, y, u, v) || inA06([x,y], [u,v]) || inA04([x, y], [u, v]) || inAlbert([x, y], [u, v]) || inA09([x, y], [u, v]) || inSeagram([x, y], [u, v]) || intersects(A11_RING, eastMargin, x, y, u, v) || A11_SEAMS.some(seam => intersects(seam, 0, x, y, u, v)) || intersects(A12_RING, eastMargin, x, y, u, v) || intersects(A14_RING, eastMargin, x, y, u, v) ||
+    intersects(A03_POLY, eastMargin, x, y, u, v) || inA05(eastMargin, x, y, u, v) || inA06([x,y], [u,v]) || inA04([x, y], [u, v]) || inAlbert([x, y], [u, v]) || inA09([x, y], [u, v]) || inSeagram([x, y], [u, v]) || intersects(A11_RING, eastMargin, x, y, u, v) || [...A11_SEAMS, ...A16_SEAMS].some(seam => intersects(seam, 0, x, y, u, v)) || intersects(A12_RING, eastMargin, x, y, u, v) || intersects(A14_RING, eastMargin, x, y, u, v) || [...A13_PIECES, ...A15_PIECES, ...A16_PIECES].some(piece => intersects(piece, eastMargin, x, y, u, v)) ||
     intersects(stationBounds, 0, x, y, u, v);
 }
 
@@ -194,7 +197,7 @@ export class DistrictPaving {
       else if (A09_ROAD_LOTS.has(lot.id)) { const tone = A09_ROAD_LOTS.get(lot.id)!; this.roads.set(tone, [...this.roads.get(tone) ?? [], ...rings]); }
       else if (A11_ROAD_LOTS.has(lot.id)) this.roads.set(0x4b4f56, [...this.roads.get(0x4b4f56) ?? [], ...rings]);
       else if (A08_ROAD_LOTS.has(lot.id) || A10_ROAD_LOTS.has(lot.id) || A12_ROAD_LOTS.has(lot.id)) this.roads.set(0x54585f, [...this.roads.get(0x54585f) ?? [], ...rings]);
-      else (A06_JOINED_LOTS.has(lot.id) || A04_LOT_IDS.has(lot.id) || A07_LOT_IDS.has(lot.id) || A08_LOT_IDS.has(lot.id) || A09_LOT_IDS.has(lot.id) || A10_LOT_IDS.has(lot.id) || A11_LOT_IDS.has(lot.id) || A12_LOT_IDS.has(lot.id) || A14_LOT_IDS.has(lot.id) ? this.driveLots : this.lots).push(...rings);
+      else (A06_JOINED_LOTS.has(lot.id) || A04_LOT_IDS.has(lot.id) || A07_LOT_IDS.has(lot.id) || A08_LOT_IDS.has(lot.id) || A09_LOT_IDS.has(lot.id) || A10_LOT_IDS.has(lot.id) || A11_LOT_IDS.has(lot.id) || A12_LOT_IDS.has(lot.id) || A13_LOT_IDS.has(lot.id) || A14_LOT_IDS.has(lot.id) || A15_LOT_IDS.has(lot.id) || A16_LOT_IDS.has(lot.id) ? this.driveLots : this.lots).push(...rings);
     }
     this.add(PUMP_RING, PUMP_SLAB, true);
   }
@@ -350,7 +353,7 @@ export class DistrictPaving {
 
     // Paths on campus join up: a slit of lawn between two of them, or a scrap that they enclose, is paved like its neighbour.
     if (campus.size) {
-      const quad = clip([contour(A14_RING)], [contour(RING_ROAD.map(p => site(...p)))], C.ClipType.ctIntersection), within = (paths: C.Paths) => clip(paths, quad, C.ClipType.ctIntersection);
+      const quad = clip([A14_RING, ...A13_PIECES, ...A15_PIECES, ...A16_PIECES].map(ring => contour(ring)), [contour(RING_ROAD.map(p => site(...p)))], C.ClipType.ctIntersection), within = (paths: C.Paths) => clip(paths, quad, C.ClipType.ctIntersection);
       const size = (paths: C.Paths) => Math.abs(paths.reduce((sum, ring) => sum + C.Clipper.Area(ring), 0)) / scale ** 2;
       const whole = clip([...within(taken), ...within(expand(within(drives), 0.21)), ...within(elevated)]), closed = expand(expand(whole, SLIT / 2), -SLIT / 2);
       const scraps = clipExPolygons(closed).flatMap(({ holes }) => holes.filter(hole => size([hole]) < SCRAP).map(hole => [...hole].reverse()));

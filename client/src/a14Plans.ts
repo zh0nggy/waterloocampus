@@ -16,8 +16,8 @@ export interface Plan { ring: Vec2[]; volumes: Volume[]; datum: number; name?: s
 export const boxRing = ([a, b, c, d]: Box): Vec2[] => [[a, d], [c, d], [c, b], [a, b]];
 /** Volumes that stand on the ground start well below it. */
 export const BURIED = -5;
-const box = (x0: number, z0: number, x1: number, z1: number, to: number, from = BURIED): Volume => ({ ring: boxRing([x0, z0, x1, z1]), from, to });
-const solid = (ring: Vec2[], to: number, from = BURIED): Volume => ({ ring, from, to });
+export const box = (x0: number, z0: number, x1: number, z1: number, to: number, from = BURIED): Volume => ({ ring: boxRing([x0, z0, x1, z1]), from, to });
+export const solid = (ring: Vec2[], to: number, from = BURIED): Volume => ({ ring, from, to });
 /** Points on an arc, by its centre, radius and angles in degrees from east towards south. */
 export const arc = (x: number, z: number, r: number, from: number, to: number, count: number): Vec2[] =>
   Array.from({ length: count + 1 }, (_, i) => { const t = (from + (to - from) * i / count) * Math.PI / 180; return [x + r * Math.cos(t), z + r * Math.sin(t)]; });
@@ -120,7 +120,7 @@ export const A14_PLANS: Record<string, Plan> = {
   w43250631: { datum: A14_DATUM, ring: [[156.1, 45.7], [177.7, 45.7], [177.7, 49], [191.3, 49], [191.3, 67.7], [183.7, 67.7], [183.7, 82.4], [177.7, 82.4], [177.7, 103.4], [184.1, 103.4], [184.1, 95.3], [192.5, 95.3], [192.5, 103.4], [191.1, 111.2], [177.7, 111.2], [177.7, 119], [192.6, 119], [192.6, 155.7], [177.7, 155.7], [177.7, 162.8], [156.1, 162.8], [156.1, 133.9], [152.9, 135.4], [108.8, 135.4], [108.8, 122.8], [130, 122.8], [130, 117.2], [128.6, 117.2], [128.6, 101], [143.8, 101], [143.8, 117.2], [142.1, 117.2], [142.1, 122.8], [152.9, 122.8], [156.1, 124.3]], volumes: [
     box(...PHYSICS.bar, PHYSICS.roof), box(...PHYSICS.hall, 3.3), box(...PHYSICS.wing, PHYSICS.roof, 3), box(...PHYSICS.joint, PHYSICS.roof), solid(THEATRE, 4.4), box(...PHYSICS.lobby, 3.3), box(...PHYSICS.east, PHYSICS.roof), box(...PHYSICS.link, PHYSICS.roof), box(177.7, 121.6, 181, 143.9, 0.2), box(...PHYSICS.dock, 4.1), box(...PHYSICS.dockEnd, 4.1), box(...PHYSICS.shed, 6.2), box(...PHYSICS.shedEnd, 3.2), box(...PHYSICS.loft, 14.35)] },
   w188703119: { datum: A14_DATUM, ring: [[142.6, -14.4], [164.7, -14.4], [164.7, -11.7], [169.6, -11.7], [169.6, -14.6], [173.1, -14.6], [173.1, -11.7], [194.1, -11.7], [194.1, 13.4], [197.5, 13.4], [197.5, 45.9], [152, 45.6], [152, 56.3], [128.9, 56.3], [128.9, 41.5], [123.4, 41.5], [123.4, 21.3], [133.2, 21.3], [133.2, 15.4], [142.6, 15.4]], volumes: [
-    box(...EIT.north, 23, EIT.soffit), box(...EIT.low, 23), box(...EIT.recess, 23), box(...EIT.porch, 1.3), box(...EIT.east, 23), box(...EIT.step, 17.6), box(...EIT.middle, 15.3), box(...EIT.south, 15.3), box(...EIT.rail, 15.1, 5.1), box(...EIT.court, 5.4), box(...EIT.shelf, 9.3), box(...EIT.garden, 1.5), box(...EIT.terrace, 1.5), box(129, 39, 136.6, 56.3, 15.3), box(142.8, 39, 152, 43.3, 15.3), box(142.8, 43.3, 152, 56.3, 15.3, 5.2), box(144.6, 48.2, 147.9, 51, 5.2), box(136.6, 39, 142.8, 56.3, 15.3, 5.2), box(...EIT.side, 11.85, 5.2)] },
+    box(...EIT.north, 23, EIT.soffit), box(...EIT.low, 23), box(...EIT.recess, 23), box(...EIT.porch, 1.3), box(...EIT.east, 23), box(...EIT.step, 17.6), box(...EIT.middle, 15.3), box(...EIT.south, 15.3), box(...EIT.rail, 15.1, 5.1), box(...EIT.court, 5.4), box(...EIT.shelf, 9.3), box(...EIT.garden, 1.5), box(...EIT.terrace, 1.5), box(129, 39, 136.6, 56.3, 15.3), box(142.8, 39, 152, 43.3, 15.3), box(142.8, 43.3, 152, 56.3, 15.3, 5.2), box(144.6, 48.2, 147.9, 51, 5.2), box(136.6, 39, 142.8, 56.3, 15.3, 5.2), box(...EIT.side, 11.85, 1.3)] },
   w43250607: { datum: A14_DATUM, ring: [[172.4, 183.9], [174.9, 178.6], [179.7, 171.1], [191.2, 171.1], [191.2, 168.3], [196.6, 168.3], [196.6, 171.1], [210.4, 171.1], ...sector, [210.4, 208.9], [196.6, 208.9], [196.6, 211.8], [191.2, 211.8], [191.2, 208.9], [179.7, 208.9], [174.9, 201.7], [172.4, 196.3], [169.3, 190.1]], volumes: [
     box(...RCH.main, 5.95), box(...RCH.west, 5.95), ...RCH.stairs.map(s => box(...s, 4.2)), solid(arc(...RCH.bay, 90, 270, 12), 5.95), box(...RCH.raised, 6.7), solid(RCH_FOOT, RCH_SOFFIT), ...RCH_DRUMS.map(d => solid(d, RCH_SOFFIT)), solid(RCH_DRUM, 5.95, RCH_SOFFIT), solid(RCH_CROWN, 7.95, RCH_SOFFIT), solid(RCH_STAGE, 12.5), ...RCH.porches.map(p => box(...p, 5.25))] },
   w43250626: { datum: LIBRARY_DATUM, ring: cut(LIBRARY.base), volumes: [box(...LIBRARY.base, LIBRARY.terrace), box(...LIBRARY.wall, 5.3), box(...LIBRARY.floor3, 9.6, 5), box(...LIBRARY.neck, 12.8), box(...LIBRARY.tower, 34.8, 12.7), box(52.6, 177.6, 71.9, 200, 38.6, 34.5)] },
@@ -139,22 +139,24 @@ const mapped = (ring: Vec2[]): Vec2[] => {
   return area < 0 ? out.reverse() : out;
 };
 
-export function a14Buildings(world: WorldData): Building[] {
+export const a14Buildings = (world: WorldData): Building[] => planned(world, A14_PLANS, MERGED);
+/** Puts drawn buildings in the place of the mapped ones, and takes away those that a drawn building covers. */
+export function planned(world: WorldData, plans: Record<string, Plan>, merged: Set<string>): Building[] {
   const known = new Map(world.buildings.map(b => [b.id, b]));
-  const drawn = Object.entries(A14_PLANS).map(([id, { ring, volumes, datum, name }]): Building => {
+  const drawn = Object.entries(plans).map(([id, { ring, volumes, datum, name }]): Building => {
     const old = known.get(id), parts: BuildingPart[] = volumes.map(v => ({ footprint: mapped(v.ring), height: v.to + datum, minHeight: v.from > BURIED ? Math.max(0, v.from + datum) : 0 }));
     if (id === KEEPS_FIRST && old?.parts?.[0]) parts.unshift(old.parts[0]);
     const low = Math.min(...volumes.map(v => v.from));
     return { kind: "academic", ...old, id, name: old?.name ?? name ?? null, footprint: mapped(ring), holes: undefined, parts, height: Math.max(...volumes.map(v => v.to)) + datum, minHeight: low > BURIED ? low + datum : undefined } as Building;
   });
-  return [...world.buildings.filter(b => !A14_BUILDINGS.has(b.id) && !MERGED.has(b.id)), ...drawn];
+  return [...world.buildings.filter(b => !plans[b.id] && !merged.has(b.id)), ...drawn];
 }
 
 /** Walls here have fixed heights above sea level, so their solid parts are measured again from the finished ground. */
-export function levelA14(buildings: Building[], terrain: Terrain): void {
+export function levelA14(buildings: Building[], terrain: Terrain, plans = A14_PLANS): void {
   if (terrain.isFlat) return;
   for (const b of buildings) {
-    const plan = A14_PLANS[b.id];
+    const plan = plans[b.id];
     if (!plan || !b.parts) continue;
     const base = terrain.buildingStats(b).datumY, first = b.parts.length - plan.volumes.length;
     plan.volumes.forEach((v, i) => {

@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import * as THREE from "three";
+import { onCourt as onSouthCourt } from "../client/src/a13Site";
+import { onCourt as onWestCourt } from "../client/src/a15Site";
 import type { Vec2, WorldData } from "@wc/shared";
 import { site, toSite } from "../client/src/a05Site";
 import { A14_BUILDINGS, A14_DATUM, A14_PLANS } from "../client/src/a14Plans";
@@ -48,12 +50,12 @@ export function engineeringQuadFaults(scene: THREE.Object3D, world: WorldData, t
     const p: Vec2 = [e + (s0 + s1) / 2 * u - w * v, n + (s0 + s1) / 2 * v + w * u]; expect(ground(p) <= y + 0.03, "tread", `the ground stands ${Math.round((ground(p) - y) * 100)} cm over a tread at ${say(p)}`);
   }
   // Levels measured in the reference
-  for (const [x, z, y] of SPOTS) { const p = site(x, z), off = surface(p) - (y + A14_DATUM); if (inA14(...p) && !collider.buildingAt(...p)) expect(Math.abs(off) < 0.5, "level", `${off.toFixed(2)} m from its measured level at ${x},${z}`); }
-  const paved = (p: Vec2) => pavement.inPathMask(...p, MASK_ALL_PATHS) || onCourt(...toSite(...p)) || pavement.inParking(...p);
+  for (const [x, z, y] of SPOTS) { const p = site(x, z), off = surface(p) - (y + A14_DATUM); if (inA14(...p) && !collider.buildingAt(...p) && surface(p) - ground(p) < 1 /* not on the footbridge of South Campus Hall */) expect(Math.abs(off) < 0.5, "level", `${off.toFixed(2)} m from its measured level at ${x},${z}`); }
+  const paved = (p: Vec2) => pavement.inPathMask(...p, MASK_ALL_PATHS) || onCourt(...toSite(...p)) || onSouthCourt(...toSite(...p)) || onWestCourt(...toSite(...p)) || pavement.inParking(...p);
   const steps = terrain.a05Steps?.flights ?? [], first = steps.findIndex(f => { const [x, z] = toSite(...f.origin); return Math.hypot(x - a14Flights[0].x, z - a14Flights[0].z) < 0.05; });
   assert(first >= 0, "Missing A14 stairs");
   const own = steps.slice(first, first + a14Flights.length);
-  const onStairs = (p: Vec2, reach = 1) => own.some(({ origin: [x, y], dir: [u, v], half, length, landing }) => { const a = (p[0] - x) * u + (p[1] - y) * v, s = Math.abs(-(p[0] - x) * v + (p[1] - y) * u); return a > -landing - reach && a < length + reach && s < half + reach; });
+  const onStairs = (p: Vec2, reach = 1) => steps.some(({ origin: [x, y], dir: [u, v], half, length, landing }) => { const a = (p[0] - x) * u + (p[1] - y) * v, s = Math.abs(-(p[0] - x) * v + (p[1] - y) * u); return a > -landing - reach && a < length + reach && s < half + reach; });
 
   // Every walk on campus runs on into other paving, a stair or a door
   for (const { kind, bridge, points } of world.paths) if ((kind === "footway" || kind === "sidewalk") && !bridge) for (const [p, q] of [[points[0], points[1]], [points[points.length - 1], points[points.length - 2]]]) {
@@ -102,7 +104,7 @@ export function engineeringQuadFaults(scene: THREE.Object3D, world: WorldData, t
       mapped++;
       const r = Math.min((path.width ?? 2) * 0.45, 3), side = (s: number): Vec2 => [e - u[1] * s * r, n + u[0] * s * r];
       // The way under Biology 1 belongs to the next area
-      if (end > (drive ? 3 : 0.8) && !under([e, n])) expect([0, 0.7, -0.7].some(s => !collider.hit(...side(s), drive ? 0.9 : 0.35, surface(side(s)) + 0.25)), "blocked", `${path.kind} at ${say([e, n])}`);
+      if (end > (drive ? 3 : 0.8) && !under([e, n]) && surface([e, n]) - ground([e, n]) < 1 /* the dock under the footbridge */) expect([0, 0.7, -0.7].some(s => !collider.hit(...side(s), drive ? 0.9 : 0.35, surface(side(s)) + 0.25)), "blocked", `${path.kind} at ${say([e, n])}`);
       if (path.kind === "crossing" || end < 2 || onStairs([e, n], 2.2) || onQuadSteps(...toSite(e, n), 1)) continue;
       const lean = Math.abs(ground(side(1)) - ground(side(-1))) / (2 * r), climb = Math.abs(ground([e + u[0], n + u[1]]) - ground([e - u[0], n - u[1]])) / 2;
       expect(lean < (path.court ? 0.11 : drive ? 0.12 : 0.15), "lean", `${path.kind}${path.court ? " court" : ""} ${(100 * lean).toFixed(1)}% at ${say([e, n])}`);

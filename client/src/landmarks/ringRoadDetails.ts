@@ -88,8 +88,8 @@ function buildSign(buckets: EastBuckets, terrain: Terrain): void {
 
 // Bruce Watson's "Break" (MC Egg): centre and long edge of the basin from OSM w182450369.
 // The split shell, plinth and water are stylised geometry, not a scan.
-export const EGG: Vec2 = [-23.69, 138.01];
-export const EGG_YAW = 0.433;
+export const EGG: Vec2 = [-23.92, 138.67];
+export const EGG_YAW = 0.462;
 
 function buildEgg(buckets: EastBuckets, terrain: Terrain): void {
   const { minY, maxY } = ringTerrainRange(orientedRectRing(...EGG, 3.5, 3.04, EGG_YAW), terrain);

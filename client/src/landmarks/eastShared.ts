@@ -10,7 +10,10 @@ import { A09_LOT_IDS } from "../a09Site";
 import { A10_LOT_IDS } from "../a10Site";
 import { A11_LOT_IDS } from "../a11Site";
 import { A12_LOT_IDS } from "../a12Site";
+import { A13_LOT_IDS } from "../a13Site";
 import { A14_LOT_IDS } from "../a14Site";
+import { A15_LOT_IDS } from "../a15Site";
+import { A16_LOT_IDS } from "../a16Site";
 import { A06_JOINED_LOTS } from "../a06Site";
 import { districtLot } from "../districtPaving";
 import { Terrain } from "../terrain";
@@ -1216,7 +1219,7 @@ export function buildEastParkingLots(
     const lotTerrain = terrain.parkingSurface(lot.id);
     const merged = districtLot(lot);
     // District lots share the tone of the drives that open onto them.
-    if (merged && (A06_JOINED_LOTS.has(lot.id) || A04_LOT_IDS.has(lot.id) || A07_LOT_IDS.has(lot.id) || A08_LOT_IDS.has(lot.id) || A09_LOT_IDS.has(lot.id) || A10_LOT_IDS.has(lot.id) || A11_LOT_IDS.has(lot.id) || A12_LOT_IDS.has(lot.id) || A14_LOT_IDS.has(lot.id))) { /* paved together with its drives */ }
+    if (merged && (A06_JOINED_LOTS.has(lot.id) || A04_LOT_IDS.has(lot.id) || A07_LOT_IDS.has(lot.id) || A08_LOT_IDS.has(lot.id) || A09_LOT_IDS.has(lot.id) || A10_LOT_IDS.has(lot.id) || A11_LOT_IDS.has(lot.id) || A12_LOT_IDS.has(lot.id) || A13_LOT_IDS.has(lot.id) || A14_LOT_IDS.has(lot.id) || A15_LOT_IDS.has(lot.id) || A16_LOT_IDS.has(lot.id))) { /* paved together with its drives */ }
     else if (merged) addLotSurface(buckets.asphalt, lot, terrain, markedLots?.has(lot.id) ? driveCol : asphaltCol, 1.8);
     else addDrapedCap(buckets.asphalt, ring, lotTerrain, terrain.parkingLift, asphaltCol, 1.8);
     const outer = offsetRing(ring, 0.22);

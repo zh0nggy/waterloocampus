@@ -5,7 +5,10 @@ import { A09_STOPS, hasA09Lamps, seagramPoint } from "../a09Site";
 import { inA10, SeagramStop } from "../a10Site";
 import { hasA11Lamps } from "../a11Site";
 import { hasA12Lamps } from "../a12Site";
+import { hasA13Lamps } from "../a13Site";
 import { hasA14Lamps } from "../a14Site";
+import { hasA15Lamps } from "../a15Site";
+import { hasA16Lamps } from "../a16Site";
 import { onA01Approach } from "./a01Frontages";
 import * as THREE from "three";
 import type { Building, ParkingLot, Path, Vec2, WorldData } from "@wc/shared";
@@ -889,14 +892,14 @@ export function buildStreetscape(
     // Search outward from road curb to find clean verge/sidewalk-adjacent pad spot
     let bestPos: Vec2 | null = null;
     // The westbound shelter stands on the verge, in front of the plaza's west gable.
-    const offsets = stop.id === "1101" ? [outLen] : phillip ? [13.5, 14.5, 15.5, 16.5] :
+    const offsets = stop.id === "1101" || stop.id === "1133" ? [outLen] : stop.id === "1128" ? [6.4] : phillip ? [13.5, 14.5, 15.5, 16.5] :
       [roadHW + 1.45, roadHW + 2.15, roadHW + 3.25, roadHW + 4.35, roadHW + 5.2];
     for (const off of offsets) {
       const ce = info.pt[0] + outE * off;
       const cn = info.pt[1] + outN * off;
       if (pavement.inPathMask(ce, cn, MASK_ANY_ROAD, 0.7)) continue;
       if (pavement.inParking(ce, cn)) continue;
-      if (nearBuildings.some((b) => pointInRing(ce, cn, b.footprint) || distSqToRing(ce, cn, b.footprint) < 3.2)) continue;
+      if (nearBuildings.some((b) => b.id !== "w1488890714" && (pointInRing(ce, cn, b.footprint) || distSqToRing(ce, cn, b.footprint) < 3.2))) continue;
       if (stop.id === "1102" && pavement.inPathMask(ce, cn, MASK_WALKWAY, 1.05)) continue;
       if (stop.shelter && pavement.inPathMask(ce, cn, MASK_WALKWAY, 0.1)) {
         // Keep searching slightly further back so shelter doesn't block the sidewalk
@@ -1037,7 +1040,7 @@ export function buildStreetscape(
           for (const latOff of [roadHW + 0.95, roadHW + 1.55, roadHW + 3.35, roadHW + 4.25]) {
             const le = cx + px * (side * latOff);
             const ln = cn + pn * (side * latOff);
-            if (hasA07Lamps(le, ln) || hasA08Lamps(le, ln) || hasA09Lamps(le, ln) || inA10(le, ln) || hasA11Lamps(le, ln) || hasA12Lamps(le, ln) || hasA14Lamps(le, ln)) break;
+            if (hasA07Lamps(le, ln) || hasA08Lamps(le, ln) || hasA09Lamps(le, ln) || inA10(le, ln) || hasA11Lamps(le, ln) || hasA12Lamps(le, ln) || hasA13Lamps(le, ln) || hasA14Lamps(le, ln) || hasA15Lamps(le, ln) || hasA16Lamps(le, ln)) break;
             if (!isPoleClear(le, ln, 0.55, 0.42)) continue;
             if (placedLamps.some(([pe, pnn]) => (pe - le) ** 2 + (pnn - ln) ** 2 < 24 * 24)) break;
             if (tooCloseToPole(le, ln, 5.0)) continue;

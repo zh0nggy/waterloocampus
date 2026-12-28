@@ -1,4 +1,7 @@
+import { inA13 } from "../a13Site";
 import { inA14 } from "../a14Site";
+import { inA15 } from "../a15Site";
+import { inA16 } from "../a16Site";
 import * as THREE from "three";
 import type { Building, Vec2, WorldData } from "@wc/shared";
 import { MASK_ALL_PATHS, MASK_WALKWAY, type PavementIndex } from "../pavement";
@@ -6,7 +9,6 @@ import type { Terrain } from "../terrain";
 import type { Obstacle } from "../collision";
 import { distSqToRing, orientedRectRing, pointInRing, ringTerrainRange, type EastBuckets } from "./eastShared";
 import { isInRingRoadCore } from "./ringRoadCoreShared";
-import { PETER_RUSSELL_BOULDERS } from "./ringRoadCoreSE";
 import { DetailFrame, EGG, EGG_YAW, SIGN, SIGN_SIZE, SIGN_YAW } from "./ringRoadDetails";
 import nodes from "./ringRoadNodes.json";
 
@@ -46,8 +48,8 @@ export function bench(f: DetailFrame, item: Pick<Site, "colour" | "back">, width
   }
 }
 
-export function picnicTable(f: DetailFrame): void {
-  for (let i = -2; i <= 2; i++) f.box(0, 0.75, i * 0.15, 1.84, 0.065, 0.14, cedar);
+export function picnicTable(f: DetailFrame, wood = cedar): void {
+  for (let i = -2; i <= 2; i++) f.box(0, 0.75, i * 0.15, 1.84, 0.065, 0.14, wood);
   for (const side of [-1, 1]) {
     const x = side * 0.62;
     f.box(x, 0.39, 0, 0.09, 0.095, 1.68, steel);
@@ -55,7 +57,7 @@ export function picnicTable(f: DetailFrame): void {
     for (const d of [-1, 1]) {
       rod(f, [x, -0.15, d * 0.68], [x, 0.69, d * 0.21], 0.053, steel);
     }
-    for (const z of [0.64, 0.79]) f.box(0, 0.46, side * z, 1.84, 0.06, 0.14, cedar);
+    for (const z of [0.64, 0.79]) f.box(0, 0.46, side * z, 1.84, 0.06, 0.14, wood);
   }
 }
 
@@ -133,9 +135,7 @@ export function buildCoreFurniture(
   block(...SIGN, SIGN_SIZE[0], SIGN_SIZE[1], SIGN_YAW, 2.35);
   block(...EGG, 3.5, 3.04, EGG_YAW, 2.6);
   for (const [e, n] of trunks) block(e, n, 0.35, 0.35, 0, 3);
-  for (const [e, n, r] of PETER_RUSSELL_BOULDERS) block(e, n, r * 1.6, r * 1.6, 0, r * 2);
   const occupied: Disc[] = [[...SIGN, 4.7], [...EGG, 2.36], [-165.6, 242.5, 16.5]];
-  for (const [e, n, radius] of PETER_RUSSELL_BOULDERS) occupied.push([e, n, radius]);
   for (const [e, n] of trunks) occupied.push([e, n, 0.55]);
   for (const { pos } of world.entrances ?? []) occupied.push([...pos, 1.7]);
   const footprints = [...buildings, ...(world.water ?? [])].map(b => b.footprint);
@@ -148,8 +148,8 @@ export function buildCoreFurniture(
   const clearGrass: Disc[] = [[...SIGN, 4.7]];
   for (const item of sites) {
     const { e, n, kind } = item;
-    // The Engineering quad (A14) has its own seats, racks and bins
-    if (!isInRingRoadCore(e, n) || inA14(e, n)) continue;
+    // The south campus (A13), the Engineering quad (A14), the quarter west of it (A15) and the north campus (A16) have their own seats, racks and bins
+    if (!isInRingRoadCore(e, n) || inA13(e, n) || inA14(e, n) || inA15(e, n) || inA16(e, n)) continue;
     const path = pavement.nearestPathMask(e, n, MASK_WALKWAY, 20);
     // Compass headings are clockwise from north; local +Z faces south at yaw 0.
     const yaw = item.direction != null ? Math.PI - item.direction * Math.PI / 180 :

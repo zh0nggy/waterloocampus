@@ -4,6 +4,8 @@ import { Terrain } from "./terrain";
 export interface Obstacle {
   footprint: Vec2[];
   maxY: number;
+  /** Underside of something that can be walked under. */
+  minY?: number;
 }
 
 interface SolidVolume extends Obstacle {
@@ -76,7 +78,7 @@ export class FootprintCollider {
 
   /** Physical scenery shares the wall index but never replaces a named building on the map. */
   addObstacles(obstacles: Obstacle[]): void {
-    for (const o of obstacles) this.index(o, -Infinity, []);
+    for (const o of obstacles) this.index(o, o.minY ?? -Infinity, []);
   }
 
   private index(o: Obstacle, minY: number, holes: Vec2[][]): void {

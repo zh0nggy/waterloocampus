@@ -139,7 +139,7 @@ export class Player {
     this.speed = dt ? Math.hypot(p.x - x, p.z - z) / dt : 0;
     this.turn = damp(this.turn, dt ? clamp(angleDelta(this.facing, oldFacing) / dt / 2, -1, 1) : 0, 10, dt);
 
-    const ground = this.terrain.surfaceHeightAt(p.x, -p.z);
+    const ground = this.terrain.surfaceHeightAt(p.x, -p.z, p.y);
     if (!bike && jump && this.grounded) {
       this.vy = JUMP_SPEED;
       this.grounded = false;
@@ -154,7 +154,7 @@ export class Player {
 
     if (bike) {
       const e = Math.sin(this.facing) * 0.54, n = Math.cos(this.facing) * 0.54;
-      const rise = this.terrain.surfaceHeightAt(p.x - e, -p.z + n) - this.terrain.surfaceHeightAt(p.x + e, -p.z - n);
+      const rise = this.terrain.surfaceHeightAt(p.x - e, -p.z + n, p.y) - this.terrain.surfaceHeightAt(p.x + e, -p.z - n, p.y);
       this.slope = damp(this.slope, clamp(Math.atan2(rise, 1.08), -0.37, 0.37), 14, dt);
     }
     const c = this.character.root;
@@ -185,7 +185,7 @@ export class Player {
     // Pull in immediately at walls. Ease out again when the line of sight clears.
     for (let d = 0.25; d <= allowed + 0.24; d += 0.24) {
       const x = pivot.x - look.x * d, y = pivot.y - look.y * d, z = pivot.z - look.z * d;
-      if (!this.insideBounds(x, -z, 0.24) || y < this.terrain.surfaceHeightAt(x, -z) + 0.23 ||
+      if (!this.insideBounds(x, -z, 0.24) || y < this.terrain.surfaceHeightAt(x, -z, p.y) + 0.23 ||
           this.collider.hit(x, -z, 0.19, y, 0.25)) {
         allowed = Math.max(0, d - 0.25);
         break;
@@ -201,7 +201,7 @@ export class Player {
     const [e, n] = this.clampToBounds(p.x + dx, -p.z - dz);
     if (e !== p.x + dx || n !== -p.z - dz) this.hitBoundary = true;
     const radius = this.riding ? BIKE_RADIUS : RADIUS;
-    const ground = (x: number, north: number) => Math.max(p.y, this.terrain.surfaceHeightAt(x, north));
+    const ground = (x: number, north: number) => Math.max(p.y, this.terrain.surfaceHeightAt(x, north, p.y));
     if (!this.collider.hit(e, -p.z, radius, ground(e, -p.z))) p.x = e;
     if (!this.collider.hit(p.x, n, radius, ground(p.x, n))) p.z = -n;
   }

@@ -12,7 +12,10 @@ import { buildA09Landmarks } from "./a09Seagram";
 import { buildA10Landmarks } from "./a10Seagram";
 import { buildA11Landmarks } from "./a11Westmount";
 import { buildA12Landmarks } from "./a12Park";
+import { buildA13Landmarks } from "./a13Core";
 import { buildA14Landmarks } from "./a14Core";
+import { buildA15Landmarks } from "./a15Core";
+import { buildA16Landmarks } from "./a16Core";
 import { buildEastCampusLandmarks } from "./eastCampus";
 import { buildEngineeringLandmarks } from "./engineering";
 import { buildLesterColumbiaLandmarks } from "./lesterColumbia";
@@ -96,6 +99,9 @@ function createLandmarkPipeline(
     { weightMs: 200, run: () => merge(buildA11Landmarks(world, unclaimedParking(), pavement, terrain, maxAnisotropy), "westmountBauer") },
     { weightMs: 320, run: () => merge(buildA12Landmarks(world, unclaimedParking(), pavement, terrain, maxAnisotropy), "parkBauer") },
     { weightMs: 340, run: () => merge(buildA14Landmarks(world, unclaimedParking(), pavement, terrain, maxAnisotropy), "engineeringQuad") },
+    { weightMs: 340, run: () => merge(buildA13Landmarks(world, unclaimedParking(), pavement, terrain, maxAnisotropy), "southCampus") },
+    { weightMs: 340, run: () => merge(buildA15Landmarks(world, unclaimedParking(), pavement, terrain, maxAnisotropy), "studentScience") },
+    { weightMs: 340, run: () => merge(buildA16Landmarks(world, unclaimedParking(), pavement, terrain, maxAnisotropy), "northCampus") },
     { weightMs: 260, run: () => merge(buildEastCampusLandmarks(world, unclaimedParking(), pavement, terrain, maxAnisotropy), "eastCampus") },
     {
       weightMs: 310,
@@ -149,6 +155,10 @@ function createLandmarkPipeline(
       ...(obstaclesByKey.seagramPark ?? []),
       ...(obstaclesByKey.westmountBauer ?? []),
       ...(obstaclesByKey.parkBauer ?? []),
+      ...(obstaclesByKey.engineeringQuad ?? []),
+      ...(obstaclesByKey.studentScience ?? []),
+      ...(obstaclesByKey.southCampus ?? []),
+      ...(obstaclesByKey.northCampus ?? []),
       ...(obstaclesByKey.eastCampus ?? []),
       ...(obstaclesByKey.phillip ?? []),
     ],

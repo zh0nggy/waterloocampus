@@ -119,7 +119,7 @@ export function buildEIT(m: Block): void {
     const w = m.face("W", 128.9); ribbon(w, 45, 55.1, 10.8, 12.8, [3]); ribbon(w, 45, 55.1, 6.6, 8.6, [0]); const e = m.face("E", 152); for (const [a, c] of [[50.9, 53.9], [46.7, 49.6]]) ribbon(e, a, c, 10.8, 12.8, []); m.face("N", 39).glaze(129.3, 142.3, 6, 8.6, { panes: 9, bars: [7.6], frame: SILVER, glass: SKY }); }
   // The wall under it closes the passage beside Earth Sciences. The ground slopes behind the wall, which is as deep as that
   { const [l, , r] = E.garden, z = E.side[3]; m.box(b.panel, [l, z - 2.3, r - 4.2, z - 0.4], -5, 1.5, IVORY, { roof: IVORY }); m.box(b.brick, [l, z - 0.5, r - 4.2, z + 0.6], -5, -0.24, UMBER, { roof: null }); m.box(b.panel, [l, z - 0.5, r - 4.2, z + 0.65], -0.24, -0.11, IVORY, { roof: IVORY }); m.box(b.panel, [l, z - 0.5, r - 4.2, z], -0.11, 1.28, IRON, { roof: null }); m.box(b.panel, [l, z - 0.5, r - 4.2, z + 0.05], 1.28, 1.51, IVORY, { roof: IVORY }); }
-  m.box(b.panel, E.side, 5.2, 11.85, IVORY, { coping: SILVER, under: PALE }); m.face("N", E.side[1]).glaze(123.6, 129, 6, 8.6, { panes: 4, bars: [7.6], frame: SILVER, glass: SKY });
+  m.box(b.panel, E.side, 1.3, 11.85, IVORY, { coping: SILVER, under: PALE }); m.face("N", E.side[1]).glaze(123.6, 129, 6, 8.6, { panes: 4, bars: [7.6], frame: SILVER, glass: SKY });
   // Lights on the ceiling of the covered way
   { for (const z of [41, 45, 49, 53]) m.block(b.trim, [138.4, z - 0.06, 141, z + 0.06], 5.1, 5.2, color(0xf5ecd6)); }
   m.doors("w188703119", (f, at, y, d) => { f.door(at, y, Math.min(d.width, 2), { frame: SILVER, col: SILVER, out: 0.14 }); if (f.line === 197.5) f.box(b.panel, at - 1.5, at + 1.5, y + 2.6, y + 2.8, 1.4, IVORY); });

@@ -3,7 +3,10 @@ import type { Building, ParkingLot, Vec2, WorldData } from "@wc/shared";
 import type { PavementIndex } from "../pavement";
 import type { Obstacle } from "../collision";
 import { Terrain } from "../terrain";
+import { inA13 } from "../a13Site";
 import { inA14 } from "../a14Site";
+import { inA15 } from "../a15Site";
+import { inA16 } from "../a16Site";
 import { isInColleges } from "./colleges";
 import { isInColumbiaNorth } from "./columbiaNorth";
 import { isInWestResidences } from "./westResidences";
@@ -24,12 +27,6 @@ import {
   NW_NORTH_SUPPRESSED_IDS,
   buildRingRoadCoreNW,
 } from "./ringRoadCoreNW";
-import {
-  SE_BUILDING_IDS,
-  SE_SKIP_ENTRANCE_IDS,
-  SE_SUPPRESSED_IDS,
-  buildRingRoadCoreSE,
-} from "./ringRoadCoreSE";
 import { isInRingRoadCore, type NeighborVolume } from "./ringRoadCoreShared";
 import { buildCoreDetails } from "./ringRoadDetails";
 import { buildCoreFurniture } from "./ringRoadFurniture";
@@ -62,23 +59,20 @@ export { isInRingRoadCore } from "./ringRoadCoreShared";
 
 const ALL_CORE_BUILDING_IDS = new Set<string>([
   ...NW_NORTH_BUILDING_IDS,
-  ...SE_BUILDING_IDS,
 ]);
 
 const ALL_SUPPRESSED_IDS = new Set<string>([
   ...NW_NORTH_SUPPRESSED_IDS,
-  ...SE_SUPPRESSED_IDS,
 ]);
 
 const ALL_SKIP_ENTRANCE_IDS = new Set<string>([
   ...NW_NORTH_SKIP_ENTRANCE_IDS,
-  ...SE_SKIP_ENTRANCE_IDS,
 ]);
 
 const TREE_KINDS: TreeKind[] = ["pine", "spruce", "columnar", "broad", "young"];
 
 // The quarter round Engineering 2 is planted with its own courts.
-const CORE_TREES: SurveyedTree[] = RING_ROAD_CORE_SAT_TREES.filter(([e, n]) => !inA14(e, n)).map(([e, n, k, h]) => ({
+const CORE_TREES: SurveyedTree[] = RING_ROAD_CORE_SAT_TREES.filter(([e, n]) => !inA13(e, n) && !inA14(e, n) && !inA15(e, n) && !inA16(e, n)).map(([e, n, k, h]) => ({
   e,
   n,
   kind: TREE_KINDS[k] ?? "broad",
@@ -138,8 +132,6 @@ export function buildRingRoadCoreLandmarks(
   // 1. Zones 1 & 2 (NW Athletics/Health/SLC + North Math/DC/Central Services)
   buildRingRoadCoreNW(districtBuildings, allNeighborVols, buckets, terrain);
 
-  // 2. Zones 3, 4 & 5 (Central Science/QNC + South Arts/Env/DP/SCH + East Core Engineering + CPH Overpass)
-  buildRingRoadCoreSE(districtBuildings, allNeighborVols, buckets, terrain);
   buildCoreDetails(buckets, terrain);
 
   // 3. Verified ground-level building entrances on non-bridge/non-shelter core buildings
@@ -201,7 +193,7 @@ export function buildRingRoadCoreLandmarks(
     pavement,
     terrain,
     (e, n) => {
-      if (!isInRingRoadCore(e, n, 0) || inA14(e, n)) return true;
+      if (!isInRingRoadCore(e, n, 0) || inA13(e, n) || inA14(e, n) || inA15(e, n) || inA16(e, n)) return true;
       // Avoid double-grass inside adjacent already-built districts
       if (isInColleges(e, n, 0) || isInWestResidences(e, n, 0) || isInColumbiaNorth(e, n, 0)) return true;
       // Keep Indigenous Outdoor Gathering Space circular paved plaza clear

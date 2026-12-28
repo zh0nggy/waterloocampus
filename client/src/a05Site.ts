@@ -309,6 +309,8 @@ export interface FlightSpec {
   foot?: number;
   /** Width of the landing where it is wider than the steps. */
   deck?: number;
+  /** Metres that the foot is wider than the top on each side. */
+  flare?: number;
 }
 const wcriDoors: FlightSpec[] = [];
 export interface WcriRow {
@@ -416,7 +418,7 @@ export class SiteSteps {
       let s = 0;
       for (let k = 1; k <= treads; k++) {
         const end = s + tread + (f.rest && k === Math.ceil(treads / 2) ? f.rest : 0);
-        add(s, end, top - (top - foot) * k / count);
+        add(s, end, top - (top - foot) * k / count, half + (f.flare ?? 0) * k / count);
         s = end;
       }
       return { origin, dir, half, steps, top, foot, length: s, landing: f.landing, timber: f.timber, ramp: f.ramp, paved: f.paved, asphalt: f.asphalt, pale: f.pale };
@@ -435,11 +437,15 @@ export class SiteSteps {
       const [x, y] = r.at(0, 0);
       if (Math.hypot(e - x, n - y) < r.nose && r.rings.some(ring => pointInRing(e, n, ring))) return this.ground(e, n) + 0.15;
     }
+    // Where two flights cross, as on steps that turn a corner, the higher tread is the one in sight
+    let highest: number | undefined;
     for (const { origin: [x, y], dir: [u, v], steps } of this.cells.get(`${Math.floor(e / 8)},${Math.floor(n / 8)}`) ?? []) {
       const dx = e - x, dy = n - y;
       const s = dx * u + dy * v, w = Math.abs(dy * u - dx * v);
-      for (const step of steps) if (w <= step.half && s >= step.s0 && s <= step.s1) return step.y;
+      const step = steps.find(step => w <= step.half && s >= step.s0 && s <= step.s1);
+      if (step && !(highest! >= step.y)) highest = step.y;
     }
+    if (highest !== undefined) return highest;
     const [x, z] = toSite(e, n);
     if (x >= GALLERY[0] && x <= GALLERY[2] && z >= GALLERY[1] && z <= GALLERY[3]) return CLAYFIELD_DECK;
   }

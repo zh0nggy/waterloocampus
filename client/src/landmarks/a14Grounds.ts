@@ -37,7 +37,7 @@ export const BENCHES: [number, number, number, number, number][] = [
 ];
 /** Bicycle racks: [x, z, direction as dx, dz, loops]. */
 export const RACKS: [number, number, number, number, number][] = [
-  [279.6, 97.6, 0, -1, 4], [270.6, 233.6, 0, 1, 3], [349, 240.6, 0, 1, 4], [160, 164.6, 0, 1, 6], [166, 164.6, 0, 1, 6], [171.2, 164.6, 0, 1, 6], [175.6, 164.6, 0, 1, 4], [181.5, 158.2, 0, 1, 6], [190.2, 158.2, 0, 1, 3], [152.6, 143, -1, 0, 4], [153, 148, -1, 0, 3],
+  [279.6, 97.6, 0, -1, 4], [270.6, 233.6, 0, 1, 3], [349, 240.6, 0, 1, 4], [160, 164.6, 0, 1, 6], [166, 164.6, 0, 1, 6], [171.2, 164.6, 0, 1, 6], [175.6, 164.6, 0, 1, 4], [182.1, 158.2, 0, 1, 5], [190.2, 158.2, 0, 1, 3], [152.6, 143, -1, 0, 4], [153, 148, -1, 0, 3],
   [195.5, 39, -1, 0, 4], [195.6, 33.5, -1, 0, 5], [195.6, 28.8, -1, 0, 5], [195.8, 23.6, -1, 0, 4], [318.5, 57.4, 1, 0, 3], [266.6, -11.6, 0, -1, 3],
   [70.8, 234.8, 1, 0, 6], [70.1, 241, 1, 0, 6], [69, 247.3, 1, 0, 5], [73, 236.4, 1, 0, 5],
 ];
@@ -109,7 +109,7 @@ export function buildA14Grounds(b: EastBuckets, pavement: PavementIndex, terrain
 
   // Walls that hold the upper terraces, with a rail where the drop is more than a step
   for (const held of RETAINING) {
-    if (BUILDING_WALLS.includes(held)) continue;
+    if (BUILDING_WALLS.includes(held) || held[0][1] === 292.6) continue; // the wall at the dock of South Campus Hall is drawn in a13Grounds.ts
     const [p, q] = held, kerb = held === KERB_WALL;
     const len = Math.hypot(q[0] - p[0], q[1] - p[1]), d: Vec2 = [-(q[1] - p[1]) / len, (q[0] - p[0]) / len], gaps = a14Flights.filter(f => f.landing < 1).map(f => { const s = ((f.x - p[0]) * (q[0] - p[0]) + (f.z - p[1]) * (q[1] - p[1])) / len, off = Math.abs((f.x - p[0]) * d[0] + (f.z - p[1]) * d[1]); return off < 0.8 ? [s - f.width / 2, s + f.width / 2] : [0, 0]; }).filter(([a, c]) => c > 0 && a < len && c > a);
     let from = 0; for (const [a, c] of [...gaps.sort((x, y) => x[0] - y[0]), [len, len]]) {
@@ -201,7 +201,7 @@ export function buildA14Grounds(b: EastBuckets, pavement: PavementIndex, terrain
       const w = 0.06, d: Vec2 = [(q[1] - p[1]) / (next - s) * w, -(q[0] - p[0]) / (next - s) * w]; obstacles.push({ footprint: ring([p[0] + d[0], p[1] + d[1]], [q[0] + d[0], q[1] + d[1]], [q[0] - d[0], q[1] - d[1]], [p[0] - d[0], p[1] - d[1]]), maxY: Math.max(y0, y1) + 1.1 });
       s = next;
     }
-    for (const [from, to] of [[20.5, 28], [33, 43.6]]) { const p = at(along(from), 4.9), q = at(along(to), 4.9); addRail(b, site(...p), site(...q), ground(...p), ground(...q), 1, STEEL, 2.4, 0.03); const w = 0.05; obstacles.push({ footprint: ring([p[0] - w, p[1]], [p[0] + w, p[1]], [q[0] + w, q[1]], [q[0] - w, q[1]]), maxY: ground(...p) + 1 }); }
+    for (const [from, to] of [[20.5, 28], [34.6, 43.6]]) { const p = at(along(from), 4.9), q = at(along(to), 4.9); addRail(b, site(...p), site(...q), ground(...p), ground(...q), 1, STEEL, 2.4, 0.03); const w = 0.05; obstacles.push({ footprint: ring([p[0] - w, p[1]], [p[0] + w, p[1]], [q[0] + w, q[1]], [q[0] - w, q[1]]), maxY: ground(...p) + 1 }); }
     for (let s = along(46.1), i = 0; i < 9; i++, s += 22.5) { const c = at(s, 6.1), head = at(s, 3.6), [e, n] = site(...c), g = ground(...c); if (c[1] > 172 && c[1] < 181) continue; addPrism(b.trim, e, n, g - 0.2, g + 7.2, 0.1, 0.075, 10, STEEL); tube(c, g + 7.2, at(s, 5.4), g + 8.1, 0.06); tube(at(s, 5.4), g + 8.1, head, g + 8.35, 0.05); tube(at(s, 3.9), g + 8.33, at(s, 3.2), g + 8.38, 0.13); obstacles.push({ footprint: ring([c[0] - 0.12, c[1] - 0.12], [c[0] + 0.12, c[1] - 0.12], [c[0] + 0.12, c[1] + 0.12], [c[0] - 0.12, c[1] + 0.12]), maxY: g + 7 }); }
     for (const [x, z] of [[307.1, -30.2], [307.6, -28.6], [308, -26.9], [308.5, -25.1], [308.9, -23.3], [309.4, -21.4], [309.9, -19.7]]) { const [e, n] = site(x, z), g = ground(x, z); addPrism(b.trim, e, n, g - 0.2, g + 0.95, 0.09, 0.09, 10, IRON); obstacles.push({ footprint: ring([x - 0.1, z - 0.1], [x + 0.1, z - 0.1], [x + 0.1, z + 0.1], [x - 0.1, z + 0.1]), maxY: g + 0.95 }); } }
   // Low seat wall round the lawn of the Graduate House: loose blocks at its north end, then one curve

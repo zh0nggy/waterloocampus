@@ -8,7 +8,10 @@ import { A09_LOT_IDS, A09_POLY, A09_ROAD_LOTS } from "./a09Site";
 import { A10_LOT_IDS, type SeagramStop } from "./a10Site";
 import { A11_LOT_IDS, A11_RING, A11_ROAD_LOTS, A11_SEAMS } from "./a11Site";
 import { A12_LOT_IDS, A12_RING } from "./a12Site";
+import { A13_LOT_IDS, A13_PIECES } from "./a13Site";
 import { A14_LOT_IDS, A14_RING } from "./a14Site";
+import { A15_LOT_IDS, A15_RING } from "./a15Site";
+import { A16_LOT_IDS, A16_PIECES, A16_SEAMS } from "./a16Site";
 import type { GradeZone } from "./a05Grade";
 import { A05_LOT_LEVELS, A05_SLOPED_LOTS, a05LotLevel, a05PadLevel, LESTER_LOTS, type SiteSteps, site, toSite } from "./a05Site";
 import { campusDoors } from "./a03Access";
@@ -142,6 +145,9 @@ const A10_BOX = makePolyBox(A10_POLY);
 const A11_BOX = makePolyBox(A11_RING);
 const A12_BOX = makePolyBox(A12_RING);
 const A14_BOX = makePolyBox(A14_RING);
+const A15_BOX = makePolyBox(A15_RING);
+const A13_BOXES = A13_PIECES.map(ring => ({ ring, box: makePolyBox(ring) }));
+const A16_BOXES = [...A16_PIECES, ...A16_SEAMS].map(ring => ({ ring, box: makePolyBox(ring) }));
 const SEAM_BOXES = A11_SEAMS.map(ring => ({ ring, box: makePolyBox(ring) }));
 
 function inRingBox(e: number, n: number, ring: Vec2[], box: PolyBox): boolean {
@@ -172,6 +178,9 @@ function inPhillipGrade(e: number, n: number): boolean {
     withinRingBox(e, n, A11_RING, A11_BOX, 12, 144) ||
     withinRingBox(e, n, A12_RING, A12_BOX, 12, 144) ||
     withinRingBox(e, n, A14_RING, A14_BOX, 12, 144) ||
+    withinRingBox(e, n, A15_RING, A15_BOX, 12, 144) ||
+    A13_BOXES.some(({ ring, box }) => withinRingBox(e, n, ring, box, 12, 144)) ||
+    A16_BOXES.some(({ ring, box }) => withinRingBox(e, n, ring, box, 12, 144)) ||
     SEAM_BOXES.some(({ ring, box }) => inRingBox(e, n, ring, box));
 }
 
@@ -1037,7 +1046,7 @@ export class Terrain {
       return ring.some(([x, y]) => pointInRing(x, y, A01_GUARD));
     });
     // The WCRI drives and the lots between Phillip and Lester climb with the hill the same way.
-    const climbs = (id: string) => A05_SLOPED_LOTS.has(id) || A06_SLOPED_LOTS.has(id) || A04_LOT_IDS.has(id) || A07_LOT_IDS.has(id) || A08_LOT_IDS.has(id) || A09_LOT_IDS.has(id) || A10_LOT_IDS.has(id) || A11_LOT_IDS.has(id) || A12_LOT_IDS.has(id) || A14_LOT_IDS.has(id);
+    const climbs = (id: string) => A05_SLOPED_LOTS.has(id) || A06_SLOPED_LOTS.has(id) || A04_LOT_IDS.has(id) || A07_LOT_IDS.has(id) || A08_LOT_IDS.has(id) || A09_LOT_IDS.has(id) || A10_LOT_IDS.has(id) || A11_LOT_IDS.has(id) || A12_LOT_IDS.has(id) || A13_LOT_IDS.has(id) || A14_LOT_IDS.has(id) || A15_LOT_IDS.has(id) || A16_LOT_IDS.has(id);
     const sloped = lots.map((lot, i) => lotInA01[i] || climbs(lot.id));
     const levels = { ...A05_LOT_LEVELS, ...a06LotLevels(this.parkingLift) };
     const ownLevel = (id: string) => id in levels || climbs(id);
@@ -2652,7 +2661,9 @@ export class Terrain {
     const reach2 = reach * reach;
     for (let ni = 0; ni < nearbyKeys.length; ni++) {
       const k = nearbyKeys[ni];
-      if (this.waterBedMask?.[k]) continue;
+      // Creek beds stay as they are. Their upper banks may carry the edge of a zone that asks for it.
+      const bed = this.waterBedMask?.[k] ?? 0;
+      if (bed >= 0.4) continue;
       const list = nearbyArr[k]!;
       const c = k % cols, r = (k - c) / cols;
       const e = minE + c * stepE, n = minN + r * stepN;
@@ -2660,6 +2671,7 @@ export class Terrain {
       const x = TO_SXX * ex + TO_SXY * ny;
       const z = TO_SZX * ex + TO_SZY * ny;
       const zi = insideList(x, z, list);
+      if (bed && !(zi >= 0 && zones[zi].banks)) continue;
       if (zi >= 0) {
         next[k] = zIsConst[zi] ? zConstVal[zi] : zones[zi].level(x, z, zUsesGround[zi] ? old.heightAt(e, n) : 0);
         touchedArr[k] = 1;
@@ -3446,8 +3458,11 @@ export class Terrain {
     return { surface: this, lift: this.isFlat ? 0.068 : 0.178, halfWidth: Infinity };
   }
 
-  /** Walking height follows the concrete grade and any elevated road bridge deck. */
-  surfaceHeightAt(east: number, north: number): number {
+  /**
+   * Walking height follows the concrete grade and any elevated road bridge deck.
+   * Given the level it is seen from, decks high above that are passed underneath.
+   */
+  surfaceHeightAt(east: number, north: number, from = Infinity): number {
     let y = this.heightAt(east, north);
     if (this.walks) {
       const { pavement, surface, lifts } = this.walks;
@@ -3478,7 +3493,7 @@ export class Terrain {
       const ey = north - (br.ay + t * br.dy);
       if (ex * ex + ey * ey <= br.halfW * br.halfW) {
         const deckY = br.y0 + (br.y1 - br.y0) * t;
-        if (deckY > y) y = deckY;
+        if (deckY > y && deckY <= from + 1.2) y = deckY;
       }
     }
     const step = this.e5Stair?.height(east, north) ?? this.island?.height(east, north) ?? this.seagramStop?.height(east, north) ??
