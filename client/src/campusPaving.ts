@@ -1,6 +1,11 @@
 import * as THREE from "three";
 import type { PathSurface, Vec2 } from "@wc/shared";
-import { toSite } from "./a05Site";
+
+// Inline the campus grid affine frame from a05Site so runtime paving never pulls in zone modules.
+function toSite(e: number, n: number): Vec2 {
+  const x = e + 80.7877, y = n - 55.2698;
+  return [(0.889758 * x + 0.446429 * y) / 0.99304, (0.444881 * x - 0.892859 * y) / 0.99304];
+}
 
 // Unit paving of the campus walks and courts. The joints follow the campus grid,
 // so that a walk, a court and a landing that meet share one pattern.

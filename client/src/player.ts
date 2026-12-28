@@ -2,7 +2,7 @@ import * as THREE from "three";
 import type { MapBounds } from "./bounds";
 import type { FootprintCollider } from "./collision";
 import { Character, type Look } from "./character";
-import type { Terrain } from "./terrain";
+import type { TerrainSurface } from "./runtimeTerrain";
 
 const WALK_SPEED = 1.85, RUN_SPEED = 5.35, RIDE_SPEED = 7.2;
 const RADIUS = 0.35, BIKE_RADIUS = 0.87;
@@ -44,7 +44,7 @@ export class Player {
   constructor(
     private camera: THREE.PerspectiveCamera,
     private collider: FootprintCollider,
-    private terrain: Terrain,
+    private terrain: TerrainSurface,
     scene: THREE.Scene,
     private bounds?: MapBounds,
     outfit?: Look,

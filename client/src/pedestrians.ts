@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { Character, colors, headwear } from "./character";
-import type { Terrain } from "./terrain";
+import type { TerrainSurface } from "./runtimeTerrain";
 import { distance, type Walkways, type Waypoint } from "./walkways";
 
 interface Walker {
@@ -27,7 +27,7 @@ function next(from: Waypoint, at: Waypoint): Waypoint {
 export class Pedestrians {
   private walkers: Walker[] = [];
   private refresh = 0;
-  constructor(private scene: THREE.Scene, private paths: Walkways, private terrain: Terrain) {}
+  constructor(private scene: THREE.Scene, private paths: Walkways, private terrain: TerrainSurface) {}
 
   private create(at: Waypoint): Walker {
     const i = this.walkers.length;

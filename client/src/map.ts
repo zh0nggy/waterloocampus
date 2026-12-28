@@ -2,6 +2,7 @@ import type { WorldData } from "@wc/shared";
 import type { MapBounds } from "./bounds";
 import type { FootprintCollider } from "./collision";
 import { destinations, type Stop, type Waypoint } from "./walkways";
+import { STATUS_COLOR, ZONE_COLOR, ZONES, zoneBorders, type ZoneStatus } from "./zones";
 
 // Muted, label-free map style matching docs/campus_verification_areas.png.
 const COLORS = {
@@ -54,7 +55,9 @@ export class CampusMap {
   open = false;
 
   private bounds: Bounds;
-  private bake: HTMLCanvasElement;
+  private bake: HTMLCanvasElement | null = null;
+  private bakeScheduled = false;
+  private miniPatch: { canvas: HTMLCanvasElement; cx: number; cy: number; halfM: number; scale: number } | null = null;
   private waterPaths: Path2D[];
   private riverPath: Path2D;
   private streamPath: Path2D;
@@ -65,6 +68,8 @@ export class CampusMap {
   private roadPath: Path2D;
   private servicePath: Path2D;
   private footwayPath: Path2D;
+  private zonePath?: Path2D;
+  private zoneFills: { path: Path2D; color: string }[] = [];
 
   private miniCtx: CanvasRenderingContext2D;
   private bigCtx: CanvasRenderingContext2D;
@@ -92,6 +97,7 @@ export class CampusMap {
     },
     private cb: MapCallbacks,
     mapBounds?: MapBounds,
+    zoneStatus?: Map<string, ZoneStatus>,
   ) {
     this.bounds = mapBounds
       ? { minX: mapBounds.minE, minY: mapBounds.minN, maxX: mapBounds.maxE, maxY: mapBounds.maxN }
@@ -153,11 +159,24 @@ export class CampusMap {
       lane.forEach(([x, y], i) => (i ? this.servicePath.lineTo(x, y) : this.servicePath.moveTo(x, y)));
     }
 
-    this.bake = this.bakeCampus();
+    if (zoneStatus) {
+      for (const [id, state] of zoneStatus) {
+        const path = new Path2D();
+        traceRing(path, ZONES.get(id) ?? []);
+        this.zoneFills.push({ path, color: STATUS_COLOR[state] });
+      }
+      this.zonePath = new Path2D();
+      for (const [a, b] of zoneBorders()) {
+        this.zonePath.moveTo(...a);
+        this.zonePath.lineTo(...b);
+      }
+    }
+
     this.miniCtx = mini.getContext("2d")!;
     this.bigCtx = ui.canvas.getContext("2d")!;
     this.resize();
     addEventListener("resize", () => this.resize());
+    this.scheduleBake();
 
     ui.open.addEventListener("click", () => this.setOpen(true));
     for (const d of destinations) ui.places.add(new Option(d.name, d.name));
@@ -310,6 +329,22 @@ export class CampusMap {
     g.strokeStyle = COLORS.buildingEdge;
     g.lineWidth = 1 / s;
     g.stroke(this.buildingPaths);
+
+    // Verification areas, on the test server only: green when verified, yellow when in work.
+    if (this.zonePath) {
+      g.globalAlpha = 0.42;
+      for (const { path, color } of this.zoneFills) {
+        g.fillStyle = color;
+        g.fill(path);
+      }
+      g.globalAlpha = 1;
+      g.strokeStyle = "#fff";
+      g.lineWidth = minPx(4.2, 6.5);
+      g.stroke(this.zonePath);
+      g.strokeStyle = ZONE_COLOR;
+      g.lineWidth = minPx(2.4, 4);
+      g.stroke(this.zonePath);
+    }
     g.setTransform(1, 0, 0, 1, 0, 0);
   }
 
@@ -343,6 +378,40 @@ export class CampusMap {
     g.restore();
   }
 
+  /** Defer the 3092x2643 full-campus minimap rasterization off the startup critical path. */
+  private scheduleBake(): void {
+    if (this.bake || this.bakeScheduled) return;
+    this.bakeScheduled = true;
+    const run = () => {
+      if (this.bake) return;
+      this.bake = this.bakeCampus();
+      this.miniPatch = null;
+    };
+    const ric = (globalThis as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => void }).requestIdleCallback;
+    if (typeof ric === "function") ric(run, { timeout: 1200 });
+    else setTimeout(run, 180);
+  }
+
+  private ensureMiniPatch(x: number, y: number): { canvas: HTMLCanvasElement; cx: number; cy: number; halfM: number; scale: number } {
+    const halfM = MINI_RADIUS_M + 45;
+    if (this.miniPatch && Math.hypot(x - this.miniPatch.cx, y - this.miniPatch.cy) < 35) return this.miniPatch;
+    const scale = BAKE_SCALE;
+    const dim = Math.ceil(halfM * 2 * scale);
+    const c = this.miniPatch?.canvas ?? document.createElement("canvas");
+    if (c.width !== dim || c.height !== dim) { c.width = c.height = dim; }
+    const g = c.getContext("2d")!;
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.fillStyle = COLORS.outOfBounds;
+    g.fillRect(0, 0, dim, dim);
+    const tx = dim / 2 - x * scale, ty = dim / 2 + y * scale;
+    g.fillStyle = COLORS.grass;
+    g.fillRect(this.bounds.minX * scale + tx, -this.bounds.maxY * scale + ty,
+      (this.bounds.maxX - this.bounds.minX) * scale, (this.bounds.maxY - this.bounds.minY) * scale);
+    this.paint(g, scale, tx, ty);
+    this.miniPatch = { canvas: c, cx: x, cy: y, halfM, scale };
+    return this.miniPatch;
+  }
+
   private drawMini(): void {
     const g = this.miniCtx, size = this.mini.width, half = size / 2;
     const { x, y, yaw } = this.player;
@@ -361,12 +430,20 @@ export class CampusMap {
     // Map turns so the camera's view direction points up.
     g.translate(half, half);
     g.rotate(yaw);
-    const k = pxPerM / BAKE_SCALE;
     const rx = -(x - this.bounds.minX) * pxPerM;
     const ry = -(this.bounds.maxY - y) * pxPerM;
-    const rw = this.bake.width * k;
-    const rh = this.bake.height * k;
-    g.drawImage(this.bake, rx, ry, rw, rh);
+    const rw = (this.bounds.maxX - this.bounds.minX) * pxPerM;
+    const rh = (this.bounds.maxY - this.bounds.minY) * pxPerM;
+    if (this.bake) {
+      const k = pxPerM / BAKE_SCALE;
+      g.drawImage(this.bake, rx, ry, this.bake.width * k, this.bake.height * k);
+    } else {
+      const patch = this.ensureMiniPatch(x, y);
+      const k = pxPerM / patch.scale;
+      const pw = patch.canvas.width * k;
+      const ph = patch.canvas.height * k;
+      g.drawImage(patch.canvas, (patch.cx - x) * pxPerM - pw / 2, (y - patch.cy) * pxPerM - ph / 2, pw, ph);
+    }
     g.strokeStyle = COLORS.borderStroke;
     g.lineWidth = 1.5 * u;
     g.strokeRect(rx, ry, rw, rh);

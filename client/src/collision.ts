@@ -1,5 +1,5 @@
 import type { Building, Entrance, Vec2 } from "@wc/shared";
-import { Terrain } from "./terrain";
+import { RuntimeTerrain, type TerrainSurface, type TileObstacle } from "./runtimeTerrain";
 
 export interface Obstacle {
   footprint: Vec2[];
@@ -29,15 +29,19 @@ function gridKey(cx: number, cy: number): number {
  */
 export class FootprintCollider {
   private cells = new Map<number, number[]>();
-  private volumes: SolidVolume[] = [];
+  private volumes: (SolidVolume | undefined)[] = [];
   private buildingCells = new Map<number, number[]>();
   private buildingBoxes: { minX: number; minY: number; maxX: number; maxY: number }[] = [];
+  private tileObs = new Map<number, number[]>();
+  private obsRefCount = new Map<number, number>();
+  private obsVolume = new Map<number, { vi: number; cellKeys: number[] }>();
 
   constructor(
     private buildings: Building[],
-    terrain: Terrain = Terrain.flat(),
+    terrain: TerrainSurface = RuntimeTerrain.flat(),
     entrances?: Entrance[],
     private cellSize = 50,
+    buildingDatums?: Float32Array,
   ) {
     buildings.forEach((b, bi) => {
       // Index building outlines for fast nearestNamed / map queries.
@@ -52,7 +56,9 @@ export class FootprintCollider {
         }
 
       // Compute the exact same building floor datum used by world.ts so elevated spans & walls align.
-      const stats = terrain.buildingStats(b, entrances);
+      const datumY = buildingDatums && bi < buildingDatums.length
+        ? buildingDatums[bi]
+        : terrain.buildingStats(b, entrances).datumY;
 
       // Index physical collision volumes (parts when present, otherwise outer footprint).
       const sources = b.parts && b.parts.length > 0
@@ -61,15 +67,15 @@ export class FootprintCollider {
             return {
               footprint: p.footprint,
               holes: p.holes ?? [],
-              minY: rawMin <= 0.1 ? -Infinity : stats.datumY + rawMin,
-              maxY: stats.datumY + p.height,
+              minY: rawMin <= 0.1 ? -Infinity : datumY + rawMin,
+              maxY: datumY + p.height,
             };
           })
         : [{
             footprint: b.footprint,
             holes: b.holes ?? [],
-            minY: (b.minHeight ?? 0) <= 0.1 ? -Infinity : stats.datumY + (b.minHeight ?? 0),
-            maxY: stats.datumY + b.height,
+            minY: (b.minHeight ?? 0) <= 0.1 ? -Infinity : datumY + (b.minHeight ?? 0),
+            maxY: datumY + b.height,
           }];
 
       for (const s of sources) this.index(s, s.minY, s.holes);
@@ -81,13 +87,58 @@ export class FootprintCollider {
     for (const o of obstacles) this.index(o, o.minY ?? -Infinity, []);
   }
 
-  private index(o: Obstacle, minY: number, holes: Vec2[][]): void {
+  /** Mount obstacles owned by a streamed tile, deduplicated across neighbouring tiles by obstacle ID. */
+  mountTileObstacles(tileId: number, obstacles: TileObstacle[]): void {
+    if (this.tileObs.has(tileId)) return;
+    const ids: number[] = [];
+    for (const o of obstacles) {
+      ids.push(o.id);
+      const count = this.obsRefCount.get(o.id) ?? 0;
+      this.obsRefCount.set(o.id, count + 1);
+      if (count === 0) {
+        const entry = this.index(o, o.minY ?? -Infinity, []);
+        this.obsVolume.set(o.id, entry);
+      }
+    }
+    this.tileObs.set(tileId, ids);
+  }
+
+  /** Unmount a streamed tile's obstacles when no other loaded tile still references them. */
+  unmountTileObstacles(tileId: number): void {
+    const ids = this.tileObs.get(tileId);
+    if (!ids) return;
+    this.tileObs.delete(tileId);
+    for (const id of ids) {
+      const next = (this.obsRefCount.get(id) ?? 1) - 1;
+      if (next > 0) {
+        this.obsRefCount.set(id, next);
+        continue;
+      }
+      this.obsRefCount.delete(id);
+      const entry = this.obsVolume.get(id);
+      if (!entry) continue;
+      this.obsVolume.delete(id);
+      this.volumes[entry.vi] = undefined;
+      for (const key of entry.cellKeys) {
+        const list = this.cells.get(key);
+        if (!list) continue;
+        const idx = list.indexOf(entry.vi);
+        if (idx >= 0) {
+          list[idx] = list[list.length - 1];
+          list.pop();
+        }
+      }
+    }
+  }
+
+  private index(o: Obstacle, minY: number, holes: Vec2[][]): { vi: number; cellKeys: number[] } {
     const box = polyBox(o.footprint);
     const vi = this.volumes.length;
     this.volumes.push({
       footprint: o.footprint, holes, minY, maxY: o.maxY,
       minX: box.minX, minZ: box.minY, maxX: box.maxX, maxZ: box.maxY,
     });
+    const cellKeys: number[] = [];
     // Include the largest clearance used by spawnNear, even across cell boundaries.
     for (let cx = this.cell(box.minX - 6); cx <= this.cell(box.maxX + 6); cx++)
       for (let cy = this.cell(box.minY - 6); cy <= this.cell(box.maxY + 6); cy++) {
@@ -95,7 +146,9 @@ export class FootprintCollider {
         let list = this.cells.get(key);
         if (!list) { list = []; this.cells.set(key, list); }
         list.push(vi);
+        cellKeys.push(key);
       }
+    return { vi, cellKeys };
   }
 
   private cell(v: number): number {
@@ -112,6 +165,7 @@ export class FootprintCollider {
     if (!list) return false;
     for (const vi of list) {
       const v = this.volumes[vi];
+      if (!v) continue;
       if (elevation + clearance <= v.minY || elevation >= v.maxY) continue;
       if (x < v.minX - radius || x > v.maxX + radius || y < v.minZ - radius || y > v.maxZ + radius) continue;
       if (hitsSolidPolygon(x, y, radius, v.footprint, v.holes)) return true;

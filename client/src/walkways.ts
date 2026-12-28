@@ -1,6 +1,6 @@
 import type { Path } from "@wc/shared";
 import type { FootprintCollider } from "./collision";
-import type { Terrain } from "./terrain";
+import type { TerrainSurface } from "./runtimeTerrain";
 
 export interface Stop {
   name: string;
@@ -29,12 +29,58 @@ export function distance(a: Waypoint, b: Waypoint): number {
   return Math.hypot(a.e - b.e, a.n - b.n);
 }
 
+export interface BakedWalkways {
+  xs: Float32Array;
+  ns: Float32Array;
+  edgesA: Uint32Array;
+  edgesB: Uint32Array;
+}
+
+/** Serialize a built Walkways graph into compact typed arrays for baking into campus.bin. */
+export function serializeWalkways(walkways: Walkways): BakedWalkways {
+  const n = walkways.nodes.length;
+  const xs = new Float32Array(n);
+  const ns = new Float32Array(n);
+  const idOf = new Map<Waypoint, number>();
+  for (let i = 0; i < n; i++) {
+    const node = walkways.nodes[i];
+    xs[i] = node.e;
+    ns[i] = node.n;
+    idOf.set(node, i);
+  }
+  const aList: number[] = [];
+  const bList: number[] = [];
+  for (let i = 0; i < n; i++) {
+    for (const link of walkways.nodes[i].links) {
+      const j = idOf.get(link)!;
+      if (i < j) {
+        aList.push(i);
+        bList.push(j);
+      }
+    }
+  }
+  return { xs, ns, edgesA: new Uint32Array(aList), edgesB: new Uint32Array(bList) };
+}
+
 /** A shared graph for walking directions and nearby pedestrians. Split long
  * footpaths so the closest entry point isn't necessarily a faraway junction. */
 export class Walkways {
   readonly nodes: Waypoint[];
 
-  constructor(paths: Path[], private terrain: Terrain, private collider: FootprintCollider) {
+  constructor(paths: Path[], private terrain: TerrainSurface, private collider: FootprintCollider, baked?: BakedWalkways) {
+    if (baked) {
+      const n = baked.xs.length;
+      const nodes: Waypoint[] = new Array(n);
+      for (let i = 0; i < n; i++) nodes[i] = { e: baked.xs[i], n: baked.ns[i], links: [] };
+      const a = baked.edgesA, b = baked.edgesB;
+      for (let i = 0; i < a.length; i++) {
+        const u = nodes[a[i]], v = nodes[b[i]];
+        u.links.push(v);
+        v.links.push(u);
+      }
+      this.nodes = nodes;
+      return;
+    }
     const points = new Map<string, Waypoint>();
     function node(e: number, n: number): Waypoint {
       const key = e + "," + n;
@@ -60,6 +106,10 @@ export class Walkways {
       }
     }
     this.nodes = [...points.values()].filter(node => node.links.length);
+  }
+
+  static fromBaked(baked: BakedWalkways, terrain: TerrainSurface, collider: FootprintCollider): Walkways {
+    return new Walkways([], terrain, collider, baked);
   }
 
   private clear(e: number, n: number, x: number, y: number): boolean {

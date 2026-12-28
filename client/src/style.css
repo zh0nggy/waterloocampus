@@ -37,6 +37,18 @@ body.loading #hud { visibility: hidden; }
 #place { font-size: 17px; font-weight: 680; letter-spacing: -.025em; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 #coords { position: absolute; top: 90px; left: 22px; font-size: 12px; color: #fff; text-shadow: 0 1px 3px #000; }
 
+#zone {
+  position: absolute; left: 50%; top: max(env(safe-area-inset-top), 20px); transform: translateX(-50%);
+  padding: 8px 18px; font-size: 17px; font-weight: 700; border-bottom: 3px solid #ff0a6c;
+}
+.location:has(~ #zone:not([hidden])) { max-width: min(calc(50% - 95px), 410px); }
+/* Too narrow to fit beside the place name: go below it. */
+@media (max-width: 760px) {
+  .location:has(~ #zone:not([hidden])) { max-width: calc(100% - 142px); }
+  #zone { left: 20px; top: calc(max(env(safe-area-inset-top), 20px) + 70px); transform: none; padding: 5px 12px; font-size: 14px; }
+  #zone:not([hidden]) + #coords { top: 134px; }
+}
+
 #open-map { position: absolute; right: 20px; top: max(env(safe-area-inset-top), 20px); border-radius: 50%; }
 #minimap {
   display: block; width: 146px; height: 146px; border-radius: 50%; border: 4px solid var(--shade);
@@ -137,24 +149,59 @@ legend, .choices label { font-weight: 620; font-size: 13px; padding: 0; margin: 
 #overlay {
   --baseline: max(10dvh, calc(26px + env(safe-area-inset-bottom)));
   position: fixed; inset: 0; overflow: hidden; isolation: isolate;
-  background: #efa077; color: #fff3ce; text-align: center;
+  background: #ffe4b5; color: #fff3ce; text-align: center;
 }
 body:not(.loading) #overlay {
   visibility: hidden; opacity: 0; pointer-events: none;
   transition: opacity .55s ease, visibility 0s .55s;
 }
-.loading-scene, #overlay::after {
-  position: absolute; inset: 0; width: 100%; height: 100%; z-index: -1;
+/* The transparent prints are rendered from the same meshes as the walkable campus. */
+.posters, .posters figure, #overlay::after { position: absolute; inset: 0; margin: 0; }
+.posters { z-index: -1; }
+.posters figure::after {
+  content: ""; position: absolute; inset: 0;
+  background: linear-gradient(transparent 69%, #14132880 87%, #14132852);
 }
-.loading-scene {
-  z-index: -2; object-fit: cover; object-position: 51% 46%;
+.posters figure {
+  --height: 100dvh;
+  isolation: isolate;
+  background: linear-gradient(var(--sky), var(--horizon) 72%);
 }
+.posters .library { --sky: #ffefd2; --horizon: #ffd296; --sun: #f04c32; }
+.posters .engineering { --sky: #ef5843; --horizon: #ffa565; --east: 29%; }
+.posters .uwp { --sky: #62b3ac; --horizon: #acdbc0; --sun: #ffedb9; --east: 49%; }
+.posters .math { --sky: #ffabc5; --horizon: #ffcb96; --east: 30%; }
+.posters .quantum { --sky: #a398ee; --horizon: #ffcad7; --sun: #ffedb7; --east: 71%; }
+.posters .park { --sky: #ffcb54; --horizon: #ffef99; --sun: #fff9d8; --east: 59%; }
+.posters .park::after, .posters .math::after {
+  background: linear-gradient(transparent 66%, #14132891 84%, #141328e0);
+}
+.posters figure::before {
+  content: ""; position: absolute; left: var(--east, 68%); bottom: calc(.32 * var(--height));
+  width: calc(.39 * var(--height)); aspect-ratio: 1; margin-left: calc(-.195 * var(--height));
+  border-radius: 50%; background: var(--sun, #fff0cc);
+}
+.posters img, .posters .facade {
+  position: absolute; bottom: 0; left: var(--focus, 50%); transform: translateX(calc(-1 * var(--focus, 50%)));
+  width: max(100%, calc(2.4 * var(--height))); height: var(--height);
+}
+.posters figcaption {
+  position: absolute; z-index: 1; bottom: max(26px, env(safe-area-inset-bottom)); left: max(3vw, env(safe-area-inset-left));
+  display: flex; align-items: center; gap: 12px; font: italic clamp(15px, 1.25vw, 22px) Georgia, serif;
+}
+.posters figcaption::before { content: ""; width: 2.4em; height: 1px; background: currentColor; }
+.flock {
+  position: absolute; left: 56%; top: 34%; width: min(24vw, 41vh); height: auto;
+  fill: #291e31; stroke: none; overflow: visible;
+}
+.wing.far { transform: skewX(-56deg) scaleY(.7); }
 #overlay::after {
-  content: ""; background: linear-gradient(transparent 58%, #170e25ab 90%, #110b1ede);
+  content: ""; background: url("/loading/paper.svg"); mix-blend-mode: soft-light;
+  opacity: .35; pointer-events: none;
 }
 #overlay h1 {
-  position: absolute; left: 50%; top: 22%; transform: translate(-50%, -50%);
-  color: #2e2037; margin: 0; font: 600 min(11vw, 17vh)/1 Fraunces, Georgia, serif;
+  position: absolute; left: 50%; top: 18%; transform: translate(-50%, -50%);
+  color: #231c2d; margin: 0; font: 600 min(11vw, 17vh)/1 Fraunces, Georgia, serif;
   letter-spacing: -.045em; padding-right: .045em;
 }
 #overlay h1 span {
@@ -202,20 +249,52 @@ body:not(.loading) #overlay {
   #start-page span:first-child { display: none; }
   #start-page span + span { display: inline; }
 }
+@media (max-aspect-ratio: 4/3) {
+  .posters .library { --focus: 37%; --east: 74%; }
+  .posters .engineering { --focus: 58%; --east: 25%; }
+  .posters .uwp { --focus: 28%; --east: 78%; }
+  .posters .math { --focus: 55%; --east: 24%; }
+  .posters .quantum { --focus: 42%; --east: 77%; }
+  .posters .park { --focus: 42%; --east: 73%; }
+}
 @media (max-aspect-ratio: 1/1) {
-  #overlay h1 { font-size: 17vw; }
+  #overlay h1 { font-size: min(19vw, 15vh); top: 20%; }
+  .posters figure { --height: 74dvh; }
+  .posters .quantum::before { bottom: 33%; }
+  .posters figure::after { background: linear-gradient(transparent 67%, #141328ac 84%, #14132875); }
+  .posters figcaption { bottom: max(4.8%, 25px); left: 50%; transform: translateX(-50%); white-space: nowrap; font-size: 14px; }
+  .posters figcaption::before { display: none; }
+  .flock { width: 43vw; left: 47%; top: 39%; }
+  .loading-info, #overlay #start-page { --baseline: max(13dvh, calc(52px + env(safe-area-inset-bottom))); }
+}
+@media (max-height: 510px) and (max-width: 740px) and (orientation: landscape) {
+  .posters figcaption { display: none; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .loading-scene { animation: dawn 35s ease-in-out infinite alternate; }
+  /* Animate the chosen print once, then hold it until the player starts. */
+  .posters figure::before { animation: sunrise 6.5s ease-out both; }
+  .flock { animation: fly 7s linear forwards; }
+  .wing { animation: flap .56s ease-in-out var(--beat, 0s) 14 alternate; }
+  #overlay h1 span { animation: imprint 1s ease-out; }
   /* Compositor animations keep moving while the scene builder occupies the main thread. */
   #loading-fill, .loading-rider { will-change: transform; }
   .loading-rider span::after { animation: ride 1s steps(16) infinite; }
-  #start-page span { animation: start-prompt 3.2s ease-in-out infinite; }
-  body:not(.loading) :is(.loading-scene, .loading-rider span::after, #start-page span) { animation-play-state: paused; }
+  #start-page span { animation: start-prompt 3.2s ease-in-out; }
+  body:not(.loading) #overlay *, body:not(.loading) #overlay *::before,
+  body:not(.loading) #overlay *::after { animation-play-state: paused; }
 }
-@keyframes dawn { to { transform: scale(1.06); } }
+@keyframes sunrise {
+  from { transform: translateY(29%); }
+  to { transform: translateY(3%); }
+}
+@keyframes fly {
+  from { transform: translate(-58%, 23%); }
+  to { transform: translate(50vw, -120%); }
+}
+@keyframes flap { from { scale: 1 .92; } to { scale: 1 -.86; } }
+@keyframes imprint { from { opacity: 0; letter-spacing: .8em; } }
 @keyframes ride { to { transform: translateX(-100%); } }
-@keyframes start-prompt { 50% { opacity: .68; } }
+@keyframes start-prompt { 50% { opacity: .84; } }
 @media (prefers-reduced-motion: reduce) {
   body:not(.loading) #overlay { transition: none; }
 }

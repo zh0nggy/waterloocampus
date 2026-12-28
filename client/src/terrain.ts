@@ -167,21 +167,29 @@ function centralSlope(before: number, h: number, after: number, step: number, cr
   return a * b <= 0 ? 0 : Math.abs(a) < Math.abs(b) ? a : b;
 }
 
+const PHILLIP_GRADE_ENTRIES: { ring: Vec2[]; box: PolyBox; pad: number; pad2: number }[] = [
+  { ring: A05_POLY, box: A05_BOX, pad: 12, pad2: 144 },
+  { ring: A06_POLY, box: A06_BOX, pad: 12, pad2: 144 },
+  { ring: A04_POLY, box: A04_BOX, pad: 12, pad2: 144 },
+  { ring: A07_POLY, box: A07_BOX, pad: 12, pad2: 144 },
+  { ring: A08_POLY, box: A08_BOX, pad: 12, pad2: 144 },
+  { ring: A09_POLY, box: A09_BOX, pad: 12, pad2: 144 },
+  { ring: A10_POLY, box: A10_BOX, pad: 12, pad2: 144 },
+  { ring: A11_RING, box: A11_BOX, pad: 12, pad2: 144 },
+  { ring: A12_RING, box: A12_BOX, pad: 12, pad2: 144 },
+  { ring: A14_RING, box: A14_BOX, pad: 12, pad2: 144 },
+  { ring: A15_RING, box: A15_BOX, pad: 12, pad2: 144 },
+  ...A13_BOXES.map(({ ring, box }) => ({ ring, box, pad: 12, pad2: 144 })),
+  ...A16_BOXES.map(({ ring, box }) => ({ ring, box, pad: 12, pad2: 144 })),
+  ...SEAM_BOXES.map(({ ring, box }) => ({ ring, box, pad: 0, pad2: 0 })),
+];
+
 function inPhillipGrade(e: number, n: number): boolean {
-  return withinRingBox(e, n, A05_POLY, A05_BOX, 12, 144) ||
-    withinRingBox(e, n, A06_POLY, A06_BOX, 12, 144) ||
-    withinRingBox(e, n, A04_POLY, A04_BOX, 12, 144) ||
-    withinRingBox(e, n, A07_POLY, A07_BOX, 12, 144) ||
-    withinRingBox(e, n, A08_POLY, A08_BOX, 12, 144) ||
-    withinRingBox(e, n, A09_POLY, A09_BOX, 12, 144) ||
-    withinRingBox(e, n, A10_POLY, A10_BOX, 12, 144) ||
-    withinRingBox(e, n, A11_RING, A11_BOX, 12, 144) ||
-    withinRingBox(e, n, A12_RING, A12_BOX, 12, 144) ||
-    withinRingBox(e, n, A14_RING, A14_BOX, 12, 144) ||
-    withinRingBox(e, n, A15_RING, A15_BOX, 12, 144) ||
-    A13_BOXES.some(({ ring, box }) => withinRingBox(e, n, ring, box, 12, 144)) ||
-    A16_BOXES.some(({ ring, box }) => withinRingBox(e, n, ring, box, 12, 144)) ||
-    SEAM_BOXES.some(({ ring, box }) => inRingBox(e, n, ring, box));
+  for (let i = 0; i < PHILLIP_GRADE_ENTRIES.length; i++) {
+    const z = PHILLIP_GRADE_ENTRIES[i];
+    if (z.pad > 0 ? withinRingBox(e, n, z.ring, z.box, z.pad, z.pad2) : inRingBox(e, n, z.ring, z.box)) return true;
+  }
+  return false;
 }
 
 function inDistrictGrade(e: number, n: number): boolean {
@@ -189,6 +197,16 @@ function inDistrictGrade(e: number, n: number): boolean {
     inRingBox(e, n, A02_POLY, A02_BOX) ||
     inRingBox(e, n, A03_POLY, A03_BOX) ||
     inPhillipGrade(e, n);
+}
+
+/** Export the exact district-grade polygons so the baked runtime evaluates `inDistrictGrade` without importing zone files. */
+export function districtGradePolys(): { ring: Vec2[]; pad: number }[] {
+  return [
+    { ring: A01_GUARD, pad: 0 },
+    { ring: A02_POLY, pad: 0 },
+    { ring: A03_POLY, pad: 0 },
+    ...PHILLIP_GRADE_ENTRIES.map(({ ring, pad }) => ({ ring, pad })),
+  ];
 }
 
 function distSqToRing(x: number, y: number, ring: Vec2[]): number {

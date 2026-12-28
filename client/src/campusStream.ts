@@ -1,195 +1,304 @@
 import * as THREE from "three";
-import type { WorldData } from "@wc/shared";
-import type { Obstacle } from "./collision";
-import type { MapBounds } from "./bounds";
+import type { Building } from "@wc/shared";
 import { campusPavingMaterial, CAMPUS_PAVING, type CampusSurface } from "./campusPaving";
-import { adjustParkingLotsForSidewalks, connectParkingLotsToRoads, PavementIndex } from "./pavement";
-import { Terrain, type GradedTerrain } from "./terrain";
-import { bindPaving, prepareSteps, type PavingData } from "./world";
+import type { FootprintCollider } from "./collision";
+import { RuntimeTerrain, type TileObstacle } from "./runtimeTerrain";
+import type { DecodedCampus, DecodedTile, WorkerRequest, WorkerResponse } from "./tileWorker";
 
-interface Campus {
-  revision: string;
-  world: WorldData;
-  bounds: MapBounds;
-  obstacles: Obstacle[];
-  grade: GradedTerrain;
-  paving: PavingData;
-  materials: { json: { name?: string }; maps: string[] }[];
-  textures: Record<string, Pick<THREE.Texture, "wrapS" | "wrapT" | "flipY" | "colorSpace" |
-    "minFilter" | "magFilter" | "anisotropy" | "rotation"> & { url: string; repeat: number[]; offset: number[] }>;
-  cells: number;
-  width: number;
-  height: number;
+declare global {
+  interface Window {
+    __campusPrefetch?: Map<string, Promise<ArrayBuffer | undefined>>;
+  }
 }
 
-interface Batch {
-  name: string;
-  material: number;
-  cast: boolean;
-  receive: boolean;
-  order: number;
-  attributes: Record<string, Float32Array>;
-  index?: Uint16Array | Uint32Array;
-  matrix?: Float32Array;
-  tint?: Float32Array;
+interface WorkerSlot {
+  worker: Worker;
+  inflight: number;
+  pending: Map<number, { resolve: (data: DecodedCampus | DecodedTile) => void; reject: (err: Error) => void }>;
 }
 
-const arrays = { Float32Array, Uint32Array, Int32Array, Uint16Array, Uint8Array };
+/** Small pool of dedicated module Web Workers for parallel fetch + gunzip + binary decode. */
+class DecodePool {
+  private slots: WorkerSlot[] = [];
+  private nextId = 1;
 
-interface Block {
-  $array: keyof typeof arrays;
-  offset: number;
-  length: number;
-}
-
-// Interleave the byte planes in one pass. Keeping this loop independent of
-// the array type avoids a polymorphic typed-array access for every byte.
-function unpack(buffer: ArrayBuffer, start: number, block: Block) {
-  const { $array, offset, length } = block;
-  const Type = arrays[$array];
-  const src = new Uint8Array(buffer, start + offset, length * Type.BYTES_PER_ELEMENT);
-  if ($array === "Uint8Array") return src.slice();
-  const dst = new Uint8Array(src.length);
-  if (Type.BYTES_PER_ELEMENT === 4) {
-    for (let i = 0; i < length; i++) {
-      dst[i * 4] = src[i];
-      dst[i * 4 + 1] = src[i + length];
-      dst[i * 4 + 2] = src[i + 2 * length];
-      dst[i * 4 + 3] = src[i + 3 * length];
-    }
-  } else {
-    for (let i = 0; i < length; i++) {
-      dst[i * 2] = src[i];
-      dst[i * 2 + 1] = src[i + length];
+  constructor(count: number) {
+    for (let i = 0; i < count; i++) {
+      const worker = new Worker(new URL("./tileWorker.ts", import.meta.url), { type: "module" });
+      const slot: WorkerSlot = { worker, inflight: 0, pending: new Map() };
+      worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
+        const res = event.data;
+        const job = slot.pending.get(res.id);
+        if (!job) return;
+        slot.pending.delete(res.id);
+        slot.inflight--;
+        if (res.ok) job.resolve(res.data);
+        else job.reject(new Error(res.error));
+      };
+      worker.onerror = (event) => {
+        const err = new Error(event.message || "Tile worker error");
+        for (const job of slot.pending.values()) job.reject(err);
+        slot.pending.clear();
+        slot.inflight = 0;
+      };
+      this.slots.push(slot);
     }
   }
-  return new Type(dst.buffer);
+
+  private pick(): WorkerSlot {
+    let best = this.slots[0];
+    for (let i = 1; i < this.slots.length; i++) {
+      if (this.slots[i].inflight < best.inflight) best = this.slots[i];
+    }
+    return best;
+  }
+
+  async request<T extends DecodedCampus | DecodedTile>(
+    kind: "campus" | "tile",
+    url: string,
+    revision: string,
+  ): Promise<T> {
+    // Reuse any early inline-prefetched response from index.html to eliminate network waterfall.
+    let gzBuffer: ArrayBuffer | undefined;
+    const prefetched = typeof window !== "undefined" ? window.__campusPrefetch?.get(url) : undefined;
+    if (prefetched) {
+      window.__campusPrefetch!.delete(url);
+      gzBuffer = await prefetched.catch(() => undefined);
+    }
+
+    const slot = this.pick();
+    const id = this.nextId++;
+    slot.inflight++;
+    return new Promise<T>((resolve, reject) => {
+      slot.pending.set(id, { resolve: resolve as (d: DecodedCampus | DecodedTile) => void, reject });
+      const msg: WorkerRequest = { id, kind, url, revision, gzBuffer };
+      if (gzBuffer) slot.worker.postMessage(msg, [gzBuffer]);
+      else slot.worker.postMessage(msg);
+    });
+  }
 }
 
-// See tools/bake-campus.mjs. Use an explicit gzip stream so a plain static file
-// host works without server-specific compression headers or a separate decoder.
-async function readArchive<T extends Campus | Batch[]>(url: string): Promise<T> {
-  const response = await fetch(url);
-  if (!response.ok || !response.body) throw new Error(`${url}: ${response.status}`);
-  const stream = response.body.pipeThrough(new DecompressionStream("gzip"));
-  const buffer = await new Response(stream).arrayBuffer();
-  const headerLength = new DataView(buffer).getUint32(0, true);
-  const header = new TextDecoder().decode(new Uint8Array(buffer, 4, headerLength));
-  // Only these records contain binary blocks. A JSON reviver would also
-  // visit every single point in the campus-wide road and building data.
-  const data: T = JSON.parse(header);
-  const restore = (record: object) => {
-    for (const [key, block] of Object.entries(record)) {
-      if (block?.$array) Reflect.set(record, key, unpack(buffer, 4 + headerLength, block));
-    }
-  };
-  if (Array.isArray(data)) {
-    for (const batch of data) {
-      restore(batch.attributes);
-      restore(batch);
-    }
-  } else restore(data.grade);
-  return data;
+let sharedPool: DecodePool | undefined;
+function getPool(): DecodePool {
+  if (!sharedPool) {
+    const cores = typeof navigator !== "undefined" ? (navigator.hardwareConcurrency || 4) : 4;
+    sharedPool = new DecodePool(Math.min(4, Math.max(2, cores - 1)));
+  }
+  return sharedPool;
 }
 
 export async function loadCampus(root: string, revision: string, anisotropy: number) {
-  const data = await readArchive<Campus>(root + "campus.bin");
-  if (data.revision !== revision) throw new Error("Campus revision mismatch");
-  const { world, grade, bounds, obstacles } = data;
-  const parking = connectParkingLotsToRoads(
-    adjustParkingLotsForSidewalks(world.parking ?? [], world.paths), world.paths,
-  );
-  const pavement = new PavementIndex(world.paths, parking);
-  const terrain = new Terrain(grade.meta, grade.cols, grade.rows, grade.heights);
-  terrain.restoreGrade(grade, pavement);
-  prepareSteps(terrain);
-  bindPaving(pavement, data.paving);
-  const stream = new CampusStream(root, data, terrain, anisotropy);
-  return { world, terrain, bounds, obstacles, stream };
+  const pool = getPool();
+  const data = await pool.request<DecodedCampus>("campus", root + "campus.bin", revision);
+  const terrain = new RuntimeTerrain({
+    ...data.grade,
+    tileCells: data.cells,
+    tileWidth: data.width,
+    tileHeight: data.height,
+    world: data.world,
+    buildingDatums: data.buildingDatums,
+  });
+  const stream = new CampusStream(root, revision, data, terrain, anisotropy, pool);
+  return {
+    world: data.world,
+    terrain,
+    bounds: data.bounds,
+    buildingDatums: data.buildingDatums,
+    bakedWalkways: data.walkways,
+    obstacles: [] as TileObstacle[],
+    stream,
+  };
 }
 
 interface Tile {
   id: number;
+  col: number;
+  row: number;
   x: number;
   z: number;
   halfWidth: number;
   halfDepth: number;
-  preview: THREE.Group;
+  buildings: { building: Building; datumY: number }[];
+  preview?: THREE.Group;
   detail?: THREE.Group;
+  obstacles?: TileObstacle[];
   loading?: Promise<void>;
   retryAt?: number;
 }
+
+const PREVIEW_SHOW_DIST = 1050; // matches sky fog far = 950 m + 100 m margin
+const DETAIL_UNLOAD_DIST = 380;
+const DETAIL_STREAM_SCORE = 220;
+const STARTUP_ALL_RADIUS = 20;
+const STARTUP_CONE_RADIUS = 75;
+const STARTUP_NOYAW_RADIUS = 55;
 
 export class CampusStream {
   readonly group = new THREE.Group();
   private tiles: Tile[] = [];
   private textures = new Map<string, Promise<THREE.Texture>>();
   private materials = new Map<number, Promise<THREE.Material>>();
+  private lawnMat = new THREE.MeshLambertMaterial({ color: 0x7fa35a });
+  private wallMat = new THREE.MeshLambertMaterial({ color: 0xb4a798, side: THREE.DoubleSide });
+  private collider?: FootprintCollider;
   private lastUpdate = -Infinity;
   private active = 0;
 
-  constructor(private root: string, private data: Campus, terrain: Terrain, private anisotropy: number) {
+  constructor(
+    private root: string,
+    private revision: string,
+    private data: DecodedCampus,
+    private terrain: RuntimeTerrain,
+    private anisotropy: number,
+    private pool: DecodePool,
+  ) {
     this.group.name = "campus-tiles";
-    this.makePreviews(terrain);
+    this.initTileGrid();
   }
 
-  // Distant tiles use the original coarse survey grid and building silhouettes.
-  // Swap the whole tile only after the detailed geometry and its maps are ready.
-  private makePreviews(terrain: Terrain) {
-    const { cells, width, height, grade, bounds, world } = this.data;
-    const { cols, rows, heights } = grade;
-    const east = (c: number) => bounds.minE + c * terrain.stepE;
-    const south = (r: number) => -bounds.minN - r * terrain.stepN;
-    const lawn = new THREE.MeshLambertMaterial({ color: 0x7fa35a });
-    const walls = new THREE.MeshLambertMaterial({ color: 0xb4a798, side: THREE.DoubleSide });
-    const shells: number[][] = Array.from({ length: width * height }, () => []);
-    for (const building of world.buildings) {
+  /** Attach collider so streamed tiles mount and unmount their obstacles dynamically. */
+  attachCollider(collider: FootprintCollider): void {
+    this.collider = collider;
+    for (const tile of this.tiles) {
+      if (tile.obstacles && tile.obstacles.length > 0) {
+        collider.mountTileObstacles(tile.id, tile.obstacles);
+      }
+    }
+  }
+
+  private initTileGrid(): void {
+    const { cells, width, height, grade, bounds, world, buildingDatums } = this.data;
+    const { cols, rows } = grade;
+    const stepE = this.terrain.stepE, stepN = this.terrain.stepN;
+    const east = (c: number) => bounds.minE + c * stepE;
+    const south = (r: number) => -bounds.minN - r * stepN;
+
+    for (let row = 0; row < height; row++) {
+      for (let col = 0; col < width; col++) {
+        const id = row * width + col;
+        const c0 = col * cells, r0 = row * cells;
+        const c1 = Math.min(cols - 1, c0 + cells), r1 = Math.min(rows - 1, r0 + cells);
+        this.tiles.push({
+          id,
+          col,
+          row,
+          x: (east(c0) + east(c1)) / 2,
+          z: (south(r0) + south(r1)) / 2,
+          halfWidth: (east(c1) - east(c0)) / 2,
+          halfDepth: (south(r0) - south(r1)) / 2,
+          buildings: [],
+        });
+      }
+    }
+
+    for (let bi = 0; bi < world.buildings.length; bi++) {
+      const building = world.buildings[bi];
       const ring = building.footprint;
       if (ring.length < 3) continue;
-      const x = ring.reduce((s, p) => s + p[0], 0) / ring.length;
-      const n = ring.reduce((s, p) => s + p[1], 0) / ring.length;
-      const col = THREE.MathUtils.clamp(Math.floor((x - bounds.minE) / (terrain.stepE * cells)), 0, width - 1);
-      const row = THREE.MathUtils.clamp(Math.floor((n - bounds.minN) / (terrain.stepN * cells)), 0, height - 1);
-      const pos = shells[row * width + col];
-      const base = terrain.buildingStats(building).datumY;
-      const top = base + building.height, bottom = base + (building.minHeight || -5);
-      for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-        const [a, b] = ring[j], [c, d] = ring[i];
-        pos.push(a, bottom, -b, c, bottom, -d, c, top, -d, a, bottom, -b, c, top, -d, a, top, -b);
-      }
-      const points = ring.map(([e, n]) => new THREE.Vector2(e, n));
-      for (const face of THREE.ShapeUtils.triangulateShape(points, [])) {
-        for (const i of face) pos.push(points[i].x, top, -points[i].y);
-      }
-    }
-    for (let row = 0; row < height; row++) for (let col = 0; col < width; col++) {
-      const id = row * width + col;
-      const c0 = col * cells, r0 = row * cells;
-      const c1 = Math.min(cols - 1, c0 + cells), r1 = Math.min(rows - 1, r0 + cells);
-      const preview = new THREE.Group();
-      const plane = new THREE.PlaneGeometry(east(c1) - east(c0), south(r0) - south(r1), c1 - c0, r1 - r0);
-      const attr = plane.attributes.position;
-      let i = 0;
-      for (let r = r1; r >= r0; r--) for (let c = c0; c <= c1; c++) {
-        attr.setXYZ(i++, east(c), heights[r * cols + c], south(r));
-      }
-      plane.computeVertexNormals();
-      preview.add(new THREE.Mesh(plane, lawn));
-      if (shells[id].length) {
-        const geo = new THREE.BufferGeometry();
-        geo.setAttribute("position", new THREE.Float32BufferAttribute(shells[id], 3));
-        geo.computeVertexNormals();
-        preview.add(new THREE.Mesh(geo, walls));
-      }
-      this.group.add(preview);
-      this.tiles.push({
-        id, preview, x: (east(c0) + east(c1)) / 2, z: (south(r0) + south(r1)) / 2,
-        halfWidth: (east(c1) - east(c0)) / 2, halfDepth: (south(r0) - south(r1)) / 2,
-      });
+      let sx = 0, sn = 0;
+      for (let i = 0; i < ring.length; i++) { sx += ring[i][0]; sn += ring[i][1]; }
+      const cx = sx / ring.length, cn = sn / ring.length;
+      const col = THREE.MathUtils.clamp(Math.floor((cx - bounds.minE) / (stepE * cells)), 0, width - 1);
+      const row = THREE.MathUtils.clamp(Math.floor((cn - bounds.minN) / (stepN * cells)), 0, height - 1);
+      const datumY = bi < buildingDatums.length ? buildingDatums[bi] : this.terrain.heightAt(cx, cn);
+      this.tiles[row * width + col].buildings.push({ building, datumY });
     }
   }
 
-  private texture(key: string) {
+  /** Lazily build a lightweight stride-2 coarse preview for distant tiles within fog range. */
+  private ensurePreview(tile: Tile): THREE.Group {
+    if (tile.preview) return tile.preview;
+    const { cells, grade, bounds } = this.data;
+    const { cols, rows, heights } = grade;
+    const stepE = this.terrain.stepE, stepN = this.terrain.stepN;
+    const c0 = tile.col * cells, r0 = tile.row * cells;
+    const c1 = Math.min(cols - 1, c0 + cells), r1 = Math.min(rows - 1, r0 + cells);
+
+    // Stride-2 grid (6 m spacing) has 4x fewer triangles than 3 m and looks identical past 55 m.
+    const cs: number[] = [];
+    for (let c = c0; c < c1; c += 2) cs.push(c);
+    cs.push(c1);
+    const rs: number[] = [];
+    for (let r = r0; r < r1; r += 2) rs.push(r);
+    rs.push(r1);
+
+    const nx = cs.length, nz = rs.length;
+    const pos = new Float32Array(nx * nz * 3);
+    const norm = new Int8Array(nx * nz * 3);
+    const idx = new Uint16Array((nx - 1) * (nz - 1) * 6);
+
+    let vi = 0;
+    for (let j = 0; j < nz; j++) {
+      const r = rs[j];
+      const rPrev = r > 0 ? r - 1 : 0, rNext = r < rows - 1 ? r + 1 : rows - 1;
+      const invDN = 1 / Math.max(1e-4, (rNext - rPrev) * stepN);
+      const z = -bounds.minN - r * stepN;
+      for (let i = 0; i < nx; i++) {
+        const c = cs[i];
+        const cPrev = c > 0 ? c - 1 : 0, cNext = c < cols - 1 ? c + 1 : cols - 1;
+        const invDE = 1 / Math.max(1e-4, (cNext - cPrev) * stepE);
+        const y = heights[r * cols + c];
+        const dhde = (heights[r * cols + cNext] - heights[r * cols + cPrev]) * invDE;
+        const dhdn = (heights[rNext * cols + c] - heights[rPrev * cols + c]) * invDN;
+        const invL = 127 / Math.sqrt(dhde * dhde + dhdn * dhdn + 1);
+        pos[vi] = bounds.minE + c * stepE;
+        pos[vi + 1] = y;
+        pos[vi + 2] = z;
+        norm[vi] = Math.round(-dhde * invL);
+        norm[vi + 1] = Math.round(invL);
+        norm[vi + 2] = Math.round(dhdn * invL);
+        vi += 3;
+      }
+    }
+    let ptr = 0;
+    for (let j = 0; j < nz - 1; j++) {
+      for (let i = 0; i < nx - 1; i++) {
+        const sw = j * nx + i;
+        idx[ptr++] = sw; idx[ptr++] = sw + 1; idx[ptr++] = sw + nx + 1;
+        idx[ptr++] = sw; idx[ptr++] = sw + nx + 1; idx[ptr++] = sw + nx;
+      }
+    }
+    const groundGeo = new THREE.BufferGeometry();
+    groundGeo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    groundGeo.setAttribute("normal", new THREE.BufferAttribute(norm, 3, true));
+    groundGeo.setIndex(new THREE.BufferAttribute(idx, 1));
+    groundGeo.boundingSphere = new THREE.Sphere(
+      new THREE.Vector3(tile.x, 0, tile.z),
+      Math.hypot(tile.halfWidth, tile.halfDepth, 40),
+    );
+
+    const preview = new THREE.Group();
+    preview.add(new THREE.Mesh(groundGeo, this.lawnMat));
+
+    if (tile.buildings.length > 0) {
+      const shells: number[] = [];
+      for (const { building, datumY } of tile.buildings) {
+        const ring = building.footprint;
+        const top = datumY + building.height;
+        const bottom = datumY + (building.minHeight || -5);
+        for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+          const [a, b] = ring[j], [c, d] = ring[i];
+          shells.push(a, bottom, -b, c, bottom, -d, c, top, -d, a, bottom, -b, c, top, -d, a, top, -b);
+        }
+        const points = ring.map(([e, n]) => new THREE.Vector2(e, n));
+        for (const face of THREE.ShapeUtils.triangulateShape(points, [])) {
+          for (const k of face) shells.push(points[k].x, top, -points[k].y);
+        }
+      }
+      if (shells.length > 0) {
+        const wallGeo = new THREE.BufferGeometry();
+        wallGeo.setAttribute("position", new THREE.Float32BufferAttribute(shells, 3));
+        wallGeo.computeVertexNormals();
+        preview.add(new THREE.Mesh(wallGeo, this.wallMat));
+      }
+    }
+
+    tile.preview = preview;
+    this.group.add(preview);
+    return preview;
+  }
+
+  private texture(key: string): Promise<THREE.Texture> {
     let pending = this.textures.get(key);
     if (!pending) {
       const { url, repeat, offset, anisotropy, ...properties } = this.data.textures[key];
@@ -206,7 +315,7 @@ export class CampusStream {
     return pending;
   }
 
-  private material(id: number) {
+  private material(id: number): Promise<THREE.Material> {
     let pending = this.materials.get(id);
     if (!pending) {
       const { json, maps } = this.data.materials[id];
@@ -224,15 +333,16 @@ export class CampusStream {
     return pending;
   }
 
-  private async fetchTile(tile: Tile) {
-    const batches = await readArchive<Batch[]>(this.root + tile.id + ".bin");
-    const materials = await Promise.all(batches.map(batch => this.material(batch.material)));
+  private async fetchTile(tile: Tile): Promise<void> {
+    const decoded = await this.pool.request<DecodedTile>("tile", this.root + tile.id + ".bin", this.revision);
+    const materials = await Promise.all(decoded.batches.map(batch => this.material(batch.material)));
     const detail = new THREE.Group();
     detail.name = "tile-" + tile.id;
-    for (const [i, batch] of batches.entries()) {
+    for (let i = 0; i < decoded.batches.length; i++) {
+      const batch = decoded.batches[i];
       const geo = new THREE.BufferGeometry();
-      for (const [name, array] of Object.entries(batch.attributes)) {
-        geo.setAttribute(name, new THREE.BufferAttribute(array, name === "uv" ? 2 : 3));
+      for (const [name, attr] of Object.entries(batch.attributes)) {
+        geo.setAttribute(name, new THREE.BufferAttribute(attr.array, attr.itemSize, attr.normalized));
       }
       if (batch.index) geo.setIndex(new THREE.BufferAttribute(batch.index, 1));
       let mesh: THREE.Mesh;
@@ -242,7 +352,10 @@ export class CampusStream {
         if (batch.tint) instances.instanceColor = new THREE.InstancedBufferAttribute(batch.tint, 3);
         mesh = instances;
       } else {
-        geo.boundingSphere = new THREE.Box3().setFromArray(batch.attributes.position).getBoundingSphere(new THREE.Sphere());
+        if (batch.sphere) {
+          const [cx, cy, cz, r] = batch.sphere;
+          geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(cx, cy, cz), r);
+        }
         mesh = new THREE.Mesh(geo, materials[i]);
       }
       mesh.name = batch.name;
@@ -251,12 +364,19 @@ export class CampusStream {
       mesh.renderOrder = batch.order;
       detail.add(mesh);
     }
+
+    // Mount nav, obstacles, and detail mesh atomically so a failed texture fetch never leaves stale nav mounted.
+    this.terrain.mountTile(tile.id, decoded.nav);
+    tile.obstacles = decoded.nav.obstacles;
+    if (this.collider && tile.obstacles && tile.obstacles.length > 0) {
+      this.collider.mountTileObstacles(tile.id, tile.obstacles);
+    }
     this.group.add(detail);
     tile.detail = detail;
-    tile.preview.visible = false;
+    if (tile.preview) tile.preview.visible = false;
   }
 
-  private load(tile: Tile) {
+  private load(tile: Tile): Promise<void> {
     if (tile.detail) return Promise.resolve();
     if (!tile.loading) {
       this.active++;
@@ -268,42 +388,99 @@ export class CampusStream {
     return tile.loading;
   }
 
-  private distance(tile: Tile, x: number, z: number) {
-    return Math.hypot(Math.max(0, Math.abs(tile.x - x) - tile.halfWidth),
-      Math.max(0, Math.abs(tile.z - z) - tile.halfDepth));
+  private distance(tile: Tile, x: number, z: number): number {
+    return Math.hypot(
+      Math.max(0, Math.abs(tile.x - x) - tile.halfWidth),
+      Math.max(0, Math.abs(tile.z - z) - tile.halfDepth),
+    );
   }
 
-  async prepare(x: number, north: number) {
-    const nearby = this.tiles.filter(t => this.distance(t, x, -north) <= 100);
-    await Promise.all(nearby.map(tile => this.load(tile)));
+  private inForwardCone(tile: Tile, x: number, z: number, yaw: number): boolean {
+    const aheadX = -Math.sin(yaw), aheadZ = -Math.cos(yaw);
+    // Test the closest point on the tile to the ray cone (center + 4 corners).
+    for (const sx of [-1, 0, 1]) {
+      for (const sz of [-1, 0, 1]) {
+        const dx = tile.x + sx * tile.halfWidth - x;
+        const dz = tile.z + sz * tile.halfDepth - z;
+        const len = Math.hypot(dx, dz);
+        if (len < 1e-3 || (dx * aheadX + dz * aheadZ) / len >= 0.5) return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Stage 1 blocking prepare: loads full detail within 55 m all-around plus out to 120 m
+   * in the initial camera view cone (or 90 m all-around when yaw is unknown), and ensures
+   * coarse distant previews exist for tiles inside fog range.
+   */
+  async prepare(x: number, north: number, yaw?: number): Promise<void> {
+    const z = -north;
+    const nearby: Tile[] = [];
+    const nearbySet = new Set<number>();
+    for (const tile of this.tiles) {
+      const d = this.distance(tile, x, z);
+      const want = yaw !== undefined
+        ? (d <= STARTUP_ALL_RADIUS || (d <= STARTUP_CONE_RADIUS && this.inForwardCone(tile, x, z, yaw)))
+        : d <= STARTUP_NOYAW_RADIUS;
+      if (want) {
+        nearby.push(tile);
+        nearbySet.add(tile.id);
+      }
+    }
+    // Kick off worker downloads & decoding immediately in parallel while building coarse distant previews.
+    const loading = Promise.all(nearby.map(tile => this.load(tile)));
+    for (const tile of this.tiles) {
+      if (nearbySet.has(tile.id) || tile.detail) continue;
+      if (this.distance(tile, x, z) <= PREVIEW_SHOW_DIST) {
+        this.ensurePreview(tile).visible = true;
+      }
+    }
+    await loading;
     this.lastUpdate = -Infinity;
   }
 
-  update(x: number, north: number, yaw: number) {
+  /** Stage 2 background stream: silently loads the surrounding 220 m neighborhood after frame 0. */
+  prefetchAround(x: number, north: number, yaw: number): void {
+    this.lastUpdate = -Infinity;
+    this.update(x, north, yaw);
+  }
+
+  update(x: number, north: number, yaw: number): void {
     const now = performance.now();
     if (now - this.lastUpdate < 150) return;
     this.lastUpdate = now;
+    const z = -north;
     const aheadX = -Math.sin(yaw), aheadZ = -Math.cos(yaw);
     const queue: { tile: Tile; score: number }[] = [];
     for (const tile of this.tiles) {
-      const d = this.distance(tile, x, -north);
-      if (tile.detail && d > 390) {
+      const d = this.distance(tile, x, z);
+      if (tile.detail && d > DETAIL_UNLOAD_DIST) {
         this.group.remove(tile.detail);
         for (const mesh of tile.detail.children as THREE.Mesh[]) {
           mesh.geometry.dispose();
           if (mesh instanceof THREE.InstancedMesh) mesh.dispose();
         }
         tile.detail = undefined;
-        tile.preview.visible = true;
+        tile.obstacles = undefined;
+        this.terrain.unmountTile(tile.id);
+        this.collider?.unmountTileObstacles(tile.id);
+        if (d <= PREVIEW_SHOW_DIST) this.ensurePreview(tile).visible = true;
+      } else if (!tile.detail) {
+        if (d <= PREVIEW_SHOW_DIST) {
+          this.ensurePreview(tile).visible = true;
+        } else if (tile.preview) {
+          tile.preview.visible = false;
+        }
       }
       if (tile.detail || tile.loading || now < (tile.retryAt ?? 0)) continue;
-      const ahead = (tile.x - x) * aheadX + (tile.z + north) * aheadZ;
-      const score = d - Math.max(0, ahead) * 0.3;
-      if (score < 210) queue.push({ tile, score });
+      const ahead = (tile.x - x) * aheadX + (tile.z - z) * aheadZ;
+      const score = d - Math.max(0, ahead) * 0.35;
+      if (score < DETAIL_STREAM_SCORE) queue.push({ tile, score });
     }
     queue.sort((a, b) => a.score - b.score);
     for (const { tile } of queue) {
-      if (this.active >= 2) break;
+      if (this.active >= 4) break;
       this.load(tile).catch(error => {
         tile.retryAt = performance.now() + 10_000;
         console.warn("Will retry campus tile", tile.id, error);
@@ -311,4 +488,3 @@ export class CampusStream {
     }
   }
 }
-

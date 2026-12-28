@@ -19,6 +19,7 @@ tools/    Python data pipeline (OpenStreetMap -> client/public/data/world.json)
 npm install
 npm run build        # bake the campus for fast startup and build client/dist
 npm run dev          # client at http://localhost:5173
+npm run dev:test     # same campus with verification areas marked, at http://localhost:5175
 npm run dev:server   # game server at ws://localhost:8787
 npm run data         # re-fetch campus data from OpenStreetMap (needs Python + requests)
 ```

@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import type { Building, ParkingLot, Path, Railway, Vec2, WaterBody, Waterway, WorldData } from "@wc/shared";
-import type { Terrain } from "./terrain";
+import type { TerrainSurface } from "./runtimeTerrain";
 
 /** Axis-aligned playable campus map boundary in local metres `(east, north)`. */
 export interface MapBounds {
@@ -21,7 +21,7 @@ const SOUTH_BUILDING_N = -836.05;
  * clamped inside the LiDAR terrain coverage so every square metre inside the border has
  * real elevation data and nothing past the border needs to be built or rendered.
  */
-export function computeMapBounds(world: WorldData, terrain: Terrain): MapBounds {
+export function computeMapBounds(world: WorldData, terrain: TerrainSurface): MapBounds {
   let minE = Infinity, maxE = -Infinity, minN = Infinity, maxN = -Infinity;
   for (const b of world.buildings) {
     // The homes added along Columbia stand at the edge of the map and do not move it.
@@ -338,7 +338,7 @@ export interface BoundaryBarrier {
  * Invisible (`visible = false`, zero GPU cost) during normal exploration; fades in smoothly
  * when the player walks within 14 m of the invisible wall so the map edge feels intentional.
  */
-export function createBoundaryBarrier(bounds: MapBounds, terrain: Terrain): BoundaryBarrier {
+export function createBoundaryBarrier(bounds: MapBounds, terrain: TerrainSurface): BoundaryBarrier {
   const group = new THREE.Group();
   group.name = "campus-boundary-barrier";
 

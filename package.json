@@ -4,6 +4,7 @@
   "workspaces": ["client", "server", "shared"],
   "scripts": {
     "dev": "npm run dev -w client",
+    "dev:test": "npm run dev -w client -- --mode test",
     "dev:server": "npm run dev -w server",
     "build": "npm run build -w client",
     "models": "node tools/model-library/build.mjs",
