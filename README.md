@@ -108,10 +108,6 @@ The sign uses Three.js's bundled Helvetiker Bold font, with the Magenta notice e
 
 The playable campus (`363.1 ha`, `744` buildings, `177` parking lots) is separated into **28 UWP-sized verification areas** (`100%` coverage, zero gaps, median `12.9 ha` vs. UWP's `11.0 ha` road-bounded footprint) for one-by-one verification against Google Maps and Street View.
 
-The [step-by-step Hanzpo verification guide](docs/hanzpo-verification.md) starts with a basic Street View model, then checks every facade and road against waterloo.hanzpo.com. It includes roads on the boundary and up to 8 m outside it, with repeat reviews after repairs.
-
-Run `npm run export:area -- A05 --out <new-directory>` to export an area's built geometry as a GLB with its survey ledger, cameras and grade profiles. The [Blender inspection guide](docs/campus-area-inspection.md) covers rendering elevations, measuring geometry through MCP and replaying before and after views.
-
 ![University of Waterloo Campus — 28 UWP-Sized Verification Areas](docs/campus_verification_areas.png)
 
 ### East of Railway — UWP, Plaza, Engineering & East Campus (`A01–A04`)
