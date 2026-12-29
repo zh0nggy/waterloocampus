@@ -80,6 +80,8 @@ export class Mass {
 
 /** Openings drawn past the end of a wall whose length is known, for the scene check. */
 export const WALL_OVERRUNS: Vec2[] = [];
+/** Every door and overhead door that is drawn, with the way out of it, for the scene check. */
+export const OPENINGS: { kind: "door" | "shutter"; at: Vec2; out: Vec2; half: number; y: number }[] = [];
 
 export class Wall {
   /** Length where the builder gives it. Openings must end within it. */
@@ -137,7 +139,13 @@ export class Wall {
   repeat(starts: number[], width: number, y0: number, y1: number, options?: Glazing): void {
     for (const t of starts) this.glaze(t, t + width, y0, y1, options);
   }
+  /** Remember an opening for the scene check. */
+  private listed(kind: "door" | "shutter", t0: number, t1: number, y: number): void {
+    const at = this.at((t0 + t1) / 2), [e, n] = this.at((t0 + t1) / 2, 1);
+    OPENINGS.push({ kind, at, out: [e - at[0], n - at[1]], half: (t1 - t0) / 2, y: this.m.floor + y });
+  }
   door(t0: number, t1: number, y: number, h: number, col: THREE.Color, { glass = 0, double = false, frame = DARK, out = 0 } = {}): void {
+    this.listed("door", t0, t1, y);
     const { b } = this.m, leaves = double ? [[t0, (t0 + t1) / 2], [(t0 + t1) / 2, t1]] : [[t0, t1]];
     this.rect(b.trim, t0 - 0.08, t1 + 0.08, y, y + h + 0.08, frame, out + 0.04);
     for (const [a, c] of leaves) {
@@ -148,6 +156,7 @@ export class Wall {
   }
   /** An overhead door in level sections, with optional rows of lights. */
   shutter(t0: number, t1: number, y0: number, y1: number, col: THREE.Color, sections = 6, lights: number[] = [], out = 0): void {
+    this.listed("shutter", t0, t1, y0);
     const { b } = this.m, h = (y1 - y0) / sections, line = col.clone().multiplyScalar(0.72);
     this.rect(b.trim, t0 - 0.09, t1 + 0.09, y0, y1 + 0.09, DARK, out + 0.03);
     this.rect(b.trim, t0, t1, y0, y1, col, out + 0.06);

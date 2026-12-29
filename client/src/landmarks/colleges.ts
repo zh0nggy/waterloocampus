@@ -1,7 +1,11 @@
+import { site } from "../a05Site";
+import { DOCK, dockAt } from "../a13Site";
 import * as THREE from "three";
 import type { Building, ParkingLot, Vec2, WorldData } from "@wc/shared";
 import type { PavementIndex } from "../pavement";
 import { Terrain } from "../terrain";
+import type { Obstacle } from "../collision";
+import { BRIDGE_THICKNESS } from "./footbridge";
 import { COLLEGES_SAT_TREES } from "./collegesTrees";
 import {
   addDrapedCap,
@@ -1058,33 +1062,27 @@ function buildMinotaHagey(b: Building, buckets: EastBuckets, terrain: Terrain): 
   const darkTrim = new THREE.Color(0x3a3b3e);
   const glassCol = new THREE.Color(0x6c8896);
   const roofCol = new THREE.Color(0x6e7175);
-  const concreteCol = new THREE.Color(0xc5c0b6);
-
+  // The loading dock with its terrace in front of the south-east wall is built with the grounds of A13
   buildCustomMass(ring, baseY, minY - 2.4, roofY, buckets.brick, earthyBrick, roofCol, darkTrim, buckets, (a, b2, _nx, _ny, len) => {
     if (len < 2.2) return;
     const locY = Math.max(terrain.heightAt(a[0], a[1]), terrain.heightAt(b2[0], b2[1])) + 0.08;
     const availH = roofY - locY;
     const fCount = Math.max(1, Math.min(3, Math.floor(availH / 3.1)));
     // Signature 1969 UW horizontal clerestory ribbon windows tucked directly below floor/roof slabs
-    addEdgeWindows(buckets, a, b2, locY, fCount, availH / fCount, "clerestory", glassCol, darkTrim, undefined, 0, 3.2);
+    // The lowest row stops at the dock's terrace, so no window stands behind it
+    const along = (s: number): [number, number] => { const [e, n] = site(...dockAt(s, 0)), u = (b2[0] - a[0]) / len, v = (b2[1] - a[1]) / len; return [(e - a[0]) * u + (n - a[1]) * v, Math.abs((e - a[0]) * v - (n - a[1]) * u)]; };
+    const [p, q] = [along(DOCK.from), along(DOCK.to)], from = Math.max(0, Math.min(p[0], q[0])), to = Math.min(len, Math.max(p[0], q[0])), docked = p[1] < 0.6 && q[1] < 0.6 && to - from > 2;
+    addEdgeWindows(buckets, a, b2, locY, fCount, availH / fCount, "clerestory", glassCol, darkTrim, undefined, docked ? 1 : 0, 3.2);
+    if (docked) {
+      const spot = (s: number): Vec2 => [a[0] + (b2[0] - a[0]) * s / len, a[1] + (b2[1] - a[1]) * s / len];
+      for (const [s0, s1] of [[0, from], [to, len]]) addEdgeWindows(buckets, spot(s0), spot(s1), locY, 1, availH / fCount, "clerestory", glassCol, darkTrim, undefined, 0, 3.2);
+    }
     // Narrow vertical recessed dark-framed corner window slots on short bay walls (zizdqaP6prWpZUPaPEN3FA)
     if (len >= 2.2 && len <= 4.8) {
       addWallBand(buckets.trim, a, b2, 0.25, 0.75, locY + 0.2, roofY - 0.35, 0.04, darkTrim);
       addWallBand(buckets.glass, a, b2, 0.30, 0.70, locY + 0.35, roofY - 0.5, 0.075, glassCol, 1.4, 2.6);
     }
   }, 0.36);
-
-  // SE concrete retaining-wall terrace & dark metal handrail facing drive/lot (zizdqaP6prWpZUPaPEN3FA 2019-07)
-  const terE = 49.5, terN = -534.5;
-  const terY = terrain.heightAt(terE, terN);
-  const terRing = orientedRectRing(terE, terN, 9.0, 5.5, 0.68);
-  addRingWalls(buckets.panel, terRing, terY - 1.5, terY + 1.85, concreteCol, 4, 2);
-  addFlatCap(buckets.panel, terRing, terY + 1.85, concreteCol);
-  for (let i = 0; i < terRing.length; i++) {
-    const a = terRing[i], b2 = terRing[(i + 1) % terRing.length];
-    addSlopedBeam(buckets.trim, a[0], terY + 2.85, a[1], b2[0], terY + 2.85, b2[1], 0.08, 0.08, darkTrim);
-    buckets.trim.box(a[0], terY + 2.35, -a[1], 0.08, 1.0, 0.08, 0, darkTrim);
-  }
 }
 
 /**
@@ -1148,14 +1146,18 @@ function buildHealthServices(b: Building, buckets: EastBuckets, terrain: Terrain
 function buildLaurelGazebo(b: Building, buckets: EastBuckets, terrain: Terrain): void {
   const ring = ensureCCW(b.footprint);
   const [ce, cn] = ringCentroid(ring);
-  const baseY = terrain.heightAt(ce, cn);
+
   const whiteCol = new THREE.Color(0xeceae4);
   const screenCol = new THREE.Color(0x586872);
   const roofCol = new THREE.Color(0x635b54);
 
   const gzRing = orientedRectRing(ce, cn, 5.4, 5.4, 0.15);
+  // It stands at the top of the creek bank, on a concrete base that reaches down to the lowest ground round it
+  const { minY, maxY } = ringTerrainRange(offsetRing(gzRing, 0.4), terrain), baseY = maxY - 0.05;
+  addRingWalls(buckets.panel, offsetRing(gzRing, 0.12), minY - 0.6, baseY + 0.12, new THREE.Color(0xb3ada1), 3, 2);
+  addFlatCap(buckets.panel, offsetRing(gzRing, 0.12), baseY + 0.12, new THREE.Color(0xb3ada1));
   // Lower white solid knee wall + screened glass upper band + corner white posts + pitched hip roof
-  addRingWalls(buckets.panel, gzRing, baseY - 0.8, baseY + 0.95, whiteCol, 3, 2);
+  addRingWalls(buckets.panel, gzRing, baseY, baseY + 0.95, whiteCol, 3, 2);
   addRingWalls(buckets.glass, offsetRing(gzRing, -0.06), baseY + 0.95, baseY + 2.75, screenCol, 2, 2);
   for (const [pe, pn] of gzRing) {
     buckets.panel.box(pe, baseY + 1.85, -pn, 0.22, 1.85, 0.22, 0.15, whiteCol);
@@ -1170,7 +1172,8 @@ function buildLaurelGazebo(b: Building, buckets: EastBuckets, terrain: Terrain):
  * interlocking grey brick-paver deck, concrete abutments, outward-splayed galvanized steel stanchions,
  * 5 horizontal stainless rails (solid 3D beams), and heavy angled cedar timber cap rails.
  */
-function buildLaurelCreekBridges(buckets: EastBuckets, terrain: Terrain): void {
+function buildLaurelCreekBridges(buckets: EastBuckets, terrain: Terrain): Obstacle[] {
+  const rails: Obstacle[] = [];
   const paverCol = new THREE.Color(0xbab7b0);
   const concreteCol = new THREE.Color(0xc8c5bd);
   const steelCol = new THREE.Color(0xa6aeb6);
@@ -1187,8 +1190,9 @@ function buildLaurelCreekBridges(buckets: EastBuckets, terrain: Terrain): void {
     const halfW = br.width * 0.5;
 
     // Anchor deck cleanly to bank terrain at both ends and arch cleanly above creek & terrain
-    const yA = terrain.heightAt(e0 - ux * 0.8, n0 - un * 0.8) + 0.14;
-    const yB = terrain.heightAt(e1 + ux * 0.8, n1 + un * 0.8) + 0.14;
+    // The path in front of each end lies at this level, so the two meet flush
+    const yA = terrain.heightAt(e0, n0) + terrain.parkingLift;
+    const yB = terrain.heightAt(e1, n1) + terrain.parkingLift;
     let maxMidTerr = -Infinity;
     for (let s = 1; s < 8; s++) {
       const t = s / 8;
@@ -1210,14 +1214,19 @@ function buildLaurelCreekBridges(buckets: EastBuckets, terrain: Terrain): void {
       const brp: [number, number, number] = [be + px * halfW, by, -(bn + pn * halfW)];
       const blp: [number, number, number] = [be - px * halfW, by, -(bn - pn * halfW)];
       buckets.panel.quad(al, blp, brp, ar, paverCol, (span / segs) / 1.4, br.width / 1.4);
-      const alB: [number, number, number] = [al[0], ay - 0.30, al[2]];
-      const arB: [number, number, number] = [ar[0], ay - 0.30, ar[2]];
-      const brB: [number, number, number] = [brp[0], by - 0.30, brp[2]];
-      const blB: [number, number, number] = [blp[0], by - 0.30, blp[2]];
+      const alB: [number, number, number] = [al[0], ay - BRIDGE_THICKNESS, al[2]];
+      const arB: [number, number, number] = [ar[0], ay - BRIDGE_THICKNESS, ar[2]];
+      const brB: [number, number, number] = [brp[0], by - BRIDGE_THICKNESS, brp[2]];
+      const blB: [number, number, number] = [blp[0], by - BRIDGE_THICKNESS, blp[2]];
       buckets.trim.quad(alB, arB, brB, blB, concreteCol);
+      terrain.addDeck([ae, an], [be, bn], halfW, ay, by);
+      for (const side of [-1, 1]) {
+        const p0: Vec2 = [ae + px * side * (halfW - 0.05), an + pn * side * (halfW - 0.05)], p1: Vec2 = [be + px * side * (halfW - 0.05), bn + pn * side * (halfW - 0.05)], out: Vec2 = [px * side * 0.2, pn * side * 0.2];
+        rails.push({ footprint: ensureCCW([p0, p1, [p1[0] + out[0], p1[1] + out[1]], [p0[0] + out[0], p0[1] + out[1]]]), minY: Math.min(ay, by) - BRIDGE_THICKNESS, maxY: Math.max(ay, by) + 1.08 });
+      }
       // Thick concrete edge girders on left & right sides
-      addSlopedBeam(buckets.trim, ae - px * (halfW + 0.06), ay - 0.16, an - pn * (halfW + 0.06), be - px * (halfW + 0.06), by - 0.16, bn - pn * (halfW + 0.06), 0.20, 0.36, concreteCol);
-      addSlopedBeam(buckets.trim, ae + px * (halfW + 0.06), ay - 0.16, an + pn * (halfW + 0.06), be + px * (halfW + 0.06), by - 0.16, bn + pn * (halfW + 0.06), 0.20, 0.36, concreteCol);
+      addSlopedBeam(buckets.trim, ae - px * (halfW + 0.06), ay - 0.3, an - pn * (halfW + 0.06), be - px * (halfW + 0.06), by - 0.3, bn - pn * (halfW + 0.06), 0.20, 0.62, concreteCol);
+      addSlopedBeam(buckets.trim, ae + px * (halfW + 0.06), ay - 0.3, an + pn * (halfW + 0.06), be + px * (halfW + 0.06), by - 0.3, bn + pn * (halfW + 0.06), 0.20, 0.62, concreteCol);
 
       // Outward-splayed railings on both sides: 5 horizontal stainless bars + heavy cedar timber top cap rail
       const splayOut = 0.26;
@@ -1260,11 +1269,12 @@ function buildLaurelCreekBridges(buckets: EastBuckets, terrain: Terrain): void {
     }
 
     // Solid concrete bank abutments grounding both bridge ends cleanly into creek slopes
-    for (const [ae, an, ay] of [[e0, n0, yA], [e1, n1, yB]] as [number, number, number][]) {
+    for (const [ae, an, ay] of [[e0 + ux * 0.62, n0 + un * 0.62, yA], [e1 - ux * 0.62, n1 - un * 0.62, yB]] as [number, number, number][]) {
       const yaw = Math.atan2(-ux, un);
-      buckets.panel.box(ae, ay - 0.75, -an, br.width + 0.6, 1.5, 1.2, yaw, concreteCol);
+      buckets.panel.box(ae, ay - 0.8, -an, br.width + 0.6, 1.5, 1.2, yaw, concreteCol);
     }
   }
+  return rails;
 }
 
 /**
@@ -1381,7 +1391,7 @@ export function buildCollegesLandmarks(
   pavement: PavementIndex,
   terrain: Terrain,
   maxAnisotropy = 8,
-): { group: THREE.Group; handledIds: Set<string>; handledParkingIds: Set<string> } {
+): { group: THREE.Group; handledIds: Set<string>; handledParkingIds: Set<string>; obstacles: Obstacle[] } {
   const group = new THREE.Group();
   group.name = "colleges-landmarks";
   const buckets = makeEastBuckets();
@@ -1462,7 +1472,7 @@ export function buildCollegesLandmarks(
   buildEastParkingLots(districtLots, buckets, pavement, terrain, world.buildings, 9401);
 
   // 10. Signature UW Laurel Creek pedestrian bridges, V1 Green soccer pitch & park furniture
-  buildLaurelCreekBridges(buckets, terrain);
+  const obstacles = buildLaurelCreekBridges(buckets, terrain);
   buildV1GreenSoccerPitch(buckets, terrain);
   buildLaurelParkFurniture(buckets, terrain);
 
@@ -1515,5 +1525,5 @@ export function buildCollegesLandmarks(
   );
   if (grass) group.add(grass);
 
-  return { group, handledIds, handledParkingIds };
+  return { group, handledIds, handledParkingIds, obstacles };
 }

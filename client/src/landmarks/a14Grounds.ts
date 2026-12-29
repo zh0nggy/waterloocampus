@@ -1,7 +1,7 @@
 import type { Vec2 } from "@wc/shared";
 import { site, toSite } from "../a05Site";
 import { A14_DATUM } from "../a14Plans";
-import { a14Flights, besideSteps, BUILDING_WALLS, DOCK, KERB_WALL, onCourt, PATIO, PATIO_WALLS, POOLS, POOL_WATER, QUAD_STEPS, RETAINING, STEP_BAND } from "../a14Site";
+import { a14Flights, besideSteps, BUILDING_WALLS, DOCK, KERB_WALL, onCourt, PATIO, PATIO_WALLS, POOLS, POOL_WATER, QUAD_STEPS, RETAINING, STAIR_SLOPES, STEP_BAND } from "../a14Site";
 import type { Obstacle } from "../collision";
 import { MASK_ALL_PATHS, type PavementIndex } from "../pavement";
 import type { Terrain } from "../terrain";
@@ -38,7 +38,7 @@ export const BENCHES: [number, number, number, number, number][] = [
 /** Bicycle racks: [x, z, direction as dx, dz, loops]. */
 export const RACKS: [number, number, number, number, number][] = [
   [279.6, 97.6, 0, -1, 4], [270.6, 233.6, 0, 1, 3], [349, 240.6, 0, 1, 4], [160, 164.6, 0, 1, 6], [166, 164.6, 0, 1, 6], [171.2, 164.6, 0, 1, 6], [175.6, 164.6, 0, 1, 4], [182.1, 158.2, 0, 1, 5], [190.2, 158.2, 0, 1, 3], [152.6, 143, -1, 0, 4], [153, 148, -1, 0, 3],
-  [195.5, 39, -1, 0, 4], [195.6, 33.5, -1, 0, 5], [195.6, 28.8, -1, 0, 5], [195.8, 23.6, -1, 0, 4], [318.5, 57.4, 1, 0, 3], [266.6, -11.6, 0, -1, 3],
+  [195.5, 39, -1, 0, 4], [195.6, 33.5, -1, 0, 5], [195.6, 28.8, -1, 0, 5], [195.8, 23.6, -1, 0, 4], [318.5, 57.4, 1, 0, 3], [265.3, -11.8, 0, -1, 3],
   [70.8, 234.8, 1, 0, 6], [70.1, 241, 1, 0, 6], [69, 247.3, 1, 0, 5], [73, 236.4, 1, 0, 5],
 ];
 
@@ -94,7 +94,7 @@ export function buildA14Grounds(b: EastBuckets, pavement: PavementIndex, terrain
       }
       for (const s of [-landing + 0.12, -0.12, length * 0.5]) for (const side of [0.12 - half, half - 0.12]) { const [px, pn] = at(s, side), low = terrain.heightAt(px, pn) - 0.3, high = s < 0 ? top - 0.1 : (top + foot) / 2 - 0.2; if (high - low > 0.35) b.trim.box(px, (low + high) / 2, -pn, 0.14, high - low, 0.14, yaw, CEDAR); }
     }
-    if (asphalt || top - foot < (ramp ? 0.3 : 0.18)) return;
+    if (asphalt || top - foot < (ramp ? 0.3 : 0.18) || STAIR_SLOPES.includes(a14Flights[i])) return;
     const sides = [0.06 - half, half - 0.06]; if (half > 2.6) sides.push(0);
     for (const side of sides) {
       addRail(b, at(0, side), at(length, side), top, foot + 0.12, 0.95, col, 1.2, post);
@@ -177,7 +177,7 @@ export function buildA14Grounds(b: EastBuckets, pavement: PavementIndex, terrain
   for (const [x, z0, z1] of [[205.7, 28.1, 31.8], [205.4, 46.9, 53.5], [205.6, 56.1, 59.1]]) { const y = Math.max(ground(x, z0), ground(x, z1)); for (const [o, up] of [[-0.18, 0.12], [0.18, 0.12], [0, 0.42]]) block(x + o - 0.15, z0, x + o + 0.15, z1, y + up, y + up + 0.26, STOCK, false); for (const z of [z0 + 0.5, z1 - 0.6]) block(x - 0.38, z, x + 0.38, z + 0.12, y - 0.3, y + 0.12, IRON, false); obstacles.push({ footprint: ring([x - 0.38, z0], [x + 0.38, z0], [x + 0.38, z1], [x - 0.38, z1]), maxY: y + 0.7 }); }
   { const x = 205.65, z0 = 39.5, z1 = 46.1, y = Math.max(ground(x, z0), ground(x, z1)); for (const z of [z0 + 0.4, 41.8, 43.8, z1 - 0.4]) for (const o of [-0.3, 0.3]) block(x + o - 0.04, z, x + o + 0.04, z + 0.08, y - 0.3, y + 1.15, IRON, false); for (let i = 0; i < 6; i++) block(x - 0.24, z0 + i % 3 * 0.15, x + 0.24, z1 - i % 2 * 0.2, y + 0.2 + i * 0.15, y + 0.31 + i * 0.15, i < 3 ? color(0x5b87a6) : color(0xb9c3c8), false); obstacles.push({ footprint: ring([x - 0.36, z0], [x + 0.36, z0], [x + 0.36, z1], [x - 0.36, z1]), maxY: y + 1.2 }); }
   // Lay-by of Engineering 3: its curb, three bins and a yellow rail by the doors, a rail along the walk, and the bed in the corner of the annex
-  { const curb: Vec2[][] = [[[309, 35.2], [311.8, 34.7], [314, 33.4], [314.9, 32.1], [315.2, 30.4]], [[316.5, 50.3], [320.4, 50]]];
+  { const curb: Vec2[][] = [[[309, 35.2], [312, 35.1], [314.8, 34.85]], [[316.5, 50.3], [320.4, 50]]];
     for (const line of curb) line.slice(1).forEach((q, i) => { const p = line[i], y0 = ground(...p), y1 = ground(...q); wall(p, q, 0.09, Math.min(y0, y1) - 0.3, Math.max(y0, y1) + 0.1, CONCRETE, false); });
     [35.7, 36.55, 37.4].forEach((z, i) => { const y = ground(305.4, z); block(305, z - 0.33, 305.75, z + 0.33, y, y + 1.05, i === 1 ? color(0x2f6fb5) : IRON); });
     const y = ground(307, 36); addRail(b, site(306.2, 35.75), site(308.1, 35.75), y, y, 1.05, color(0xdba62f), 0.95, 0.05); obstacles.push({ footprint: ring([306.2, 35.65], [308.1, 35.65], [308.1, 35.85], [306.2, 35.85]), maxY: y + 1.1 });

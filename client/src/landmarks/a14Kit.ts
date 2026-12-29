@@ -47,7 +47,8 @@ export class Face {
   private t(a: number, b: number): [number, number] { const [p, q] = [a * this.sign, b * this.sign]; return p < q ? [p, q] : [q, p]; }
   base(at: number, out = 0.8): number { return this.w.base(at * this.sign, out); }
   p(at: number, y: number, out = 0): [number, number, number] { return this.w.p(at * this.sign, y, out); }
-  glaze(a: number, b: number, y0: number, y1: number, options?: Glazing): void { this.w.glaze(...this.t(a, b), y0, y1, options); }
+  /** Mullions given by position run along the grid like the opening itself. */
+  glaze(a: number, b: number, y0: number, y1: number, options?: Glazing): void { const at = options?.panes; this.w.glaze(...this.t(a, b), y0, y1, Array.isArray(at) && this.sign < 0 ? { ...options, panes: at.map(p => -p).reverse() } : options); }
   rect(acc: Accum, a: number, b: number, y0: number, y1: number, col: THREE.Color, out = 0.02): void { this.w.rect(acc, ...this.t(a, b), y0, y1, col, out); }
   box(acc: Accum, a: number, b: number, y0: number, y1: number, front: number, col: THREE.Color, back = -0.02): void { this.w.box(acc, ...this.t(a, b), y0, y1, front, col, back); }
   /** The same window at several centres and heights. Sills stay clear of the ground. */
@@ -85,9 +86,13 @@ export function foldedHall(f: Face, from: number, to: number, bays: number, floo
       // A solid sill, so that the lawn does not show under the glass
       f.rect(b.panel, a, c, Math.min(floor, f.base(a), f.base(c)) - 0.5, low + 0.02, plinth, 0.01);
     }
+    // The wall goes on up behind the crown, or the lawn on the far side shows over the glass
+    f.rect(b.panel, a, c, peak - 0.03, top + 0.02, crown, -0.01);
     // The crown, thinner over the middle of the bay
     const quad = (p: number, u: number, q: number, v: number) => { const [l, m, r, o] = (f.side === "S" || f.side === "W") === p < q ? [p, u, q, v] : [q, v, p, u]; b.panel.quad(f.p(l, m, out), f.p(r, o, out), f.p(r, top, out), f.p(l, top, out), crown); };
     quad(a, spring, mid, peak); quad(mid, peak, c, spring);
   }
+  // Behind each pillar the wall closes the joint between two panes, or daylight shows through beside it
+  for (let i = 0; i <= bays; i++) if (!(skip.includes(i) && skip.includes(i - 1))) { const c = from + step * i, low = Math.min(floor, f.base(c)) - 0.5; f.rect(b.panel, i ? c - 0.2 : c, i < bays ? c + 0.2 : c, low, peak, SILVER, -0.04); }
   for (let i = 0; i <= bays; i++) { const c = from + step * i; f.box(b.panel, c - posts / 2, c + posts / 2, Math.min(floor, f.base(c), f.base(c, 1.6)) - 0.6, spring + 0.1, out, crown); }
 }

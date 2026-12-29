@@ -92,7 +92,10 @@ export function buildRingRoadCoreNW(
     const ccw = ensureCCW(inter.footprint);
     const [ce, cn] = ringCentroid(ccw);
     const gy = terrain.heightAt(ce, cn);
-    addWallBox(buckets.trim, ce - 2.6, cn, -1, 0, gy, gy + 2.2, 1.1, 0.14, new THREE.Color(0x4b5157));
+    // The door is set in the short wall at its south end, flat against it
+    const walls = ccw.map((p, i) => ({ p, q: ccw[(i + 1) % ccw.length] })), short = Math.min(...walls.map(({ p, q }) => Math.hypot(q[0] - p[0], q[1] - p[1])));
+    const { p, q } = walls.filter(w => Math.hypot(w.q[0] - w.p[0], w.q[1] - w.p[1]) < short + 0.3).sort((v, w) => v.p[1] + v.q[1] - w.p[1] - w.q[1])[0], me = (p[0] + q[0]) / 2, mn = (p[1] + q[1]) / 2, far = Math.hypot(me - ce, mn - cn);
+    addWallBox(buckets.trim, me, mn, (me - ce) / far, (mn - cn) / far, gy - 0.1, gy + 2.2, 1.1, 0.14, new THREE.Color(0x4b5157));
   }
 
 }

@@ -62,7 +62,10 @@ export function buildLibrary(m: Block): void {
 
 /** A thin straight member between two points. */
 function stay(m: Block, a: [number, number, number], c: [number, number, number], col: THREE.Color): void {
-  const n = 8; for (let i = 0; i < n; i++) { const t = (i + 0.5) / n, [x, y, z] = [0, 1, 2].map(k => a[k] + (c[k] - a[k]) * t), h = Math.abs(c[1] - a[1]) / n; m.block(m.b.trim, [x - 0.3, z - 0.3, x + 0.3, z + 0.3].map((v, i) => v + (i < 2 ? 0.24 : -0.24)) as Box, y - h / 2, y + h / 2, col); }
+  // One straight bar with four sides, square across its slope
+  const d = a.map((v, i) => c[i] - v), flat = Math.hypot(d[0], d[2]), long = Math.hypot(...d), u = [-d[2] / flat, 0, d[0] / flat], w = [-d[0] * d[1] / flat / long, flat / long, -d[2] * d[1] / flat / long], R = 0.06;
+  const at = (end: number[], s: number, t: number) => m.p(end[0] + (u[0] * s + w[0] * t) * R, end[1] + (u[1] * s + w[1] * t) * R, end[2] + (u[2] * s + w[2] * t) * R), rim = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+  rim.forEach(([s, t], i) => { const [q, r] = rim[(i + 1) % 4]; m.b.trim.quad(at(a, s, t), at(c, s, t), at(c, q, r), at(a, q, r), col); });
 }
 
 /** Five arches whose piers flare out to carry the floor above. */

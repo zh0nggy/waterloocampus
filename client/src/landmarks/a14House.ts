@@ -23,6 +23,8 @@ export function buildHouse(b: EastBuckets, group: THREE.Group, terrain: Terrain)
   for (const v of [2.75, 1.1]) tall(wing, v, 4.7, 1.1); for (const v of [0.9, 6.3]) tall(west, v, 4.7, 1.05); tall(m.face("N", 0), 0.95 + 0.6, 4.7, 1.05); tall(m.face("N", 0), 4.4, 4.7, 1.05);
   tall(north, 12.4, 7.8); tall(north, 12.4, 4.7); tall(m.face("W", 5.8), 8, 7.9, 0.8, 1.35); { const f = m.face("S", 20.3); tall(f, 7.4, 7.9); tall(f, 11.6, 4.7); tall(f, 7.4, 4.7); f.door(11.9, 7.29, 0.95, { col: GREEN, glass: 0.45, frame: WHITE, h: 2.05 }); }
   west.door(7.8, floor, 1, { col: GREEN, glass: 0.45, frame: WHITE, h: 2.1 }); east.door(14.95, floor, 1.05, { col: GREEN, glass: 0.45, frame: WHITE, h: 2.1 });
+  // The wing under the deck is closed on the side towards the front door, up to the north part of the house
+  wing.rect(b.panel, 0, H.north[1], 1.5, floor, FOOT, 0); wing.rect(b.panel, 0, H.north[1], floor, 6.9, STUCCO, 0); wing.rect(b.trim, -0.25, H.north[1], 6.9, 7.27, WHITE, 0);
   // Small gabled hood over the front door
   for (const s of [-1, 1]) { const f = (v: number, y: number, out: number) => m.p(13.9 + out, y, 14.95 + v); const q = [f(0, 7.05, 0), f(0, 7.05, 1.3), f(s * 1, 6.55, 1.3), f(s * 1, 6.55, 0)] as const; if (s > 0) b.roof.quad(q[0], q[3], q[2], q[1], SHINGLE); else b.roof.quad(q[0], q[1], q[2], q[3], SHINGLE); b.trim.quad(q[s > 0 ? 1 : 0], q[2], q[3], q[s > 0 ? 0 : 1], WHITE); }
   { const f = (v: number, y: number) => m.p(15.2, y, 14.95 + v); b.trim.tri(f(1, 6.55), f(-1, 6.55), f(0, 7.05), WHITE); for (const v of [-0.85, 0.85]) { m.block(b.trim, [13.9, 14.88 + v, 15.2, 15.02 + v], 6.42, 6.56, WHITE); m.block(b.trim, [13.9, 14.9 + v, 14.02, 15 + v], 5.8, 6.42, WHITE); } }
@@ -30,7 +32,7 @@ export function buildHouse(b: EastBuckets, group: THREE.Group, terrain: Terrain)
   m.hip([H.north[0], H.north[1], H.north[2], 15.4], 9.9, 11.6, SHINGLE, 0.55, WHITE); m.hip(H.main, 9.9, 12.4, SHINGLE, 0.6, WHITE); m.block(b.brick, [9.1, 14.3, 10, 15.3], 11, 13.6, color(0x97573f)); m.block(b.trim, [9, 14.2, 10.1, 15.4], 13.6, 13.8, FOOT);
   // Deck over the north wing: fascia, boards, rails and a red umbrella
   { const [l, t, r, s] = H.deck; m.box(b.trim, [l - 0.25, t - 0.25, r, s], 6.9, 7.27, WHITE, { roof: CEDAR, skip: "E" }); const y = m.floor + 7.28, at = (u: number, v: number) => m.at(u, v), run = (...p: Vec2[]) => p.slice(1).forEach((q, i) => { addRail(b, at(...p[i]), at(...q), y, y, 1.05, CEDAR, 1.3, 0.05); const [a, c] = [p[i], q], w = 0.04; m.block(b.siding, [Math.min(a[0], c[0]) - w, Math.min(a[1], c[1]) - w, Math.max(a[0], c[0]) + w, Math.max(a[1], c[1]) + w], 7.32, 8.26, CEDAR); }); run([r - 0.1, 4.5], [r - 0.1, t - 0.1], [l - 0.1, t - 0.1], [l - 0.1, s - 0.1], [H.north[0] + 0, s - 0.1]);
-    m.post(2.6, 2.6, 7.27, 9.7, 0.04, WHITE, 6); const [e, n] = m.at(2.6, 2.6); addPrism(b.trim, e, n, m.floor + 9.25, m.floor + 9.95, 1.7, 0.05, 8, RED); m.post(2.6, 2.6, 7.95, 8, 0.6, WHITE, 10);
+    m.post(2.6, 2.6, 7.27, 9.93, 0.04, WHITE, 6); const [e, n] = m.at(2.6, 2.6); addPrism(b.trim, e, n, m.floor + 9.25, m.floor + 9.95, 1.7, 0.05, 8, RED); m.post(2.6, 2.6, 7.95, 8, 0.6, WHITE, 10);
     for (const [u, v] of [[1.6, 6.6], [4.2, 6.8]]) { m.post(u, v, 7.27, 8, 0.05, SASH, 6); m.post(u, v, 7.98, 8.03, 0.45, WHITE, 10); } }
   // The front porch is wider than its steps
   for (const [v0, v1, end] of [[12.3, 13.75, 12.36], [16.15, 17.6, 17.54]]) {

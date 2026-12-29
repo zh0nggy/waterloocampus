@@ -4,7 +4,7 @@ import { HH, PAS, SCH } from "../a13Plans";
 import { site } from "../a05Site";
 import { color } from "./a05Shell";
 import { addRoofCoping } from "./eastShared";
-import { BLACK, glassDoor, Hall, LOUVER, PANE, SASH, TINT, windows, type Span } from "./a13Kit";
+import { BLACK, glassDoor, Hall, LOUVER, PANE, SASH, TINT, type Span } from "./a13Kit";
 import { pitch, ROOF, type Face } from "./a14Kit";
 
 // PAS, Hagey Hall and South Campus Hall (A13).
@@ -43,7 +43,7 @@ export function buildPAS(m: Hall): void {
   // The two lower doors stand on both sides of the stair tower, at the foot of their stairs
   for (const [p, q] of [[[-93.1, 469.4], [-91.8, 470.7]], [[-89.9, 472.6], [-88.6, 473.9]]] as [Vec2, Vec2][]) m.slant(p, q).f.door(0.92, -1.82, 1.1, { h: 2.2, glass: 0.45, col: BLACK, frame: LOUVER });
   // A roof on two posts shelters the end of the footbridge at the north door
-  m.box(b.panel, [-68.8, 361.2, -62.6, 365.3], 5.1, 5.42, pale, { under: pale, roof: rim, skip: "S" }); for (const x of [-68.9, -62.5]) m.post(x, 361.5, DEEP, 5.12, 0.16, pale, 8);
+  m.box(b.panel, [-68.8, 361.2, -62.6, 365.3], 5.1, 5.42, pale, { under: pale, roof: rim, skip: "S" }); for (const x of [-68.4, -63]) m.post(x, 361.5, first, 5.12, 0.16, pale, 8);
   // Court walls
   along([-73.7, 466.3], [-84.1, 455.8], two, 5, 0.4, 2.88, 2.4); along([-65, 439.7], [-58.9, 445.8], two, 3, 0.5, 2.72, 2.2);
   for (const y of two) { row(m.face("E", -84.1), run(440.1, 3.1, 5, 2.8), y); row(m.face("W", -58.9), run(446.3, 3.35, 6, 2.7), y); row(m.face("S", 439.7), run(-83.6, 3.1, 6, 2.65), y); row(m.face("N", 466.3), run(-73, 2.8, 5, 2.4), y); }
@@ -90,13 +90,13 @@ export function buildHagey(m: Hall): void {
   const [x0, z0, x1, z1] = HH.spine; wall(m.face("N", 353.6), 13.3, 18.4, first, 4.9, [4.4]); wall(m.face("N", 353.6), 13.3, 18.4, 5.2, 17.4, [7.6, 10, 12.4, 14.8]); wall(m.face("W", 13.2), 353.7, 355.8, 5.2, roof, [7.6, 10, 12.4]); wall(m.face("E", 18.5), 353.7, 356.2, 5.2, roof, [7.6, 10, 12.4]);
   m.box(b.panel, [13.2, 353.65, 18.5, 386.3], roof - 0.05, 17.45, pale, { roof: null, skip: "N" }); for (const [f, a, c] of [[m.face("W", 13.2), 353.8, 386.2], [m.face("E", 18.5), 353.8, 386.2], [m.face("S", 386.3), 13.3, 18.4]] as const) wall(f, a, c, 14.95, 17.25, [16.6]);
   m.box(b.panel, [x0 - 0.4, z0 - 0.4, x1 + 0.4, z1 + 0.4], 17.45, 17.8, panel, { under: pale }); m.box(b.panel, [12.6, 352.2, 19.1, 353.7], 4.9, 5.15, panel, { under: pale });
-  // Theatre doors on the south under a thin canopy, and the stage door
-  m.box(b.panel, [9.9, 430.6, 17.2, 432.2], 4.95, 5.1, pale, { under: pale }); m.box(b.panel, [17.2, 430.1, 32, 430.6], 4.98, 5.08, pale);
+  // Theatre doors on the south under a canopy along the whole front, and the stage door
+  m.box(b.panel, [9.6, 429, 32, 432.4], 4.8, 5.1, pale, { under: pale });
   m.box(b.panel, [75.3, 351, 77.2, 355.3], 4.85, 5.02, pale, { under: pale });
   const bay = m.face("E", 53.2); bay.shutter(400.5, 405.2, 0.8, 4.05, color(0x54585a)); bay.louver(401.3, 404.3, 6.2, 7);
   for (const z of [400.15, 405.8]) { m.post(53.75, z, 0.3, 1.75, 0.09, color(0xd9a93a), 8); }
   m.doors("w43250624", (f, at, y, e) => e.width > 1.7 ? glassDoor(f, at, y, e.width, 0, e.face === "S" ? frame : SASH, 0.06) : f.door(at, y, e.width, { h: 2.2, glass: e.y > 2.05 && e.face === "E" ? 0.8 : 0, col: e.width > 1.25 ? BLACK : pale, frame: LOUVER }));
-  m.slant([55.2, 410.6], [52.7, 408.2]).f.door(1.8, 2.13, 1.3, { h: 2.2, glass: 0, col: BLACK, frame: LOUVER });
+  m.slant([55.2, 410.6], [52.7, 408.2]).f.door(1.8, 0.82, 1.3, { h: 2.2, glass: 0, col: BLACK, frame: LOUVER });
 }
 
 /** South Campus Hall: brick bays between pale piers over a stone base, with louvred roof bands and a tower. */
@@ -135,7 +135,7 @@ export function buildSCH(m: Hall): void {
   m.box(b.brick, SCH.chimney, 13.5, 18.8, brick, { roof: null }); m.box(b.panel, SCH.chimney, 18.8, 19.7, pale); { const [a, c, d, e] = SCH.chimney; m.box(b.panel, [a - 0.12, c - 0.12, d + 0.12, e + 0.12], 13.5, 14.2, base); }
   m.box(b.panel, SCH.crown, roof - 0.05, 9.25, pale); for (const [a, c, d, e] of SCH.lights) { m.box(b.panel, [a, c, d, e], 9.2, 10.65, pale, { roof: color(0x8c9894) }); for (const [s, line, p, q] of [["N", c, a, d], ["S", e, a, d], ["W", a, c, e], ["E", d, c, e]] as const) m.face(s, line).glaze(p + 0.1, q - 0.1, 9.35, 10.5, { panes: 4, frame: pale, glass, rim: 0 }); }
   m.doors("w43250637", (f, at, y, e) => e.width > 1.7 ? glassDoor(f, at, y, e.width, 0, sash, 0.06) : f.door(at, y, e.width, { h: 2.15, glass: e.width > 1.5 ? 0.85 : 0.3, col: color(0x6b5a4c), frame: pale }));
-  for (const [s, line, at, y] of [["N", 301.8, 208.45, 4.22], ["S", 292.4, 152.5, 4.2], ["W", 158.4, 300.4, 4.2]] as const) m.face(s, line).door(at, y, 1.1, { out: 0.08, h: 2.15, glass: 0.5, col: color(0x6b5a4c), frame: pale });
+  for (const [s, line, at, y] of [["N", 301.8, 208.45, 4.22]] as const) m.face(s, line).door(at, y, 1.1, { out: 0.08, h: 2.15, glass: 0.5, col: color(0x6b5a4c), frame: pale });
 }
 /** A pale band round a storey, a little proud of the brick. */
 function addSlab(m: Hall, ring: Vec2[], y0: number, y1: number, col: THREE.Color): void {

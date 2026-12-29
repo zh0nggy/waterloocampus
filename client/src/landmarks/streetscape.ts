@@ -8,7 +8,7 @@ import { hasA12Lamps } from "../a12Site";
 import { hasA13Lamps } from "../a13Site";
 import { hasA14Lamps } from "../a14Site";
 import { hasA15Lamps } from "../a15Site";
-import { hasA16Lamps } from "../a16Site";
+import { hasA16Lamps, inA16, onRoadCourt } from "../a16Site";
 import { onA01Approach } from "./a01Frontages";
 import * as THREE from "three";
 import type { Building, ParkingLot, Path, Vec2, WorldData } from "@wc/shared";
@@ -567,6 +567,7 @@ function addGrtBusStop(
   toRoadN: number,
   spec: GrtBusStopSpec,
   glazing: Accum,
+  low = y,
 ): void {
   const poleCol = new THREE.Color(0x9aa0a6);
   const frameCol = new THREE.Color(0xb8bec4);
@@ -578,8 +579,8 @@ function addGrtBusStop(
 
   const yawRoad = Math.atan2(roadDirN, roadDirE);
 
-  // Concrete boarding apron flush with terrain
-  buckets.panel.box(e, y + 0.04, -n, spec.shelter ? 4.6 : 1.9, 0.08, 1.9, yawRoad, padCol, 2, 2);
+  // Concrete boarding apron. It stands just clear of the highest ground under it and reaches down below the lowest
+  buckets.panel.box(e, (y + 0.08 + low - 0.15) / 2, -n, spec.shelter ? 4.6 : 1.9, y - low + 0.23, 1.9, yawRoad, padCol, 2, 2);
 
   // Galvanized U-channel GRT Bus Stop pole at upstream curb corner of boarding pad
   const poleE = e + roadDirE * (spec.shelter ? 2.0 : 0) + toRoadE * 0.55;
@@ -655,8 +656,9 @@ function addGrtBusStop(
     const le = benchE + roadDirE * s, ln = benchN + roadDirN * s;
     buckets.trim.box(le, py + 0.23, -ln, 0.08, 0.44, 0.36, yawRoad, binCol);
   }
-  const wasteE = shE - roadDirE * (shW * 0.65);
-  const wasteN = shN - roadDirN * (shW * 0.65);
+  // On the pad, beside the end panel
+  const wasteE = shE - roadDirE * 2;
+  const wasteN = shN - roadDirN * 2;
   buckets.trim.prism(wasteE, wasteN, py, py + 0.92, 0.26, 0.28, 8, binCol, true);
 }
 
@@ -809,6 +811,8 @@ export function buildStreetscape(
   const isPoleClear = (e: number, n: number, roadPad = 0.55, walkPad = 0.42): boolean => {
     if (onA01Approach(e, n)) return false;
     if (!inBuiltAreas(e, n, 8)) return false;
+    // The corners, bus lanes and lay-bys of the north campus are paved apart from the streets
+    if ([[0, 0], [0.6, 0], [-0.6, 0], [0, 0.6], [0, -0.6]].some(([u, v]) => onRoadCourt(e + u, n + v))) return false;
     if (pavement.inPathMask(e, n, MASK_ANY_ROAD, roadPad)) return false;
     if (pavement.inPathMask(e, n, MASK_WALKWAY, walkPad)) return false;
     if (pavement.inParking(e, n)) return false;
@@ -893,10 +897,17 @@ export function buildStreetscape(
     let bestPos: Vec2 | null = null;
     // The westbound shelter stands on the verge, in front of the plaza's west gable.
     const offsets = stop.id === "1101" || stop.id === "1133" ? [outLen] : stop.id === "1128" ? [6.4] : phillip ? [13.5, 14.5, 15.5, 16.5] :
-      [roadHW + 1.45, roadHW + 2.15, roadHW + 3.25, roadHW + 4.35, roadHW + 5.2];
+      inA16(stop.e, stop.n) ? Array.from({ length: 41 }, (_, i) => roadHW + 1.2 + i * 0.2) : [roadHW + 1.45, roadHW + 2.15, roadHW + 3.25, roadHW + 4.35, roadHW + 5.2];
     for (const off of offsets) {
       const ce = info.pt[0] + outE * off;
       const cn = info.pt[1] + outN * off;
+      // Lay-bys and bus lanes are paved apart from the street. The whole pad stands behind their kerb, a shelter behind the sidewalk too.
+      if (inA16(stop.e, stop.n)) {
+        const long = stop.shelter ? 2.3 : 0.95, spots = [-1, 0, 1].flatMap(u => [-1.25, 0.95].map((v): Vec2 => [ce + info.tx * long * u + outE * v, cn + info.tn * long * u + outN * v]));
+        if (spots.some(p => onRoadCourt(...p)) || stop.shelter && spots.some(p => pavement.inPathMask(...p, MASK_WALKWAY, -0.05))) continue;
+        bestPos = [ce, cn];
+        break;
+      }
       if (pavement.inPathMask(ce, cn, MASK_ANY_ROAD, 0.7)) continue;
       if (pavement.inParking(ce, cn)) continue;
       if (nearBuildings.some((b) => b.id !== "w1488890714" && (pointInRing(ce, cn, b.footprint) || distSqToRing(ce, cn, b.footprint) < 3.2))) continue;
@@ -911,8 +922,8 @@ export function buildStreetscape(
     }
     if (!bestPos) continue;
     const [be, bn] = bestPos;
-    const by = terrain.heightAt(be, bn);
-    addGrtBusStop(buckets, signGroup, be, bn, by, info.tx, info.tn, -outE, -outN, stop, phillip ? phillipGlass : buckets.glass);
+    const long = (stop.shelter ? 2.3 : 0.95) + 0.15, under = [-1, -0.5, 0, 0.5, 1].flatMap(u => [-1.1, -0.55, 0, 0.55, 1.1].map(v => terrain.heightAt(be + info.tx * long * u + outE * v, bn + info.tn * long * u + outN * v)));
+    addGrtBusStop(buckets, signGroup, be, bn, Math.max(...under), info.tx, info.tn, -outE, -outN, stop, phillip ? phillipGlass : buckets.glass, Math.min(...under));
     placedPoles.push([be, bn]);
   }
 
@@ -975,7 +986,7 @@ export function buildStreetscape(
         // Right-hand side of minor street approaching intersection
         const appE = lx.minorDir[0] * side, appN = lx.minorDir[1] * side;
         const rightE = appN, rightN = -appE; // right side when looking toward intersection
-        for (const [along, lat] of [[7.5, 4.9], [9.2, 5.2], [7.5, 6.8], [10.5, 5.6]] as [number, number][]) {
+        for (const [along, lat] of [[7.5, 4.9], [9.2, 5.2], [7.5, 6.8], [10.5, 5.6], [12, 6.4], [13.5, 6.4], [15, 6.4]] as [number, number][]) {
           const pe = lx.e + appE * along + rightE * lat;
           const pn = lx.n + appN * along + rightN * lat;
           if (!isPoleClear(pe, pn, 0.45, 0.30) || tooCloseToPole(pe, pn, 2.5)) continue;

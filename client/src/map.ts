@@ -1,8 +1,8 @@
 import type { WorldData } from "@wc/shared";
 import type { MapBounds } from "./bounds";
 import type { FootprintCollider } from "./collision";
-import { destinations, type Stop, type Waypoint } from "./walkways";
-import { STATUS_COLOR, ZONE_COLOR, ZONES, zoneBorders, type ZoneStatus } from "./zones";
+import type { WalkTrail } from "./walkTrail";
+import { STATUS_COLOR, ZONE_COLOR, ZONES, zoneAt, zoneBorders, type ZoneStatus } from "./zones";
 
 // Muted, label-free map style matching docs/campus_verification_areas.png.
 const COLORS = {
@@ -28,6 +28,8 @@ const COLORS = {
   cone: "rgba(255, 250, 240, 0.32)",
   marker: "#e4b429",
   ink: "rgba(20, 24, 50, 0.55)",
+  trailCasing: "rgba(10, 22, 48, 0.86)",
+  trail: "#00e5ff",
 };
 
 const BAKE_SCALE = 1.5; // bake-canvas pixels per metre (minimap source image)
@@ -41,8 +43,8 @@ export interface MapCallbacks {
   prepareTeleport?(east: number, north: number): Promise<void>;
   /** Called with local (east, north) metres when the user presses Teleport. */
   onTeleport(east: number, north: number, yaw?: number): void;
-  onWalk(east: number, north: number, label: string): boolean;
   onOpen(): void;
+  onTrailChange?(message: string): void;
 }
 
 /**
@@ -76,10 +78,10 @@ export class CampusMap {
   private dpr = 1;
 
   private dirty = true;
-  private marker: { x: number; y: number; stop?: Stop } | null = null;
+  private marker: { x: number; y: number } | null = null;
   private mapSession = 0;
-  private route: Waypoint[] = [];
   private player = { x: 0, y: 0, yaw: 0 };
+  private lastTrailVersion = -1;
 
   constructor(
     world: WorldData,
@@ -90,14 +92,17 @@ export class CampusMap {
       open: HTMLButtonElement;
       canvas: HTMLCanvasElement;
       name: HTMLElement;
-      places: HTMLSelectElement;
-      walk: HTMLButtonElement;
       go: HTMLButtonElement;
       close: HTMLButtonElement;
+      trailBar?: HTMLElement;
+      trailSelect?: HTMLSelectElement;
+      trailClearZone?: HTMLButtonElement;
+      trailClearAll?: HTMLButtonElement;
     },
     private cb: MapCallbacks,
     mapBounds?: MapBounds,
     zoneStatus?: Map<string, ZoneStatus>,
+    private walkTrail?: WalkTrail,
   ) {
     this.bounds = mapBounds
       ? { minX: mapBounds.minE, minY: mapBounds.minN, maxX: mapBounds.maxE, maxY: mapBounds.maxN }
@@ -176,23 +181,9 @@ export class CampusMap {
     this.bigCtx = ui.canvas.getContext("2d")!;
     this.resize();
     addEventListener("resize", () => this.resize());
-    this.scheduleBake();
+    if (!document.body.classList.contains("loading")) this.scheduleBackgroundBake();
 
     ui.open.addEventListener("click", () => this.setOpen(true));
-    for (const d of destinations) ui.places.add(new Option(d.name, d.name));
-    ui.places.addEventListener("change", () => {
-      const stop = destinations.find(d => d.name === ui.places.value);
-      this.marker = stop ? { x: stop.e, y: stop.n, stop } : null;
-      this.updateFooter();
-      this.dirty = true;
-    });
-    ui.walk.addEventListener("click", () => {
-      if (!this.marker) return;
-      const { x, y } = this.marker;
-      this.updateFooter();
-      if (this.cb.onWalk(x, y, ui.name.textContent!)) this.setOpen(false);
-      else ui.name.textContent = "No connected walking path. Try another pin or teleport.";
-    });
     ui.close.addEventListener("click", () => this.setOpen(false));
     ui.go.addEventListener("click", () => this.teleport());
     ui.back.addEventListener("pointerdown", (e) => { if (e.target === ui.back) this.setOpen(false); });
@@ -200,12 +191,37 @@ export class CampusMap {
     addEventListener("keydown", (e) => {
       if (document.body.classList.contains("loading") || e.repeat || e.ctrlKey || e.altKey || e.metaKey) return;
       if (e.code === "KeyM" && (this.open || !document.querySelector("dialog[open]"))) {
-        // Do not let the M also type into the newly focused landmark selector.
         e.preventDefault();
         this.setOpen(!this.open);
       }
     });
     this.bindBigMapInput();
+    if (this.walkTrail && ui.trailBar && ui.trailSelect && ui.trailClearZone && ui.trailClearAll) {
+      ui.trailBar.hidden = false;
+      ui.trailSelect.addEventListener("change", () => this.syncTrailButtons());
+      ui.trailClearZone.addEventListener("click", () => {
+        const zone = ui.trailSelect?.value;
+        if (!zone || !this.walkTrail?.clearZone(zone)) return;
+        this.dirty = true;
+        this.syncTrailUi();
+        this.drawMini();
+        this.cb.onTrailChange?.(`Cleared walked path in Zone ${zone}`);
+      });
+      ui.trailClearAll.addEventListener("click", () => {
+        if (!this.walkTrail?.clearAll()) return;
+        this.dirty = true;
+        this.syncTrailUi();
+        this.drawMini();
+        this.cb.onTrailChange?.("Cleared all walked paths");
+      });
+      this.syncTrailUi();
+    }
+  }
+
+  /** Force a big-map redraw on the next frame (e.g. after a HUD trail reset). */
+  markDirty(): void {
+    this.dirty = true;
+    this.syncTrailUi();
   }
 
   setOpen(open: boolean): void {
@@ -217,13 +233,18 @@ export class CampusMap {
       this.ui.back.showModal();
       this.resize();
       this.updateFooter();
+      this.syncTrailUi(zoneAt(this.player.x, this.player.y));
     } else this.ui.back.close();
   }
 
   /** Call once per frame with the player's position and the camera heading. */
-  update(east: number, north: number, yaw: number, route: Waypoint[]): void {
+  update(east: number, north: number, yaw: number): void {
     this.player = { x: east, y: north, yaw };
-    this.route = route;
+    if (this.walkTrail && this.walkTrail.version !== this.lastTrailVersion) {
+      this.lastTrailVersion = this.walkTrail.version;
+      this.dirty = true;
+      if (this.open) this.syncTrailUi();
+    }
     this.drawMini();
     if (this.open && this.dirty) this.drawBig();
   }
@@ -360,26 +381,23 @@ export class CampusMap {
     return c;
   }
 
-  private drawRoute(g: CanvasRenderingContext2D, px: number, py: number, scale: number): void {
-    if (!this.route.length) return;
+  private drawTrail(g: CanvasRenderingContext2D, scale: number): void {
+    const path = this.walkTrail?.getPath();
+    if (!path) return;
+    const u = this.dpr;
     g.save();
-    g.beginPath();
-    g.moveTo(px, py);
-    for (const dest of this.route) {
-      g.lineTo(px + (dest.e - this.player.x) * scale, py - (dest.n - this.player.y) * scale);
-    }
-    g.lineJoin = "round";
-    g.strokeStyle = "#483f22";
-    g.lineWidth = 5 * this.dpr;
-    g.stroke();
-    g.strokeStyle = "#ffca2d";
-    g.lineWidth = 3 * this.dpr;
-    g.stroke();
+    g.lineCap = g.lineJoin = "round";
+    g.strokeStyle = COLORS.trailCasing;
+    g.lineWidth = (4.8 * u) / scale;
+    g.stroke(path);
+    g.strokeStyle = COLORS.trail;
+    g.lineWidth = (2.6 * u) / scale;
+    g.stroke(path);
     g.restore();
   }
 
-  /** Defer the 3092x2643 full-campus minimap rasterization off the startup critical path. */
-  private scheduleBake(): void {
+  /** Defer the 3092x2643 full-campus minimap rasterization off the startup & loading-screen critical path. */
+  scheduleBackgroundBake(): void {
     if (this.bake || this.bakeScheduled) return;
     this.bakeScheduled = true;
     const run = () => {
@@ -447,12 +465,17 @@ export class CampusMap {
     g.strokeStyle = COLORS.borderStroke;
     g.lineWidth = 1.5 * u;
     g.strokeRect(rx, ry, rw, rh);
-    this.drawRoute(g, 0, 0, pxPerM);
+    if (this.walkTrail?.hasAny()) {
+      g.save();
+      g.scale(pxPerM, -pxPerM);
+      g.translate(-x, -y);
+      this.drawTrail(g, pxPerM);
+      g.restore();
+    }
     g.setTransform(1, 0, 0, 1, half, half);
 
     // Marker, pinned to the rim when it's off the minimap.
-    const end = this.route.at(-1);
-    const marker = end ? { x: end.e, y: end.n } : this.marker;
+    const marker = this.marker;
     if (marker) {
       const vx = (marker.x - x) * pxPerM, vy = -(marker.y - y) * pxPerM;
       const c = Math.cos(yaw), s = Math.sin(yaw);
@@ -517,6 +540,12 @@ export class CampusMap {
     g.fillStyle = COLORS.grass;
     g.fillRect(bx, by, bw, bh);
     this.paint(g, s, tx, ty);
+    if (this.walkTrail?.hasAny()) {
+      g.save();
+      g.setTransform(s, 0, 0, -s, tx, ty);
+      this.drawTrail(g, s);
+      g.restore();
+    }
     g.restore();
 
     g.strokeStyle = COLORS.borderStroke;
@@ -524,16 +553,6 @@ export class CampusMap {
     g.strokeRect(bx, by, bw, bh);
 
     const px = s * this.player.x + tx, py = -s * this.player.y + ty;
-    this.drawRoute(g, px, py, s);
-    for (const stop of destinations) {
-      g.beginPath();
-      g.arc(tx + stop.e * s, ty - stop.n * s, 4.5 * u, 0, 2 * Math.PI);
-      g.strokeStyle = "#212633";
-      g.lineWidth = 1.6 * u;
-      g.fillStyle = "#ffca2d";
-      g.fill();
-      g.stroke();
-    }
     g.fillStyle = COLORS.cone;
     g.save();
     g.translate(px, py);
@@ -558,7 +577,8 @@ export class CampusMap {
     const { minX, minY, maxX, maxY } = this.bounds;
     const aspect = (maxX - minX) / (maxY - minY);
     const maxW = Math.min(innerWidth * 0.92, 900) - 20;
-    const maxH = Math.max(140, Math.min(innerHeight - (innerWidth < 640 ? 218 : 174), 700));
+    const trailExtra = this.walkTrail ? 52 : 0;
+    const maxH = Math.max(140, Math.min(innerHeight - (innerWidth < 640 ? 218 : 174) - trailExtra, 700));
     const cssW = Math.min(maxW, maxH * aspect);
     c.style.width = `${Math.round(cssW)}px`;
     c.style.height = `${Math.round(cssW / aspect)}px`;
@@ -578,20 +598,57 @@ export class CampusMap {
       const { s, tx, ty } = this.bigTransform();
       const rawX = (x - tx) / s;
       const rawY = (ty - y) / s;
-      const stop = destinations.find(d => Math.hypot(d.e - rawX, d.n - rawY) * s < 9 * this.dpr);
-      this.marker = stop ? { x: stop.e, y: stop.n, stop } : {
+      this.marker = {
         x: Math.max(this.bounds.minX + 1, Math.min(this.bounds.maxX - 1, rawX)),
         y: Math.max(this.bounds.minY + 1, Math.min(this.bounds.maxY - 1, rawY)),
       };
       this.updateFooter();
+      if (this.walkTrail && this.marker) {
+        const clickedZone = zoneAt(this.marker.x, this.marker.y);
+        if (clickedZone && this.walkTrail.hasZone(clickedZone)) this.syncTrailUi(clickedZone);
+      }
       this.dirty = true;
     });
   }
 
+  private syncTrailUi(preferZone?: string): void {
+    const { trailSelect, trailClearAll } = this.ui;
+    if (!this.walkTrail || !trailSelect || !trailClearAll) return;
+    const prev = trailSelect.value;
+    const zones = this.walkTrail.tracedZones();
+    trailSelect.replaceChildren();
+    if (zones.length === 0) {
+      const empty = new Option("No walked paths yet", "");
+      empty.disabled = true;
+      trailSelect.add(empty);
+      trailSelect.value = "";
+      trailSelect.disabled = true;
+    } else {
+      trailSelect.disabled = false;
+      for (const { id, meters } of zones) {
+        const dist = meters >= 1000 ? `${(meters / 1000).toFixed(2)} km` : `${Math.round(meters)} m`;
+        trailSelect.add(new Option(`${id} (${dist})`, id));
+      }
+      const pick = (preferZone && zones.some(z => z.id === preferZone) && preferZone)
+        || (prev && zones.some(z => z.id === prev) && prev)
+        || zones[0].id;
+      trailSelect.value = pick;
+    }
+    trailClearAll.disabled = !this.walkTrail.hasAny();
+    this.syncTrailButtons();
+  }
+
+  private syncTrailButtons(): void {
+    const { trailSelect, trailClearZone } = this.ui;
+    if (!trailSelect || !trailClearZone) return;
+    const zone = trailSelect.value;
+    trailClearZone.disabled = !zone;
+    trailClearZone.textContent = zone ? `Reset ${zone}` : "Reset area";
+  }
+
   private updateFooter(): void {
-    const { name, go, walk, places } = this.ui;
-    places.value = this.marker?.stop?.name ?? "";
-    walk.disabled = go.disabled = !this.marker;
+    const { name, go } = this.ui;
+    go.disabled = !this.marker;
     if (!this.marker) {
       name.textContent = "Click the map to drop a marker";
       name.classList.add("hint");
@@ -605,7 +662,7 @@ export class CampusMap {
       const near = this.collider.nearestNamed(x, y, 30);
       label = near ? `Near ${near.name}` : "Open ground";
     }
-    name.textContent = this.marker.stop?.name ?? label;
+    name.textContent = label;
     name.classList.remove("hint");
   }
 
@@ -628,7 +685,7 @@ export class CampusMap {
       }
       if (session !== this.mapSession || marker !== this.marker) return;
     }
-    this.cb.onTeleport(marker.x, marker.y, marker.stop?.yaw);
+    this.cb.onTeleport(marker.x, marker.y);
     this.marker = null;
     this.setOpen(false);
   }

@@ -124,7 +124,7 @@ function createLandmarkPipeline(
     {
       weightMs: 410,
       run: () => {
-        merge(buildCollegesLandmarks(world, unclaimedParking(), pavement, terrain, maxAnisotropy));
+        merge(buildCollegesLandmarks(world, unclaimedParking(), pavement, terrain, maxAnisotropy), "colleges");
         merge(buildWestResidencesLandmarks(world, unclaimedParking(), pavement, terrain, maxAnisotropy));
       },
     },
@@ -160,6 +160,7 @@ function createLandmarkPipeline(
       ...(obstaclesByKey.southCampus ?? []),
       ...(obstaclesByKey.northCampus ?? []),
       ...(obstaclesByKey.eastCampus ?? []),
+      ...(obstaclesByKey.colleges ?? []),
       ...(obstaclesByKey.phillip ?? []),
     ],
   });

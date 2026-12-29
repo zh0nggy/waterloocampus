@@ -6,6 +6,8 @@
     <title>Waterloo Campus</title>
     <link rel="icon" href="data:," />
     <link rel="preload" href="/loading/fraunces-latin-600-normal.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/loading/cycle.png" as="image" fetchpriority="high" />
+    <link rel="preload" href="/loading/paper.svg" as="image" />
     <link rel="stylesheet" href="/src/style.css" />
     <link rel="stylesheet" href="/src/posters.css" />
   </head>
@@ -26,33 +28,13 @@
         <canvas id="minimap"></canvas>
         <span class="panel">Map <kbd>M</kbd></span>
       </button>
+      <div id="trail-controls" class="panel" hidden>
+        <button data-trail-zone disabled title="Reset walked path in current area">Reset area</button>
+        <button data-trail-all disabled title="Reset all walked paths">Reset all</button>
+      </div>
 
       <div class="bottom">
         <div id="notice" role="status" class="panel" hidden></div>
-        <div id="route" class="panel" hidden><span></span><strong></strong></div>
-        <div class="hint" id="intro">WASD to walk <i></i> Drag to look <i></i> Shift to run <i></i> Space to jump</div>
-        <div class="hint" id="unlock">Esc to release the mouse</div>
-        <nav id="dock" class="panel" aria-label="Explorer controls">
-          <button data-action="tour" aria-pressed="false" aria-keyshortcuts="T">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="14" cy="4" r="2"/><path d="m7 22 4-7 4 2 1 5M5 12l2-4 5-1 4 5 3 1M12 7l-1 8"/></svg>
-            <span>Auto walk</span><kbd>T</kbd>
-          </button>
-          <button data-action="bike" aria-pressed="false" aria-keyshortcuts="B">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5.3" cy="16.4" r="3.7"/><circle cx="18.7" cy="16.4" r="3.7"/><path d="m5.3 16.4 4.2-7h6.8L12 16.4H5.3m6.7 0L8.6 6.8H6.8m0 0h4.1m7.8 9.6L15.6 5H19"/></svg>
-            <span>Bike</span><kbd>B</kbd>
-          </button>
-          <button data-action="outfit" aria-keyshortcuts="C">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 3a3.5 3.5 0 0 0 7 0L22 6l-2.2 5-2.3-.9V21h-11V10.1L4.2 11 2 6Z"/></svg>
-            <span>Outfit</span><kbd>C</kbd>
-          </button>
-          <button data-action="view" aria-label="Switch first or third person" aria-pressed="false" aria-keyshortcuts="V">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3.2"/></svg>
-            <span>View</span><kbd>V</kbd>
-          </button>
-          <button data-action="help" aria-label="How to play" title="How to play" aria-keyshortcuts="/">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.4"/><path d="M9.4 9a2.6 2.6 0 1 1 4.4 1.9C12.7 12 12 12.2 12 13.9M12 17h.02"/></svg>
-          </button>
-        </nav>
       </div>
       <div id="stick" aria-label="Move joystick"><div></div></div>
       <button id="jump" aria-label="Jump"><svg viewBox="0 0 24 24"><path d="M12 18V4M5 11l7-7 7 7M6 21h12"/></svg></button>
@@ -62,60 +44,22 @@
       <div class="bigmap">
         <header>
           <h2 id="map-title">Campus map</h2>
-          <select aria-label="Choose a landmark"><option value="">Choose a landmark</option></select>
           <button class="close" aria-label="Close map" data-close>×</button>
         </header>
         <canvas aria-label="Select a destination on the map"></canvas>
+        <div class="bigmap-trail" hidden>
+          <span class="bigmap-trail-label">Walked path</span>
+          <select data-trail-select aria-label="Choose an area to reset"></select>
+          <button class="btn" data-trail-clear-zone disabled>Reset area</button>
+          <button class="btn" data-trail-clear-all disabled>Reset all</button>
+        </div>
         <div class="bigmap-foot">
           <div class="bigmap-name" aria-live="polite"></div>
           <div class="bigmap-btns">
-            <button class="btn" data-go disabled>Teleport</button>
-            <button class="btn solid" data-walk disabled>Walk there</button>
+            <button class="btn solid" data-go disabled>Teleport</button>
           </div>
         </div>
       </div>
-    </dialog>
-
-    <dialog id="outfit" aria-labelledby="outfit-title">
-      <header>
-        <h2 id="outfit-title">Your explorer</h2>
-        <button class="close" aria-label="Close outfit" data-close>×</button>
-      </header>
-      <div class="closet">
-        <div class="mirror">
-          <canvas id="model" aria-label="Drag to turn your explorer"></canvas>
-          <button data-spin>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8c-4 1-5 2-5 4 0 3 5 5 10 5s10-2 10-5c0-2-2-4-7-4m3-3-3 3 3 3"/></svg>
-            Turn around
-          </button>
-        </div>
-        <div class="choices">
-          <fieldset><legend>Style</legend><div data-options="style"></div></fieldset>
-          <fieldset><legend>Hair</legend><div data-options="hair"></div></fieldset>
-          <fieldset><legend>Skin tone</legend><div data-options="skin"></div></fieldset>
-          <fieldset><legend>Hoodie</legend><div data-options="jacket"></div></fieldset>
-          <fieldset><legend>Backpack &amp; cap</legend><div data-options="bag"></div></fieldset>
-          <label><input id="glasses" type="checkbox"/> Glasses</label>
-        </div>
-      </div>
-      <footer><button class="btn" data-reset>Reset</button><button class="btn solid" data-done>Save outfit</button></footer>
-    </dialog>
-
-    <dialog id="help" aria-labelledby="help-title">
-      <header><h2 id="help-title">How to play</h2><button class="close" data-close aria-label="Close controls">×</button></header>
-      <dl>
-        <dt>Move</dt><dd>W A S D or arrows</dd>
-        <dt>Run / jump</dt><dd>Shift / Space</dd>
-        <dt>Look around</dt><dd>Drag or click to lock</dd>
-        <dt>Release mouse</dt><dd>Esc</dd>
-        <dt>Zoom</dt><dd>Scroll</dd>
-        <dt>First / third person</dt><dd>V</dd>
-        <dt>Ride / dismount</dt><dd>B · steer with A / D</dd>
-        <dt>Change outfit</dt><dd>C</dd>
-        <dt>Map</dt><dd>M · walk or teleport</dd>
-        <dt>Walk to next stop</dt><dd>T · move to take over</dd>
-      </dl>
-      <p class="touch-help">Drag the stick to move. Push it past the rim to run. Swipe the campus to look around.</p>
     </dialog>
 
     <div id="overlay">
@@ -285,6 +229,14 @@
           try { last = sessionStorage.getItem(key); } catch { /* Storage may be disabled. */ }
           const choices = prints.filter(print => print.className !== last);
           const selected = choices[Math.floor(Math.random() * choices.length)];
+          const img = selected.querySelector("img");
+          if (img && !img.complete) {
+            img.classList.add("pending");
+            const reveal = () => img.classList.remove("pending");
+            if (typeof img.decode === "function") img.decode().then(reveal, reveal);
+            else img.addEventListener("load", reveal, { once: true });
+            img.addEventListener("error", reveal, { once: true });
+          }
           document.querySelector(".posters").append(selected);
           try { sessionStorage.setItem(key, selected.className); } catch { /* Optional across reloads. */ }
         }
@@ -298,6 +250,17 @@
         <span id="status" role="status">Downloading campus data…</span>
         <button id="retry" hidden>Try again</button>
       </div>
+      <script>
+        // Match the initial status label to baked vs procedural mode so fast loads never flicker.
+        {
+          const q = location.search;
+          const baked = !/[?&]procedural=/.test(q) && typeof DecompressionStream !== "undefined" && (
+            document.querySelector('meta[name="campus-root"]') ||
+            (/[?&]baked=(latest|1)(?:&|$)/.test(q) && document.querySelector('meta[name="campus-latest"]'))
+          );
+          if (baked) document.getElementById("status").textContent = "Loading campus…";
+        }
+      </script>
       <button id="start-page" hidden>
         <span>Click to start</span><span>Tap to start</span>
       </button>

@@ -46,7 +46,7 @@
   .plane { offset-distance: 30%; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .plane { animation: follow 5.2s linear forwards; }
+  .plane { animation: follow 5.2s linear both; }
   .windows path { animation: light-up .45s calc(.25s + var(--floor, 0) * .45s) both; }
   .windows g { animation: pulse 1.1s 3.5s ease-in-out 2; }
   .math { --unfurl: 3.8s; }
@@ -66,7 +66,7 @@
   .flutter { animation: beat .16s ease-in-out var(--beat, 0s) 44 alternate; }
 }
 
-@keyframes follow { to { offset-distance: 100%; } }
+@keyframes follow { from { offset-distance: 0%; } to { offset-distance: 100%; } }
 /* Local joint angles keep the hands on the roll through 35%, then on
    the ledge. The far arm is foreshortened in this three-quarter view. */
 @keyframes mc-lean {

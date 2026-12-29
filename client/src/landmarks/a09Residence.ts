@@ -142,7 +142,7 @@ export function buildBridge(b: EastBuckets, pavement: PavementIndex, terrain: Te
     acc.quad(v3(s1, a, y0), v3(s1, c, y0), v3(s1, c, y1), v3(s1, a, y1), col);
   };
   const concrete = color(0xc5bfb5), frame = color(0x46525c), glass = color(0x7ca7b6), w = BRIDGE.half, last = long - 0.02;
-  bar(b.panel, 0, last, -w, w, -0.85, 0, concrete);
+  bar(b.panel, 0, last, -w, w, -0.79, 0, concrete);
   bar(b.glass, 0, last, 0.12 - w, w - 0.12, 0.02, 2.42, glass);
   bar(b.roof, 0, last, -w - 0.06, w + 0.06, 2.42, 2.64, color(0x70757c));
   const bays = Math.round(long / 2.45);
@@ -155,7 +155,7 @@ export function buildBridge(b: EastBuckets, pavement: PavementIndex, terrain: Te
   for (const want of [17.17, 32.5, 47.7]) {
     const clear = (s: number) => [-0.45, 0, 0.45].every(o => [-1.3, 0, 1.3].every(side => !pavement.inPathMask(...at(s + o, side), 0xffff, 0) && !pavement.inParking(...at(s + o, side))));
     const s = [0, 0.4, -0.4, 0.8, -0.8, 1.2, -1.2, 1.7, -1.7, 2.2, -2.2, 2.8, -2.8, 3.4, -3.4].map(o => want + o).find(clear) ?? want;
-    const ring = [at(s - 0.385, -1.3), at(s + 0.385, -1.3), at(s + 0.385, 1.3), at(s - 0.385, 1.3)], foot = Math.min(...ring.map(c => terrain.heightAt(...c))) - 0.6, top = deck(s) - 0.83;
+    const ring = [at(s - 0.385, -1.3), at(s + 0.385, -1.3), at(s + 0.385, 1.3), at(s - 0.385, 1.3)], foot = Math.min(...ring.map(c => terrain.heightAt(...c))) - 0.6, top = deck(s) - 0.77;
     addRingWalls(b.panel, ring, foot, top, color(0xb2aba0));
     obstacles.push({ footprint: ring, maxY: top });
   }

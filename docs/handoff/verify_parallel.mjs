@@ -19,6 +19,6 @@ const file = path.join(out, "verify_shard.mjs");
 esbuild.buildSync({ stdin: { contents: src, resolveDir: root + "/tools", loader: "ts", sourcefile: "verify_scene.ts" }, bundle: true, platform: "node", format: "esm", outfile: file });
 const jobs = groups.filter(g => !only || g.some(n => only.split(",").includes(n))), t0 = Date.now(); let bad = 0, next = 0;
 await Promise.all(Array.from({ length: +max }, async () => { while (next < jobs.length) { const g = jobs[next++], t = Date.now(); await new Promise(done => {
-  const p = spawn(process.execPath, [file], { cwd: root, env: { ...process.env, SHARD: g.join(",") } }); let text = ""; p.stdout.on("data", d => text += d); p.stderr.on("data", d => text += d);
+  const p = spawn(process.execPath, ["--max-old-space-size=8192", file], { cwd: root, env: { ...process.env, SHARD: g.join(",") } }); let text = ""; p.stdout.on("data", d => text += d); p.stderr.on("data", d => text += d);
   p.on("close", code => { fs.writeFileSync(path.join(out, `shard_${g[0]}.log`), text); if (code) bad++; console.log(`--- ${g.join("+")} exit ${code} ${((Date.now() - t) / 1000).toFixed(0)}s\n` + (code ? text.slice(-3500) : text.split("\n").filter(l => /time|A09/.test(l)).join("\n"))); done(); }); }); } }));
 console.log(`${bad ? bad + " groups FAILED" : "ALL GROUPS PASSED"} of ${jobs.length} in ${((Date.now() - t0) / 1000).toFixed(0)}s (checks: ${names.length} + final)`); process.exit(bad ? 1 : 0);

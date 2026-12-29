@@ -49,16 +49,16 @@ export const M4 = {
 export const M3 = { main: [81, -243.4, 123.8, -196.6] as Box, bay: [80, -221.4, 81, -211.6] as Box, stair: [81, -243.4, 84.8, -237.2] as Box, base: [123.8, -236.8, 126.4, -203.4] as Box, top: 18.6,
   lofts: [[83.4, -221.2, 96.6, -203.4, 22.6], [83.6, -237, 96.4, -221.2, 22.2], [96.2, -236.8, 110.8, -225.6, 22.4], [106.8, -225.6, 113.2, -211.2, 21.8]] as [number, number, number, number, number][] };
 export const ERC = { body: [[90.2, -294.2], [124, -294.2], [124, -282], [120.4, -282], [120.4, -257.3], [90.2, -257.3], [90.2, -258.8], [86.2, -258.8], [86.2, -267.4], [83.2, -267.4], [83.2, -285], [90.2, -285]] as Vec2[],
-  stair: [79.2, -263.8, 86.2, -259.4] as Box, lift: [83, -267.4, 86.2, -263.8] as Box, porch: [85.2, -294.8, 90.2, -285] as Box, loft: [90.2, -275.6, 100.4, -266.8] as Box, roof: 15.4, tower: 18.6 };
+  stair: [79.2, -263.8, 86.2, -259.4] as Box, lift: [83.2, -267.4, 86.2, -263.8] as Box, porch: [85.2, -294.8, 90.2, -285] as Box, loft: [90.2, -275.6, 100.4, -266.8] as Box, roof: 15.4, tower: 18.6 };
 
 // ---- Central Services, the Commissary and General Services ----
-export const CSB = { low: [[135.2, -277.9], [156.1, -277.9], [156.1, -271.3], [138.6, -271.3], [138.6, -247], [135.2, -247]] as Vec2[], shed: [138.6, -271.3, 156, -247] as Box, tower: [156, -271.4, 163, -247] as Box, link: [163, -270.6, 167.2, -259.7] as Box, block: [167.2, -286.7, 186.2, -259.5] as Box,
+export const CSB = { low: [[135.2, -277.9], [156.1, -277.9], [156.1, -271.3], [138.6, -271.3], [138.6, -247], [135.2, -247]] as Vec2[], shed: [138.6, -271.3, 156, -247] as Box, tower: [156, -271.4, 163, -247] as Box, link: [163, -270.6, 167.2, -259.5] as Box, block: [167.2, -286.7, 186.2, -259.5] as Box,
   shelter: [186.2, -291.5, 195.5, -259.5] as Box, shedLow: 7.4, shedHigh: 16.2, stack: [172, -250] as Vec2, stackTop: 62 };
 /** Covered way out of the west side of the Commissary, open below its roof. */
 export const COM = { body: [[206.8, -292.1], [211.8, -292.1], [211.8, -282.9], [233.8, -282.9], [233.8, -292.1], [262.3, -292.1], [262.3, -289], [264.9, -289], [264.9, -252], [240.4, -252], [240.4, -259.2], [217, -259.2], [217, -274.6], [206.8, -274.6]] as Vec2[],
   canopies: [[206.8, -274.6, 217, -259.2], [211.8, -292.1, 219.4, -282.9], [262.3, -292.1, 264.9, -289], [235.4, -259.2, 240.4, -252]] as Box[], dock: [235.4, -259.2, 240.4, -252] as Box, fin: [219.1, -292.1, 219.4, -282.9] as Box, loft: [246, -292.1, 249.4, -284] as Box, top: 4.1 };
 export const GSC = { west: [[151, -245.3], [179.4, -245.3], [179.4, -214], [211.2, -214], [211.2, -188.9], [202, -188.9], [202, -190.3], [200.1, -190.3], [200.1, -188.9], [196.4, -188.9], [196.4, -190.2], [188.9, -190.2], [188.9, -188.9], [179.1, -188.9], [179.1, -190.3], [177.4, -190.3], [177.4, -188.9], [151, -188.9]] as Vec2[],
-  offices: [211.2, -214.2, 226.8, -188.4] as Box, stores: [[226.8, -245.1], [266.3, -245.1], [266.3, -198.1], [249.7, -198.1], [249.7, -199.2], [226.8, -199.2]] as Vec2[], lift: [226.8, -195.1, 230.8, -193.3] as Box, foot: [226.8, -199.2, 231.8, -193.3] as Box, dock: [223.2, -224.8, 226.8, -216.7] as Box, canopy: [179.4, -216.7, 226.8, -214] as Box };
+  offices: [211.2, -214, 226.8, -188.4] as Box, stores: [[226.8, -245.1], [266.3, -245.1], [266.3, -198.1], [249.7, -198.1], [249.7, -199.2], [226.8, -199.2]] as Vec2[], lift: [226.8, -195.1, 230.8, -193.3] as Box, foot: [226.8, -199.2, 231.8, -193.3] as Box, dock: [223.2, -224.8, 226.8, -216.7] as Box, canopy: [179.4, -216.7, 226.8, -214] as Box };
 
 // ---- Matthews Hall, set diagonally to the grid ----
 /** The frame of its two diagonal wings: `u` runs south-east along the front, `v` south-west. */
@@ -93,7 +93,7 @@ export const A16_PLANS: Record<string, Plan> = {
   "a16-m4": { datum: DATUM.m4, name: "Mathematics 4", ring: M4.upper, volumes: [solid(M4.upper, M4.roof, M4.deck), solid(M4.upper, M4.second, M4.second - 0.4), solid(M4.upper, M4.first, M4.first - 0.4), box(M4.canopy, 12.6, 11.9), box(M4.bridge, 13, 8.2), ...M4.columns.map(([x, z]) => box([x - 0.35, z - 0.35, x + 0.35, z + 0.35], M4.deck))] },
   w1342934521: { datum: DATUM.m3, ring: [[81, -243.4], [123.8, -243.4], [123.8, -236.8], [126.4, -236.8], [126.4, -203.4], [123.8, -203.4], [123.8, -196.6], [81, -196.6], [81, -211.6], [80, -211.6], [80, -221.4], [81, -221.4]], volumes: [box(M3.main, M3.top), box(M3.bay, M3.top), box(M3.stair, 19.8), box(M3.base, 5.2), ...M3.lofts.map(([a, b, c, d, y]) => box([a, b, c, d], y))] },
   w154056255: { datum: DATUM.erc, ring: [[85.2, -294.8], [90.2, -294.8], [90.2, -294.2], ...ERC.body.slice(1, 8), [86.2, -259.4], [79.2, -259.4], [79.2, -263.8], [83.2, -263.8], [83.2, -285], [85.2, -285]], volumes: [solid(ERC.body, ERC.roof), box(ERC.stair, ERC.tower), box(ERC.lift, ERC.tower), box(ERC.porch, 4.8, 3.6), box([85.2, -291.6, 90.2, -285], 4.8), box(ERC.loft, 17.4)] },
-  w43250641: { datum: DATUM.plant, ring: [[135.2, -277.9], [156.1, -277.9], [156.1, -271.4], [163, -271.4], [163, -270.6], [167.2, -270.6], [167.2, -286.7], [186.2, -286.7], [186.2, -259.5], [167.2, -259.5], [167.2, -259.7], [163, -259.7], [163, -247], [135.2, -247]], volumes: [
+  w43250641: { datum: DATUM.plant, ring: [[135.2, -277.9], [156.1, -277.9], [156.1, -271.4], [163, -271.4], [163, -270.6], [167.2, -270.6], [167.2, -286.7], [186.2, -286.7], [186.2, -259.5], [163, -259.5], [163, -247], [135.2, -247]], volumes: [
     solid(CSB.low, 7.4), ...[0, 1, 2, 3].map(i => box([138.6 + i * 4.35, -271.3, 142.95 + i * 4.35, -247], 9.6 + i * 2.2)), box(CSB.tower, 19.8), box(CSB.link, 7.4), box(CSB.block, 15), box(CSB.shelter, 4.2, 3.6), solid(arc(...CSB.stack, 3.2, 0, 330, 11), 12), solid(arc(...CSB.stack, 2.2, 0, 330, 11), CSB.stackTop, 12)] },
   w43250642: { datum: DATUM.plant, ring: COM.body, volumes: [solid(COM.body, COM.top), ...COM.canopies.map(b => box(b, COM.top, 3.5)), box(COM.dock, 0.95), box(COM.fin, 3.6), box(COM.loft, 5.2)] },
   w350394201: { datum: DATUM.stores, ring: [...GSC.west.slice(0, 3), [226.8, -214], [226.8, -245.1], [266.3, -245.1], [266.3, -198.1], [249.7, -198.1], [249.7, -199.2], [231.8, -199.2], [231.8, -193.3], [226.8, -193.3], [226.8, -188.4], [211.2, -188.4], ...GSC.west.slice(4)], volumes: [solid(GSC.west, 5), box(GSC.offices, 8.4), solid(GSC.stores, 7.8), box(GSC.lift, 9.6), box(GSC.foot, 3.6), box(GSC.dock, 4.8, 3.6), box(GSC.canopy, 5, 4.3)] },
@@ -105,6 +105,8 @@ export const A16_PLANS: Record<string, Plan> = {
   w382726586: { datum: DATUM.expansion, ring: [[-58, -358.2], [-25.2, -358.2], [-25.2, -359.4], [-18.2, -359.4], [-18.2, -320], [-7.4, -309.6], [-14.4, -304], [-19, -304.2], [-19, -299.6], [-37, -299.6], [-37.2, -319.2], [-58, -319.2]], volumes: [box(AHS.main, AHS.top), box(AHS.east, AHS.low), solid(AHS.wing, AHS.low), box(AHS.bridge, 4), box([-59, -359, -30, -358.2], 14.6, 4), box([-59, -358.2, -58, -348], 14.6, 4)] },
 };
 export const A16_BUILDINGS = new Set(Object.keys(A16_PLANS));
+/** Everything solid at the ground, with the free walls at Central Services. */
+export const A16_WALLS: Vec2[][] = [...Object.values(A16_PLANS).flatMap(({ volumes }) => volumes.filter(v => v.from < 0).map(v => v.ring)), ...([[185.85, -291.5, 195.5, -291.15], [185.85, -291.5, 186.2, -286.7], [135.2, -288.8, 135.55, -277.9], [147.05, -288.8, 147.4, -279.6], [135.2, -288.8, 147.4, -288.45]] as Box[]).map(boxRing)];
 
 const mapped = (ring: Vec2[]): Vec2[] => {
   const out = ring.map(p => site(...p)), area = out.reduce((sum, [a, b], i) => { const [c, d] = out[(i + 1) % out.length]; return sum + a * d - c * b; }, 0);

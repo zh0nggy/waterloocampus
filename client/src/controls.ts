@@ -2,9 +2,6 @@ import { MathUtils } from "three";
 import type { Motion, Player } from "./player";
 
 const keys = new Set(["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "ShiftLeft", "ShiftRight"]);
-const shortcuts: Record<string, string> = {
-  KeyV: "view", KeyB: "bike", KeyC: "outfit", KeyT: "tour", Slash: "help",
-};
 
 /** Keyboard and drag-to-look are always available; capture is an optional mouse shortcut. */
 export class ExplorerControls {
@@ -24,22 +21,25 @@ export class ExplorerControls {
     private canvas: HTMLCanvasElement,
     private player: Player,
     private paused: () => boolean,
-    private cancelTour: () => void,
+    private onBike: () => void,
+    private onView?: () => void,
   ) {
     addEventListener("keydown", e => {
       if (this.paused() || e.altKey || e.ctrlKey || e.metaKey) return;
       if (keys.has(e.code)) {
         e.preventDefault();
         this.held.add(e.code);
-        if (!e.code.startsWith("Shift")) this.cancelTour();
       } else if (e.code === "Space") {
         if (e.target instanceof HTMLButtonElement && e.target.matches(":focus-visible")) return;
         e.preventDefault();
         if (!e.repeat) this.jump = true;
-      } else if (shortcuts[e.code] && !e.repeat) {
+      } else if (e.code === "KeyB" && !e.repeat) {
         e.preventDefault();
-        document.querySelector<HTMLButtonElement>(`[data-action="${shortcuts[e.code]}"]`)?.click();
-      } else if (e.code === "Escape") this.cancelTour();
+        this.onBike();
+      } else if (e.code === "KeyV" && !e.repeat) {
+        e.preventDefault();
+        this.onView?.();
+      }
     });
     addEventListener("keyup", e => this.held.delete(e.code));
     addEventListener("blur", () => this.reset());
@@ -98,7 +98,6 @@ export class ExplorerControls {
     };
     stick.addEventListener("pointerdown", e => {
       if (this.paused() || this.stickId !== undefined) return;
-      this.cancelTour();
       this.stickId = e.pointerId;
       stick.setPointerCapture(e.pointerId);
       update(e);

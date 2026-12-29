@@ -1,13 +1,17 @@
-import type { Vec2, WorldData } from "@wc/shared";
+import type { ParkingLot, Vec2, WorldData } from "@wc/shared";
 import type { GradeZone } from "./a05Grade";
 import { site, toSite } from "./a05Site";
 import { GROUND } from "./a13Levels";
 import { A13_BUILDINGS, A13_DATUM, type Box } from "./a13Plans";
-import { a13Flights, A13_LOTS, ENTRIES, GRADED, GRADE_PLOTS, inPlotA13, JOINED, LEVELS, PLANES, RETAINING, SMOOTHED, SPOTS, SUNKEN, OVERLAID } from "./a13Site";
+import { a13Flights, A13_LOTS, BEDS, COURTS, ENTRIES, GRADED, GRADE_PLOTS, inPlotA13, JOINED, LANDINGS, LEVELS, LOT_LEVELS, PLANES, RACKS, RETAINING, SMOOTHED, SPOTS, SUNKEN, OVERLAID } from "./a13Site";
 import { landing } from "./a14Grade";
-import { outward } from "./a14Site";
+import { a14Flights, COURTS as EAST_COURTS, ENTRIES as EAST_ENTRIES, outward, RETAINING as EAST_WALLS } from "./a14Site";
+import { a15Flights, COURTS as WEST_COURTS, ENTRIES as WEST_ENTRIES, RETAINING as WEST_WALLS } from "./a15Site";
+import { a16Flights, COURTS as NORTH_COURTS, ENTRIES as NORTH_ENTRIES } from "./a16Site";
 import { pointInRing as inRing } from "./pavement";
 import type { Terrain } from "./terrain";
+import { walkGrade } from "./walkGrade";
+import { ZONES } from "./zones";
 
 // Finished ground of the arts, environment and south campus quarter (A13).
 // Courts and lawns follow the measured shape. Streets and walks keep a steady
@@ -122,7 +126,7 @@ export function a13Grades(terrain: Terrain, world: WorldData, others: GradeZone[
     else steady(h, line, (p.width ?? 2.4) / 2 + 0.5, (p.width ?? 2.4) / 2 + 2.4, 4, 3, free);
   }
   // A car park is one even plane, fitted to its ground without the foot of a bank
-  const even = (ring: Vec2[], reach: number): void => {
+  const even = (ring: Vec2[], reach: number, held?: number): void => {
     const all: [number, number, number][] = []; cells(bounds(ring), (k, x, z) => { if (inRing(x, z, ring)) all.push([k, x, z]); });
     // The rooms of PAS lie lower, right behind its wall
     const open = all.filter(([, x, z]) => z < 387 || x > -60), [ox, oz] = [all[0][1], all[0][2]]; let used = open, plane = [0, 0, 0];
@@ -134,11 +138,11 @@ export function a13Grades(terrain: Terrain, world: WorldData, others: GradeZone[
       const flat = plane; if (pass < 5) used = open.filter(([k, x, z]) => Math.abs(h[k] - flat[0] - flat[1] * (x - ox) - flat[2] * (z - oz)) < 0.25);
       if (used.length < open.length / 2) used = open;
     }
-    const level = (x: number, z: number) => plane[0] + plane[1] * (x - ox) + plane[2] * (z - oz), edge = [...ring, ring[0]];
+    const level = (x: number, z: number) => held !== undefined ? held + off : plane[0] + plane[1] * (x - ox) + plane[2] * (z - oz), edge = [...ring, ring[0]];
     for (const [k, x, z] of all) h[k] = level(x, z);
     beside(edge, reach, (k, d) => { const x = X0 + k % W, z = Z0 + Math.floor(k / W); if (!inRing(x, z, ring) && free(k)) h[k] += (level(x, z) - h[k]) * smooth((reach - d) / (reach - 0.6)); });
   };
-  for (const footprint of Object.values(A13_LOTS)) even(footprint.map(q => toSite(...q)), 4);
+  for (const [id, footprint] of Object.entries(A13_LOTS)) even(footprint.map(q => toSite(...q)), 4, LOT_LEVELS[id]);
   for (const ring of PLANES) even(ring, 3);
   for (const box of JOINED) cells(box, k => { share[k] = 1; });
   for (const [line, half, levels, over = 2] of GRADED) {
@@ -196,16 +200,42 @@ export function a13Grades(terrain: Terrain, world: WorldData, others: GradeZone[
 /** A few slopes cross the edge of the next quarters, so they are laid over the ground of both. */
 export function a13Overlays(terrain: Terrain, others: GradeZone[]): GradeZone[] {
   if (terrain.isFlat) return others;
-  return [...OVERLAID.map(([line, half, levels, over = 2]): GradeZone => {
-    const wide = half + over, marks = line.map((_, i) => lengthOf(line.slice(0, i + 1))), [a, b] = [line[0], line[line.length - 1]], len = Math.hypot(b[0] - a[0], b[1] - a[1]), u = (b[0] - a[0]) / len, v = (b[1] - a[1]) / len, w = wide + 1.5;
+  return [...OVERLAID.map(([line, half, levels, over = 2, cut]): GradeZone => {
+    const wide = half + Math.max(over, cut?.over ?? 0), marks = line.map((_, i) => lengthOf(line.slice(0, i + 1))), [a, b] = [line[0], line[line.length - 1]], len = Math.hypot(b[0] - a[0], b[1] - a[1]), u = (b[0] - a[0]) / len, v = (b[1] - a[1]) / len, w = wide + 1.5;
     const at = (s: number, side: number): Vec2 => [a[0] + u * s - v * side, a[1] + v * s + u * side];
     return { ring: [at(-w, -w), at(len + w, -w), at(len + w, w), at(-w, w)], level: (x, z, ground) => {
-      const base = others.find(q => inRing(x, z, q.ring))?.level(x, z, ground) ?? ground; let near = Infinity, y = 0;
+      const base = others.find(q => inRing(x, z, q.ring))?.level(x, z, ground) ?? ground; let near = Infinity, y = 0, along = 0;
       for (let i = 1; i < line.length; i++) {
         const [p, q] = [line[i - 1], line[i]], long = marks[i] - marks[i - 1], t = Math.max(0, Math.min(1, ((x - p[0]) * (q[0] - p[0]) + (z - p[1]) * (q[1] - p[1])) / (long * long))), d = Math.hypot(p[0] + (q[0] - p[0]) * t - x, p[1] + (q[1] - p[1]) * t - z);
-        if (d < near) { near = d; y = levels[i - 1] + (levels[i] - levels[i - 1]) * t; }
+        if (d < near) { near = d; y = levels[i - 1] + (levels[i] - levels[i - 1]) * t; along = marks[i - 1] + long * t; }
       }
-      return base + (y + A13_DATUM - terrain.parkingLift - base) * smooth((wide - near) / (over - 0.4));
+      const by = y + A13_DATUM - terrain.parkingLift - base, laid = by * smooth((half + over - near) / (over - 0.4)); if (!cut) return base + laid;
+      // The part that cuts into a bank runs out over the next five metres
+      const only = Math.min(0, by) * smooth((half + cut.over - near) / (cut.over - 0.4)), share = smooth((along - cut.until) / 5);
+      return base + only + (laid - only) * share;
     } };
   }), ...others];
+}
+
+/** The last step: steady walks and drives over the whole zone, also where it lies on ground of the next quarters. */
+export function a13Walks(world: WorldData, parking: ParkingLot[], terrain: Terrain): GradeZone[] {
+  const off = A13_DATUM - terrain.parkingLift, zone = ZONES.get("A13")!.map(p => toSite(...p));
+  // The walk along University Avenue follows the outline, so the ground is smoothed across it there
+  const ring = zone.map(([x, z]): Vec2 => x < -150 && z > 550 ? [x - 7.6, z + 4.8] : [x, z]);
+  const walls = [...RETAINING, ...EAST_WALLS, ...WEST_WALLS].map(([a, b]) => ({ a, b, box: bounds([a, b], 0.01) }));
+  const doors = [...EAST_ENTRIES, ...WEST_ENTRIES, ...NORTH_ENTRIES].map(e => landing(e)).filter(([a, b, c, d]) => inRing((a + c) / 2, (b + d) / 2, zone));
+  return walkGrade({
+    ring, stairs: [...a13Flights, ...a14Flights, ...a15Flights, ...a16Flights],
+    doors: [...ENTRIES.filter(e => !e.steps).map((e): [Box, number] => [landing(e), e.y - 0.02 + off]), ...LANDINGS.map(([b, y]): [Box, number] => [b, y + off])],
+    courts: [...COURTS, ...EAST_COURTS, ...WEST_COURTS, ...NORTH_COURTS].map(c => c.ring),
+    beds: [...BEDS, ...[...COURTS, ...EAST_COURTS, ...WEST_COURTS, ...NORTH_COURTS].flatMap(c => c.lawns ?? [])],
+    pads: RACKS.map(([x, z, dx, dz, n]) => { const long = n * 0.4 + 0.6, deep = 1.5; return ([[-long, -deep], [long, -deep], [long, deep], [-long, deep]] as Vec2[]).map(([u, v]): Vec2 => [x - dz * u + dx * v, z + dx * u + dz * v]); }),
+    // The doors of the next quarters keep their ground
+    keep: doors.map(([a, b, c, d]): Box => [a - 0.6, b - 0.6, c + 0.6, d + 0.6]), walls: walls.map(({ a, b }): [Vec2, Vec2] => [a, b]),
+    apart: (x, z, u, v) => walls.some(({ a, b, box }) => {
+      if (Math.max(x, u) < box[0] || Math.min(x, u) > box[2] || Math.max(z, v) < box[1] || Math.min(z, v) > box[3]) return false;
+      const side = (p: Vec2, q: Vec2, r: Vec2) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+      return side(a, b, [x, z]) * side(a, b, [u, v]) < 0 && side([x, z], [u, v], a) * side([x, z], [u, v], b) < 0;
+    }),
+  }, world, parking, terrain);
 }

@@ -114,9 +114,26 @@ export function forEachCurbRun(
   }
 }
 
+const RING_BOX_CACHE = new WeakMap<Vec2[], [number, number, number, number]>();
+
 export function pointInRing(x: number, y: number, ring: Vec2[]): boolean {
+  const n = ring.length;
+  if (n >= 6) {
+    let box = RING_BOX_CACHE.get(ring);
+    if (!box) {
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      for (let i = 0; i < n; i++) {
+        const px = ring[i][0], py = ring[i][1];
+        if (px < minX) minX = px; if (px > maxX) maxX = px;
+        if (py < minY) minY = py; if (py > maxY) maxY = py;
+      }
+      box = [minX, maxX, minY, maxY];
+      RING_BOX_CACHE.set(ring, box);
+    }
+    if (x < box[0] || x > box[1] || y < box[2] || y > box[3]) return false;
+  }
   let inside = false;
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+  for (let i = 0, j = n - 1; i < n; j = i++) {
     const yi = ring[i][1], yj = ring[j][1];
     if ((yi > y) === (yj > y)) continue;
     const xi = ring[i][0], xj = ring[j][0];
@@ -399,12 +416,13 @@ export class PavementIndex {
     margin = 0.0,
     skipPathIdx = -1,
     skipSegIdx = -1,
+    skipPaths?: ReadonlySet<number>,
   ): boolean {
     const list = this.getSegBucket(this.cell(x), this.cell(y));
     if (!list) return false;
     for (let k = 0; k < list.length; k++) {
       const s = this.segs[list[k]];
-      if ((s.kindBit & kindMask) === 0) continue;
+      if ((s.kindBit & kindMask) === 0 || skipPaths?.has(s.pathIdx)) continue;
       if (s.pathIdx === skipPathIdx && Math.abs(s.segIdx - skipSegIdx) <= 1) continue;
       const r = s.halfW + margin;
       let t = ((x - s.ax) * s.dx + (y - s.ay) * s.dy) * s.invL2;

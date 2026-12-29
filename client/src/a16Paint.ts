@@ -19,6 +19,8 @@ const across = (z: number): [number, number] => { const i = Math.max(1, LANE.fin
 /** The way across Ring Road to the trail: middle of both ends. */
 const TABLE: [Vec2, Vec2] = [[247.5, -354.7], [252, -360.5]];
 
+/** Warning plates, each as a line of 0.6 m width. */
+export const PLATES: [Vec2, Vec2][] = [[[267, -184.9], [268.7, -185.1]], [[268, -174.6], [269.7, -174.1]], [[-12, -380.3], [-9.9, -380.3]], [[-12.85, -368.7], [-11.25, -366.9]]];
 /** The painted shapes by colour, as quads in east and north. */
 export function a16Paint(): { quads: Vec2[][]; color: number; lift?: number }[] {
   const sheet = (color: number) => {
@@ -73,7 +75,7 @@ export function a16Paint(): { quads: Vec2[][]; color: number; lift?: number }[] 
   for (const z of [-433.5, -413]) { arrow(19.9, z, -1, -1); arrow(23.5, z, -1, 0); arrow(27.1, z, -1, 1); }
   // Accessible bays beside Davis Centre
   for (const z of [-123.9, -117.5]) { const [a, b] = across(z), x = (a + b) / 2; blue.line([x - 0.7, z], [x + 0.7, z], 1.4); }
-  // Plates at the corners of William Tutte Way
-  for (const [p, q] of [[[269.6, -185.8], [271, -184.4]], [[269.6, -174.4], [271, -175.6]], [[-12.3, -379.3], [-9.7, -379.3]], [[-12.3, -369.5], [-9.7, -368]]] as [Vec2, Vec2][]) warning.line(p, q, 0.6);
+  // Plates on the sidewalk at both ends of a crossing, in line with it and clear of the kerb
+  for (const [p, q] of PLATES) warning.line(p, q, 0.6);
   return [yellow, white, warning, blue, ...rainbow].map(({ quads, color }) => ({ quads, color }));
 }

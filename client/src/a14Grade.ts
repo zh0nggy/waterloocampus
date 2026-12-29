@@ -3,7 +3,7 @@ import type { GradeZone } from "./a05Grade";
 import { site, toSite } from "./a05Site";
 import { MEASURED } from "./a14Levels";
 import { A14_BUILDINGS, A14_DATUM, A14_PLANS, BURIED } from "./a14Plans";
-import { a14Flights, A14_LOTS, A14_YARD, COURTS, DUG, ENTRIES, EVEN_ROUTES, GRADED, GRADE_PLOT, LANDING_EAST, LAUREL_TRAIL, LEVELS, outward, POOLS, quadLevel, RETAINING, SPOTS, type Court } from "./a14Site";
+import { a14Flights, A14_LOTS, A14_YARD, COURTS, DUG, ENTRIES, EVEN_ROUTES, GRADED, GRADE_PLOT, LANDING_EAST, LAUREL_TRAIL, LEVELS, outward, POOLS, quadLevel, RETAINING, SPOTS, STAIR_SLOPES, CURB_NORTH, TRAIL_NORTH, TRAIL_SEAM, type Court } from "./a14Site";
 import type { Terrain } from "./terrain";
 import { pointInRing as inRing } from "./pavement";
 
@@ -178,13 +178,14 @@ function settled(terrain: Terrain, world: WorldData, share: Float32Array): Float
     const beside = parted[k], mean = beside ? beside.reduce((s, q) => s + h[q], 0) / beside.length : (h[k - 1] + h[k + 1] + h[k - W] + h[k + W]) / 4, p = pull[k];
     h[k] += (p > 0.05 ? 1.2 : 1.6) * (mean + p * (aim[k] - mean) - h[k]);
   }
-  // The ground runs below the treads of every stair, or it would come up through them
-  for (const { x: ox, z: oz, dx, dz, width, top, run, foot: given, ramp } of a14Flights) {
+  // The ground runs below the treads of every stair, or it would come up through them, but not below its foot, where the paving would dip in front of the last step
+  for (const flight of a14Flights) {
+    const { x: ox, z: oz, dx, dz, width, top, run, foot: given } = flight, slope = STAIR_SLOPES.includes(flight), ramp = flight.ramp && !slope;
     const at = (x: number, z: number) => h[Math.max(0, Math.min(D - 1, Math.round(z - Z0))) * W + Math.max(0, Math.min(W - 1, Math.round(x - X0)))] + lift;
     const long = run ?? Math.max(0.3, (top - at(ox + dx * 1.5, oz + dz * 1.5)) / 0.17 * 0.3), foot = given ?? at(ox + dx * long, oz + dz * long); if (ramp || top - foot < 0.5) continue;
-    const riser = (top - foot) / Math.max(1, Math.round((top - foot) / 0.17)), half = width / 2 + 0.3, u = [ox - Math.abs(dz) * half, oz - Math.abs(dx) * half, ox + dx * long + Math.abs(dz) * half, oz + dz * long + Math.abs(dx) * half];
+    const riser = slope ? 0 : (top - foot) / Math.max(1, Math.round((top - foot) / 0.17)), half = width / 2 + (slope ? 0 : 0.3), u = [ox - Math.abs(dz) * half, oz - Math.abs(dx) * half, ox + dx * long + Math.abs(dz) * half, oz + dz * long + Math.abs(dx) * half];
     for (let z = Math.ceil(Math.min(u[1], u[3])); z <= Math.max(u[1], u[3]); z++) for (let x = Math.ceil(Math.min(u[0], u[2])); x <= Math.max(u[0], u[2]); x++) {
-      const s = (x - ox) * dx + (z - oz) * dz, k = (z - Z0) * W + x - X0; if (s > 0.05 && s < long) h[k] = Math.min(h[k], top - (top - foot) * s / long - riser - 0.05);
+      const s = (x - ox) * dx + (z - oz) * dz, k = (z - Z0) * W + x - X0; if (s > 0.05 && s < long) h[k] = Math.min(h[k], Math.max(foot - lift, top - (top - foot) * s / long - riser - 0.05));
     }
   }
   for (const [a, b, c, d] of POOLS) for (let z = Math.ceil(b); z <= d; z++) for (let x = Math.ceil(a); x <= c; x++) h[(z - Z0) * W + x - X0] -= 0.1;
@@ -212,7 +213,7 @@ const sampled = (h: Float32Array, walls: [Vec2, Vec2][] = []): Level => (x, z) =
 };
 
 /** A route level across with a steady grade, which eases into the ground on both sides. It can dip where a walk comes down to a crossing. */
-function strip(terrain: Terrain, base: (x: number, z: number, ground: number) => number, line: Vec2[], core: number, west: number, east: number, falls: [number, number, number][] = []): GradeZone {
+function strip(terrain: Terrain, base: (x: number, z: number, ground: number) => number, line: Vec2[], core: number, west: number, east: number, falls: [number, number, number][] = [], coreEast = core, reach = 8, spread: (z: number) => [number, number] = () => [west, east], hold?: { at: Vec2; y: number; half: number }): GradeZone {
   const side = (left: number): Vec2[] => line.map((p, i) => { const a = line[Math.max(0, i - 1)], b = line[Math.min(line.length - 1, i + 1)], len = Math.hypot(b[0] - a[0], b[1] - a[1]); return [p[0] - (b[1] - a[1]) / len * left, p[1] + (b[0] - a[0]) / len * left]; });
   const raw: number[] = []; let past = 0;
   for (let i = 1; i < line.length; i++) {
@@ -220,12 +221,14 @@ function strip(terrain: Terrain, base: (x: number, z: number, ground: number) =>
     for (let s = raw.length; s <= past + len; s++) { const t = (s - past) / len; const x = a[0] + (b[0] - a[0]) * t, z = a[1] + (b[1] - a[1]) * t; raw.push(base(x, z, terrain.heightAt(...site(x, z)))); }
     past += len;
   }
-  let even = raw; for (let pass = 0; pass < 2; pass++) even = even.map((_, i) => { const r = Math.min(8, i, raw.length - 1 - i), part = even.slice(i - r, i + r + 1); return part.reduce((a, v) => a + v, 0) / part.length; });
+  let even = raw; for (let pass = 0; pass < 2; pass++) even = even.map((_, i) => { const r = Math.min(reach, i, raw.length - 1 - i), part = even.slice(i - r, i + r + 1); return part.reduce((a, v) => a + v, 0) / part.length; });
   const dips = falls.map(([x, z, by]) => [onLine(x, z, line).s, by]);
   even = even.map((h, s) => dips.reduce((y, [at, by]) => y - by * smooth(1.15 - Math.abs(s - at) / 26), h));
+  // A level stretch, for a landing beside the line
+  if (hold) { const at = onLine(...hold.at, line).s; even = even.map((h, s) => h + (hold.y - h) * smooth((hold.half + 5 - Math.abs(s - at)) / 5)); }
   const road = [...line, ...side(west).reverse()];
   return { ring: [...side(west), ...side(-east).reverse()], level: (x, z, old) => {
-    const ground = base(x, z, old), { d, s } = onLine(x, z, line), wide = inRing(x, z, road) ? west : east, k = Math.min(even.length - 1.001, s), i = Math.floor(k), t = smooth((wide - d) / (wide - core)) * smooth(s / 6) * smooth((past - s) / 6);
+    const ground = base(x, z, old), { d, s } = onLine(x, z, line), onWest = inRing(x, z, road), wide = spread(z)[onWest ? 0 : 1], flat = onWest ? core : coreEast, k = Math.min(even.length - 1.001, s), i = Math.floor(k), t = smooth((wide - d) / (wide - flat)) * smooth(s / 6) * smooth((past - s) / 6);
     return ground + (even[i] + (even[i + 1] - even[i]) * (k - i) - ground) * t;
   } };
 }
@@ -255,4 +258,31 @@ export function a14Grades(terrain: Terrain, world: WorldData): GradeZone[] {
     ...EVEN_ROUTES.map(({ line, core, wide }) => strip(terrain, base, line, core, wide, wide)),
     { ring: GRADE_PLOT, level: plot },
   ];
+}
+
+/** Ring Road crosses from one graded area into the next here. Its asphalt and the sidewalk beside it share one level across, with a steady grade along them, over the seams. */
+export const RING_PROFILES: { line: Vec2[]; west: number; east: number; wideWest: number; wideEast: number; /** How far the banks reach on each side where there is less room. */ spread?: (z: number) => [number, number] }[] = [
+  { line: [[293, -73.4], [296, -59.4], [299.4, -44.8], [302.2, -31.4], [304.4, -23.1], [306.5, -16.2], [312.5, 4], [315.5, 14]], west: 6.4, east: 7.4, wideWest: 12.5, wideEast: 12.5 },
+  // The sidewalk of the campus lies on the same level as the curb it touches
+  { line: [[325.4, 44], [332.4, 62.5], [337.8, 77], [357.8, 124.7], [363.3, 135.9], [382.5, 176.7], [388.4, 191.8], [390.3, 199.5], [391.1, 205.5], [391, 210.4], [390, 220.5], [388, 230.2], [385.8, 234.8], [383.1, 240.7], [379.9, 246], [376.5, 250.2], [373.5, 254.3], [366.2, 261.2], [355.9, 269.1], [336.6, 284.4]], west: 7.2, east: 5.2, wideWest: 14, wideEast: 12, spread: z => [11.5 + 2.5 * smooth((z - 115) / 19), 9 + 3 * smooth((z - 200) / 12)] },
+];
+export function a14Overlays(terrain: Terrain, grounds: GradeZone[]): GradeZone[] {
+  if (terrain.isFlat) return grounds;
+  const before = (x: number, z: number, ground: number) => grounds.find(q => inRing(x, z, q.ring))?.level(x, z, ground) ?? ground;
+  const profiles = RING_PROFILES.map(({ line, west, east, wideWest, wideEast, spread }) => strip(terrain, before, line, west, wideWest, wideEast, [], east, 14, spread)), level = (x: number, z: number, ground: number) => profiles.find(q => inRing(x, z, q.ring))?.level(x, z, ground) ?? before(x, z, ground);
+  // Under the steps from the north crossing the ground follows their slope. Their head is level with the trail and their foot with the curb
+  const flight = a14Flights.find(f => f.top === TRAIL_NORTH)!, x1 = flight.x, x0 = x1 - flight.run!, half = flight.width / 2, high = TRAIL_NORTH - terrain.parkingLift - 0.02, low = CURB_NORTH - terrain.parkingLift - 0.02;
+  // Laurel Trail crosses the edge of the quarter here. One profile, level across, carries it over, and it runs level past the head of the steps
+  const trail = strip(terrain, level, TRAIL_SEAM, 1.8, 3.8, 3.8, [], 1.8, 12, undefined, { at: [x1 + 2.7, flight.z], y: high, half: half + 1 });
+  const steps: GradeZone = { ring: [[x0 - 5, flight.z - half - 3], [x1 + 3, flight.z - half - 3], [x1 + 3, flight.z + half + 3], [x0 - 5, flight.z + half + 3]], level: (x, z, ground) => {
+    const old = inRing(x, z, trail.ring) ? trail.level(x, z, ground) : level(x, z, ground), t = (x - x0) / (x1 - x0), y = t <= 0 ? low : t >= 1 ? high : low + (high - low) * t - 0.2 * smooth(t * 5) * smooth((1 - t) * 8);
+    return old + (y - old) * smooth((half + 3 - Math.abs(z - flight.z)) / 2.4) * smooth((x - x0 + 5) / 2) * smooth((x1 + 3 - x) / 2.2);
+  } };
+  // From the south crossing the concrete falls evenly to the sidewalk of University Avenue, level across, without the hump of the old bank
+  const walk: Vec2[] = [[392.6, 230.8], [403.8, 231.7], [409.5, 230.9]], at = ([x, z]: Vec2) => level(x, z, terrain.heightAt(...site(x, z))), top = at(walk[0]), foot = at(walk[2]);
+  const south: GradeZone = { ring: [[392.4, 223], [411.5, 223], [411.5, 238], [392.4, 238]], level: (x, z, ground) => {
+    const old = level(x, z, ground), { d, s } = onLine(x, z, walk), y = top + (foot - top) * Math.max(0, Math.min(1, (s - 1.8) / 10.4));
+    return old + (y - old) * smooth(((z < 231 ? 7.4 : 5) - d) / (z < 231 ? 5 : 2.6)) * smooth((x - 392.4) / 1.4) * smooth((411.5 - x) / 2);
+  } };
+  return [steps, trail, south, ...profiles, ...grounds];
 }

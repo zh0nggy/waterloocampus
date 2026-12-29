@@ -55,10 +55,17 @@ export function buildPhysics(m: Block): void {
   m.face("W", l).rect(b.panel, 126.3, 127.1, 3.8, 11.2, SLATE, 0.03);
   foldedHall(m.face("S", P.hall[3]), 109.4, 153.2, 12, 0, 2.65, 3.35, 3.8, { glass: SKY, plinth: MAIZE, out: s - P.hall[3] });
   foldedHall(m.face("N", P.hall[1]), 109.4, 153.2, 12, 0, 2.65, 3.35, 3.8, { glass: SKY, plinth: MAIZE, out: P.hall[1] - t, skip: [5, 6, 7, 8] });
+  // The lobby covers only part of two bays. Glass and brick close the rest of the wall on both sides of it
+  { const f = m.face("N", P.hall[1]), [x0, , x1] = P.lobby, bay = (153.2 - 109.4) / 12, from = 109.4 + 5 * bay, to = 109.4 + 9 * bay, low = Math.max(0, f.base((from + x0) / 2)) + 0.35;
+    f.glaze(from + 0.14, x0, low, 3.35, { panes: 2, frame: SILVER, glass: SKY, rim: 0, out: -0.02 }); f.rect(b.panel, from, x0, -5, low + 0.02, MAIZE, 0.01); f.rect(b.brick, x1 - 0.05, to + 0.14, -5, 3.76, RED, 0.01); f.rect(b.brick, x0 - 0.05, x1, 3.2, 3.76, RED, 0.01); }
   // The west end is a plain wall with one door under the overhang
   m.box(b.brick, [P.hall[0], P.hall[1] + 0.05, P.hall[0] + 0.4, P.hall[3] - 0.05], -5, 3.76, MAIZE, { roof: null });
   { const f = m.face("W", P.hall[0]); f.box(b.panel, P.hall[1], P.hall[3], 3.1, 3.78, P.hall[0] - l, PALE); for (const z of [P.hall[1] + 0.2, P.hall[3] - 0.2]) f.box(b.panel, z - 0.2, z + 0.2, Math.min(0, f.base(z)) - 0.5, 3.2, 0.5, PALE); }
-  { const w = m.face("W", P.hall[0]), f = m.face("S", P.hall[3]); w.door(133, Math.max(0, w.base(133)) + 0.02, 1.2, { frame: SILVER, col: SLATE, out: 0.06, glass: 0.25 }); f.door(144.1, Math.max(0, f.base(144.1)) - 0.02, 1.9, { frame: SILVER, col: SILVER, out: 0.1 }); }
+  { const w = m.face("W", P.hall[0]), f = m.face("S", P.hall[3]); // The leaves reach down to the paving, which lies lower than the floor inside
+    const sill = (g: Face, at: number) => { const y = g.base(at) + 0.02; return [y, Math.max(0, y) + 2.3 - y]; }, [a, tall] = sill(w, 133), [c, high] = sill(f, 144.1);
+    w.door(133, a, 1.2, { h: tall, frame: SILVER, col: SLATE, out: 0.06, glass: 0.25 }); f.door(144.1, c, 1.9, { h: high, frame: SILVER, col: SILVER, out: 0.1 }); }
+  // Its foot reaches the ground, which falls away on both sides
+  m.box(b.panel, [P.joint[0], P.joint[1] + 0.02, P.joint[2], P.joint[3] - 0.02], -5, -0.39, SLATE, { roof: null });
   m.box(b.glass, [P.joint[0] - 0.02, P.joint[1], P.joint[2], P.joint[3]], -0.4, 11.2, SKY, { roof: ROOF, coping: IRON, rise: 0.15 });
   for (const f of [m.face("N", P.joint[1]), m.face("S", P.joint[3])]) { for (const y of [3.6, 7.4]) f.box(b.trim, P.joint[0], P.joint[2], y - 0.2, y + 0.2, 0.05, SLATE); f.fins(P.joint[0] + 0.8, P.joint[2] - 0.8, 1, -0.4, 11.2, SILVER, 0.07, 0.06); }
   { const f = m.face("W", P.lobby[0]), g = m.face("E", P.lobby[2]); for (const q of [f, g]) q.glaze(117.5, 124.1, Math.max(0.35, q.base(121) + 0.2), 2.9, { panes: 4, frame: SILVER, glass: SKY }); }
@@ -99,7 +106,7 @@ export function buildEIT(m: Block): void {
   // Glazed lobby under the overhang, with a porch before its east half
   { const [l, t, r, s] = E.porch, y = back.base(171) + 0.05;
     back.glaze(164.8, l, y, E.soffit - 0.05, { panes: 4, bars: [1.2, 3.3], frame: SILVER, glass: SKY }); back.glaze(l, 172.9, 1.35, E.soffit - 0.05, { panes: 2, bars: [3.3], frame: SILVER, glass: SKY });
-    m.box(b.glass, E.porch, -4, 1.05, SKY, { roof: null }); m.box(b.panel, [l - 0.12, t - 0.15, r + 0.12, s], 1.05, 1.3, IVORY, { under: IVORY });
+    m.box(b.panel, E.porch, -5, y + 0.02, SILVER, { roof: null }); m.box(b.glass, E.porch, y + 0.02, 1.05, SKY, { roof: null }); m.box(b.panel, [l - 0.12, t - 0.15, r + 0.12, s], 1.05, 1.3, IVORY, { under: IVORY });
     for (const [side, line, a, c, panes] of [["N", t, l, r, 3], ["W", l, t, s, 2], ["E", r, t, s, 2]] as ["N" | "W" | "E", number, number, number, number][]) m.face(side, line).glaze(a + 0.02, c - 0.02, y, 1.02, { panes, bars: [0.6], frame: SILVER, glass: SKY });
     m.face("N", t).box(b.trim, l + 0.15, r - 0.35, 1, 1.32, 0.22, IRON); m.box(b.glass, [l + 0.05, t + 0.35, l + 0.12, s], 1.3, E.soffit, SKY, { roof: null });
     // Lights along the brick between both rows of windows

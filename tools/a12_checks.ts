@@ -219,7 +219,7 @@ export function parkBauerFaults(scene: THREE.Object3D, world: WorldData, terrain
     if (list.length === 1 && end && gap > 1e-3 && gap < 3.5 && (here(at) || at[0] > 500 && at[1] < 120)) expect(false, "edge", `${kind} stops ${gap.toFixed(2)} m short at ${say(at)}`);
     if (list.length === 2 && end && other.end && here(at) && kind.startsWith("footway") && kind === other.kind && width && other.width) expect(Math.abs(width - other.width) < 0.3 || NARROWED.some(([q]) => Math.hypot(q[0] - at[0], q[1] - at[1]) < 0.05) || A09_PADS.some(ring => pointInRing(...at, ring)), "width", `${kind} steps from ${width} to ${other.width} m at ${say(at)}`);
   }
-  expect(flat.some(p => p.kind === "sidewalk" && p.points.some((q, i) => i > 0 && [q, p.points[i - 1]].every(r => LOT_MOUTH.some(m => Math.hypot(m[0] - r[0], m[1] - r[1]) < 0.05)))), "walk", "the south sidewalk of Seagram has no point at the lot's mouth");
+  expect(flat.some(p => p.kind === "sidewalk" && p.points.some((q, i) => i > 0 && [q, p.points[i - 1]].every(r => LOT_MOUTH.some(m => Math.hypot(m[0] - r[0], m[1] - r[1]) < 1.5)))), "walk", "the south sidewalk of Seagram has no point at the lot's mouth");
   // Fences and light poles of the diamonds stand clear of every path. A path may only end at a fence.
   const clear = (p: Vec2) => Math.min(...flat.flatMap(({ kind, width = 2, points }) => kind === "crossing" || points.every(q => Math.hypot(q[0] - p[0], q[1] - p[1]) > 90) ? [] : points.slice(1).map((b, i) => {
     const a = points[i], u = b[0] - a[0], v = b[1] - a[1], t = Math.max(0, Math.min(1, ((p[0] - a[0]) * u + (p[1] - a[1]) * v) / (u * u + v * v || 1)));

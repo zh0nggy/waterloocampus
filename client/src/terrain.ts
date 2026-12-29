@@ -4,16 +4,16 @@ import { a06LotLevels, A06_SLOPED_LOTS } from "./a06Site";
 import { A04_LOT_IDS } from "./a04Site";
 import { A07_LOT_IDS } from "./a07Site";
 import { A08_LOT_IDS } from "./a08Site";
-import { A09_LOT_IDS, A09_POLY, A09_ROAD_LOTS } from "./a09Site";
+import { A09_LOT_IDS, A09_ROAD_LOTS } from "./a09Site";
 import { A10_LOT_IDS, type SeagramStop } from "./a10Site";
-import { A11_LOT_IDS, A11_RING, A11_ROAD_LOTS, A11_SEAMS } from "./a11Site";
-import { A12_LOT_IDS, A12_RING } from "./a12Site";
-import { A13_LOT_IDS, A13_PIECES } from "./a13Site";
-import { A14_LOT_IDS, A14_RING } from "./a14Site";
-import { A15_LOT_IDS, A15_RING } from "./a15Site";
-import { A16_LOT_IDS, A16_PIECES, A16_SEAMS } from "./a16Site";
+import { A11_LOT_IDS, A11_ROAD_LOTS } from "./a11Site";
+import { A12_LOT_IDS } from "./a12Site";
+import { A13_LOT_IDS } from "./a13Site";
+import { A14_LOT_IDS } from "./a14Site";
+import { A15_LOT_IDS } from "./a15Site";
+import { A16_LOT_IDS } from "./a16Site";
 import type { GradeZone } from "./a05Grade";
-import { A05_LOT_LEVELS, A05_SLOPED_LOTS, a05LotLevel, a05PadLevel, LESTER_LOTS, type SiteSteps, site, toSite } from "./a05Site";
+import { A05_LOT_LEVELS, A05_SLOPED_LOTS, a05LotLevel, a05PadLevel, LESTER_LOTS, type SiteSteps, site } from "./a05Site";
 import { campusDoors } from "./a03Access";
 import { enToTpr, platformBays, tprToEN, TPR_UN, TPR_UX } from "./transitPlaza";
 import { e7Court, type E5Stair, type IslandAccess } from "./a02Access";
@@ -121,44 +121,6 @@ export const A08_POLY: Vec2[] = [[432.51, 806.86], [625.65, 902.31], [969.4, 902
 /** Seagram to the light rail. The south-west side runs beyond the tracks to keep it convex. */
 export const A10_POLY: Vec2[] = [[653, -153], [668, -128.8], [898, 57], [969.4, 109], [969.4, -469], [941.2, -470], [652, -166]];
 
-interface PolyBox { minX: number; maxX: number; minY: number; maxY: number }
-function makePolyBox(ring: Vec2[]): PolyBox {
-  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-  for (let i = 0; i < ring.length; i++) {
-    const x = ring[i][0], y = ring[i][1];
-    if (x < minX) minX = x; if (x > maxX) maxX = x;
-    if (y < minY) minY = y; if (y > maxY) maxY = y;
-  }
-  return { minX, maxX, minY, maxY };
-}
-
-const A01_GUARD_BOX = makePolyBox(A01_GUARD);
-const A02_BOX = makePolyBox(A02_POLY);
-const A03_BOX = makePolyBox(A03_POLY);
-const A04_BOX = makePolyBox(A04_POLY);
-const A05_BOX = makePolyBox(A05_POLY);
-const A06_BOX = makePolyBox(A06_POLY);
-const A07_BOX = makePolyBox(A07_POLY);
-const A08_BOX = makePolyBox(A08_POLY);
-const A09_BOX = makePolyBox(A09_POLY);
-const A10_BOX = makePolyBox(A10_POLY);
-const A11_BOX = makePolyBox(A11_RING);
-const A12_BOX = makePolyBox(A12_RING);
-const A14_BOX = makePolyBox(A14_RING);
-const A15_BOX = makePolyBox(A15_RING);
-const A13_BOXES = A13_PIECES.map(ring => ({ ring, box: makePolyBox(ring) }));
-const A16_BOXES = [...A16_PIECES, ...A16_SEAMS].map(ring => ({ ring, box: makePolyBox(ring) }));
-const SEAM_BOXES = A11_SEAMS.map(ring => ({ ring, box: makePolyBox(ring) }));
-
-function inRingBox(e: number, n: number, ring: Vec2[], box: PolyBox): boolean {
-  return e >= box.minX && e <= box.maxX && n >= box.minY && n <= box.maxY && pointInRing(e, n, ring);
-}
-
-function withinRingBox(e: number, n: number, ring: Vec2[], box: PolyBox, pad: number, pad2: number): boolean {
-  if (e < box.minX - pad || e > box.maxX + pad || n < box.minY - pad || n > box.maxY + pad) return false;
-  return pointInRing(e, n, ring) || distSqToRing(e, n, ring) <= pad2;
-}
-
 // Next to a wall the average of both sides would shade the level pad as a
 // slope. Designed ground takes the gentler side there instead.
 function centralSlope(before: number, h: number, after: number, step: number, crisp: boolean): number {
@@ -167,46 +129,9 @@ function centralSlope(before: number, h: number, after: number, step: number, cr
   return a * b <= 0 ? 0 : Math.abs(a) < Math.abs(b) ? a : b;
 }
 
-const PHILLIP_GRADE_ENTRIES: { ring: Vec2[]; box: PolyBox; pad: number; pad2: number }[] = [
-  { ring: A05_POLY, box: A05_BOX, pad: 12, pad2: 144 },
-  { ring: A06_POLY, box: A06_BOX, pad: 12, pad2: 144 },
-  { ring: A04_POLY, box: A04_BOX, pad: 12, pad2: 144 },
-  { ring: A07_POLY, box: A07_BOX, pad: 12, pad2: 144 },
-  { ring: A08_POLY, box: A08_BOX, pad: 12, pad2: 144 },
-  { ring: A09_POLY, box: A09_BOX, pad: 12, pad2: 144 },
-  { ring: A10_POLY, box: A10_BOX, pad: 12, pad2: 144 },
-  { ring: A11_RING, box: A11_BOX, pad: 12, pad2: 144 },
-  { ring: A12_RING, box: A12_BOX, pad: 12, pad2: 144 },
-  { ring: A14_RING, box: A14_BOX, pad: 12, pad2: 144 },
-  { ring: A15_RING, box: A15_BOX, pad: 12, pad2: 144 },
-  ...A13_BOXES.map(({ ring, box }) => ({ ring, box, pad: 12, pad2: 144 })),
-  ...A16_BOXES.map(({ ring, box }) => ({ ring, box, pad: 12, pad2: 144 })),
-  ...SEAM_BOXES.map(({ ring, box }) => ({ ring, box, pad: 0, pad2: 0 })),
-];
-
-function inPhillipGrade(e: number, n: number): boolean {
-  for (let i = 0; i < PHILLIP_GRADE_ENTRIES.length; i++) {
-    const z = PHILLIP_GRADE_ENTRIES[i];
-    if (z.pad > 0 ? withinRingBox(e, n, z.ring, z.box, z.pad, z.pad2) : inRingBox(e, n, z.ring, z.box)) return true;
-  }
-  return false;
-}
-
-function inDistrictGrade(e: number, n: number): boolean {
-  return inRingBox(e, n, A01_GUARD, A01_GUARD_BOX) ||
-    inRingBox(e, n, A02_POLY, A02_BOX) ||
-    inRingBox(e, n, A03_POLY, A03_BOX) ||
-    inPhillipGrade(e, n);
-}
-
-/** Export the exact district-grade polygons so the baked runtime evaluates `inDistrictGrade` without importing zone files. */
+/** Export the area with shared paving, which is the whole map, for the baked runtime. */
 export function districtGradePolys(): { ring: Vec2[]; pad: number }[] {
-  return [
-    { ring: A01_GUARD, pad: 0 },
-    { ring: A02_POLY, pad: 0 },
-    { ring: A03_POLY, pad: 0 },
-    ...PHILLIP_GRADE_ENTRIES.map(({ ring, pad }) => ({ ring, pad })),
-  ];
+  return [{ ring: [[-5000, -5000], [5000, -5000], [5000, 5000], [-5000, 5000]], pad: 0 }];
 }
 
 function distSqToRing(x: number, y: number, ring: Vec2[]): number {
@@ -2517,7 +2442,37 @@ export class Terrain {
    * that would otherwise bend a pad or cut the corner of a retaining wall.
    */
   gradeSite(zones: GradeZone[], eases: (x: number, z: number) => boolean): void {
-    if (this.isFlat || !this.walks) return;
+    const task = this.prepareSiteGrade(zones, eases);
+    if (!task) return;
+    task.stepCells(0, task.cellCount);
+    task.finish();
+  }
+
+  /** Cooperative async version of `gradeSite` that yields between cell batches so the browser never freezes. */
+  async gradeSiteAsync(
+    zones: GradeZone[],
+    eases: (x: number, z: number) => boolean,
+    onProgress?: (fraction: number) => Promise<void> | void,
+  ): Promise<void> {
+    const task = this.prepareSiteGrade(zones, eases);
+    if (!task) return;
+    const total = task.cellCount;
+    const chunk = 1200;
+    let lastYield = performance.now();
+    for (let i = 0; i < total; i += chunk) {
+      task.stepCells(i, Math.min(total, i + chunk));
+      const now = performance.now();
+      if (now - lastYield >= 32 || i + chunk >= total) {
+        await onProgress?.(Math.min(1, (i + chunk) / Math.max(1, total)));
+        await new Promise(resolve => setTimeout(resolve, 0));
+        lastYield = performance.now();
+      }
+    }
+    task.finish();
+  }
+
+  private prepareSiteGrade(zones: GradeZone[], eases: (x: number, z: number) => boolean) {
+    if (this.isFlat || !this.walks) return null;
     const { cols, rows, heights, stepE, stepN } = this, { minE, minN } = this.meta;
     const vertCount = cols * rows;
     const oldHeights = heights.slice();
@@ -2679,9 +2634,8 @@ export class Terrain {
     const reach2 = reach * reach;
     for (let ni = 0; ni < nearbyKeys.length; ni++) {
       const k = nearbyKeys[ni];
-      // Creek beds stay as they are. Their upper banks may carry the edge of a zone that asks for it.
+      // Creek beds stay as they are. Their upper banks may carry the edge of a zone that asks for it, and a zone that keeps the bed's own level may refine it.
       const bed = this.waterBedMask?.[k] ?? 0;
-      if (bed >= 0.4) continue;
       const list = nearbyArr[k]!;
       const c = k % cols, r = (k - c) / cols;
       const e = minE + c * stepE, n = minN + r * stepN;
@@ -2689,7 +2643,7 @@ export class Terrain {
       const x = TO_SXX * ex + TO_SXY * ny;
       const z = TO_SZX * ex + TO_SZY * ny;
       const zi = insideList(x, z, list);
-      if (bed && !(zi >= 0 && zones[zi].banks)) continue;
+      if (bed && !(zi >= 0 && zones[zi].banks && (bed < 0.4 || zones[zi].banks === "bed"))) continue;
       if (zi >= 0) {
         next[k] = zIsConst[zi] ? zConstVal[zi] : zones[zi].level(x, z, zUsesGround[zi] ? old.heightAt(e, n) : 0);
         touchedArr[k] = 1;
@@ -2812,7 +2766,8 @@ export class Terrain {
     const softEdgeEnd = new Int32Array(nZones);
     const activeSoftZones: number[] = [];
 
-    for (let ci = 0; ci < cellList.length; ci++) {
+    const stepCells = (startCi: number, endCi: number) => {
+    for (let ci = startCi; ci < endCi; ci++) {
       const k = cellList[ci];
       const c = k % cols, r = (k - c) / cols;
       if (c >= cols - 1 || r >= rows - 1) continue;
@@ -3062,7 +3017,9 @@ export class Terrain {
       this.refinedCells.set(k, patch);
       surface.refinedCells.set(k, patch);
     }
+    };
 
+    const finish = () => {
     // A patch shares its outer edge with the plainer cell next to it.
     for (const [k, patch] of this.refinedCells) {
       const div = patch.cols - 1;
@@ -3078,6 +3035,8 @@ export class Terrain {
     surface.syncRefinedGrid();
     this.lotSurfaces.clear();
     this.buildingStatsCache = new WeakMap();
+    };
+    return { cellCount: cellList.length, stepCells, finish };
   }
 
   // The small courts are surrounded by level parking rows. Ease the ground
@@ -3436,7 +3395,6 @@ export class Terrain {
       const x = idx % cols;
       if (!x || x === cols - 1) continue;
       const e = this.meta.minE + x * stepE, n = this.meta.minN + Math.floor(idx / cols) * stepN;
-      if (!isA01 && !inDistrictGrade(e, n)) continue;
       shared.push(idx);
       // Flat lots also lock supporting vertices just beyond their ring.
       // A sidewalk fit must never lift one corner of the lot.
@@ -3465,8 +3423,7 @@ export class Terrain {
       const { pavement, surface, lifts } = this.walks;
       const walk = pavement.nearestPathMask(e, n, MASK_CONCRETE_WALK | MASK_ASPHALT_WALK | PATH_KIND_BIT.cycleway, 2);
       if (walk) {
-        const lift = pavement.inPathMask(walk.cx, walk.cy, MASK_ASPHALT_WALK) ? lifts.asphalt : lifts[walk.kind];
-        return { surface, lift: inDistrictGrade(e, n) ? this.parkingLift : lift, halfWidth: walk.halfW };
+        return { surface, lift: this.parkingLift, halfWidth: walk.halfW };
       }
       const lot = pavement.parkingIdAt(e, n);
       if (lot) return { surface: this.parkingSurface(lot), lift: this.parkingLift, halfWidth: Infinity };
@@ -3486,7 +3443,7 @@ export class Terrain {
       const { pavement, surface, lifts } = this.walks;
       const lotId = pavement.parkingIdAt(east, north);
       const rise = pavement.districtRiseAt?.(east, north);
-      if (rise !== undefined || (pavement.districtRiseAt && inDistrictGrade(east, north))) {
+      if (rise !== undefined || pavement.districtRiseAt) {
         // Beyond a squared-off end, the old round centreline mask can still
         // report pavement on the lawn. Trust the finished footprint here.
         y += rise !== undefined ? this.parkingLift + rise : pavement.turfRiseAt?.(east, north) ?? 0;

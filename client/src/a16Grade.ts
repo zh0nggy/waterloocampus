@@ -201,7 +201,8 @@ function streetSouth(terrain: Terrain, others: GradeZone[]): GradeZone[] {
 const SEAMS: Vec2[][] = [
   [[-34, -269], [-11, -269], [-11, -239], [-34, -239]], // Passage from the lot of the health building to the trail
   [[55, -187], [76, -187], [76, -169], [55, -169]], // William Tutte Way behind the building site
-  [[158, -114], [180, -114], [180, -27.3], [166, -27.3], [166, -50], [168.6, -52], [168.6, -62], [166.4, -64], [166.4, -94], [158, -100]], // Lane beside the Davis Centre
+  [[158, -114], [180, -114], [180, -27.3], [166, -27.3], [166, -41.5], [161.4, -43.5], [161.4, -51.8], [168.6, -52], [168.6, -62], [166.4, -64], [166.4, -94], [158, -100]], // Lane beside the Davis Centre
+  [[-77, -287], [-62, -284], [-60, -271], [-76, -272]], [[-135, -277], [-119, -279], [-119, -264], [-135, -264]], // Path 3 West beside the health expansion
 ];
 export function a16Seams(terrain: Terrain, grounds: GradeZone[]): GradeZone[] {
   if (terrain.isFlat) return grounds;

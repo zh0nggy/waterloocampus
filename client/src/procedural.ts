@@ -1,7 +1,16 @@
 import type * as THREE from "three";
 import { clipWorldToBounds, computeMapBounds } from "./bounds";
+import { fetchDevGrade } from "./devBinary";
 import { Terrain } from "./terrain";
 import { buildSceneAsync, loadWorld } from "./world";
+
+export interface ProceduralLoadOptions {
+  revision: string;
+  terrainRevision?: string;
+  pavingRevision?: string;
+  devGradeUrl?: string;
+  devPavingUrl?: string;
+}
 
 /**
  * Lazy-loaded procedural campus builder used only for `?procedural=1`,
@@ -11,7 +20,7 @@ import { buildSceneAsync, loadWorld } from "./world";
 export async function loadProceduralScene(
   scene: THREE.Scene,
   anisotropy: number,
-  revision: string,
+  options: ProceduralLoadOptions,
   setProgress: (pct: number, message: string, expectedMs?: number) => void,
 ) {
   setProgress(1, "Downloading campus data…", 500);
@@ -53,7 +62,11 @@ export async function loadProceduralScene(
     anisotropy,
     (fraction, label, expectedMs) => setProgress(12 + fraction * 68, label, expectedMs),
     {
-      revision,
+      revision: options.revision,
+      terrainRevision: options.terrainRevision,
+      pavingRevision: options.pavingRevision,
+      loadExternalGrade: options.devGradeUrl ? () => fetchDevGrade(options.devGradeUrl!) : undefined,
+      devPavingUrl: options.devPavingUrl,
       createWorker: () => new Worker(new URL("./paths.worker.ts", import.meta.url), { type: "module" }),
     },
   );

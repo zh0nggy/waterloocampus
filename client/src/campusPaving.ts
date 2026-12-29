@@ -37,6 +37,8 @@ export const CAMPUS_PAVING = { tarmac: 0x6f655b, flags: 0xa39a90, slabs: 0xae967
 export type CampusSurface = keyof typeof CAMPUS_PAVING;
 export const isCampusSurface = (s?: PathSurface): s is CampusSurface => s !== undefined && s in CAMPUS_PAVING;
 export const CAMPUS_COLORS: ReadonlySet<number> = new Set(Object.values(CAMPUS_PAVING));
+/** Planted soil, flush with the lawn like the paving of the campus. */
+export const SOIL = 0x6a5746;
 
 /** Units across and along one tile, the tile's size in metres, and how far one unit differs from the next. */
 const UNITS: Record<CampusSurface, { across: number; along: number; size: [number, number]; spread: number; joint: number }> = {

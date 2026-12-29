@@ -44,7 +44,7 @@ export function buildQuantumNano(q: Quarter): void {
   for (const [f, a, c] of [[W(-26.8), -29.2, 1.9], [S(1.95), -26.8, -4.9]] as [Face, number, number][]) { f.box(b.panel, a, c, 8.1, 9.9, 0.06, PLANT, -0.12); for (let s = a; s <= c; s += (c - a) / 11) f.box(b.trim, s - 0.04, s + 0.04, 8.05, 9.95, 0.12, SOFT); }
   W(-26.9).glaze(-29, -12.7, 0.9, 3.55, { panes: 9, rim: 0.12, frame: ALU, glass: RUST }); W(-26.9).rect(b.panel, -29.1, -12.6, -0.6, 0.85, CONCRETE_WARM, 0.03);
   S(8.2).row([6.25, 10.05, 12.95, 15.4, 20.1, 22.75, 27.6, 30.05], 0.95, [5], 2, { panes: 2, frame: DARK, glass: VISION }); S(8.2).row([6.3, 13.05, 15.5, 20.35, 22.85, 27.7], 0.95, [1.1], 1.9, { panes: 2, frame: DARK, glass: VISION }); for (const [xs, y] of [[[7.8, 17.5, 26.1], 5], [[7.9, 17.6, 26.2, 35.8], 1.1]] as [number[], number][]) S(8.2).row(xs, 0.4, [y], y > 4 ? 2 : 1.9, { panes: 1, frame: DARK, glass: VISION }); S(8.2).glaze(1.2, 4.4, 5, 7, { panes: 4, frame: DARK, glass: VISION });
-  S(12).shutter(-7.5, -4.2, 0, 3.75, PLANT); S(12).shutter(-3.9, -0.5, 0, 3.75, PLANT); S(12).box(b.trim, -7.7, -0.3, 3.8, 3.95, 0.5, ALU);
+  S(12).louver(-7.5, -4.2, 0.1, 3.75); S(12).louver(-3.9, -0.5, 0.1, 3.75); S(12).box(b.trim, -7.7, -0.3, 3.8, 3.95, 0.5, ALU);
   // Two storeys of glass towards the rock garden, between pale piers
   E(41).rect(b.panel, -29.2, 8.1, -1.5, 8.15, SOFT, 0.03); const pier = [-29, -22.8, -16.7, -10.6, -4.4, 1.8, 7.9]; for (let i = 1; i < pier.length; i++) for (const [y0, y1] of [[0.15, 3.7], [4.15, 7.85]]) E(41).glaze(pier[i - 1] + 0.3, pier[i] - 0.3, y0, y1, { panes: 4, rim: 0, frame: ALU, glass: VISION, out: 0.05 }); for (const z of pier) E(41).box(b.panel, z - 0.27, z + 0.27, -1.5, 8.2, 0.28, CONCRETE_WARM);
   S(8.2).glaze(36.9, 40.9, 4.15, 7.85, { panes: 3, frame: ALU, glass: VISION });
@@ -71,6 +71,8 @@ export function buildQuantumNano(q: Quarter): void {
     }
     rows.forEach((y, r) => { for (let i = 0; i < cells; i++) for (const s of [-1, 1]) { const [x, z] = at(from + period * i + s * period * (r % 2 ? 0.314 : 0.19)); q.post(x, z, y - 0.28, y + 0.28, 0.3, STEEL_WHITE, 8); } });
   };
+  // Arms that hold the frame off the glass
+  rows.forEach((y, r) => { for (const z of r % 2 ? [-28.77, -17.72, -6.67, 0.27] : [-27.4, -16.35, -5.3, -1.1]) q.bar([-4.85, y, z], [-5.55, y, z], 0.1, STEEL_WHITE); });
   comb(s => [s, 1.35], 11.75, -0.9, 3); comb(s => [41.25, s], 11.05, -25.3, 3); comb(s => [-5.55, s], 11.05, -25.3, 3);
   // Roof screen, four vent houses and their stacks
   q.box(b.panel, QNC.screen, 31.8, 33.9, PLANT, { roof: PLANT }); for (const x of QNC.vents) { q.box(b.panel, [x, -20.2, x + 6.8, -8.5], 33.9, 34.9, PLANT, { roof: PLANT }); for (const z of [-19.4, -13.6]) q.box(b.panel, [x + 1, z, x + 5.8, z + 4.8], 34.9, 35.45, SLATE, { roof: SLATE }); for (let i = 0; i < 5; i++) for (const z of [-17, -11.2]) q.post(x + 1.5 + i * 0.95, z, 35.4, 36.6, 0.24, SOFT, 8); }

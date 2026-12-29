@@ -73,7 +73,7 @@ const towards = (a: Vec2, b: Vec2, metres: number): Vec2 => { const t = metres /
 /** Asphalt that eases University and Westmount to the width of their carriageways, where the streets drawn before are wider. */
 const STREET_TAPERS: Record<string, Vec2[]> = {
   // Across both sides of University where they leave the junction with Seagram
-  "a11-taper-seagram": [[230.44, -385.43], [254.29, -393.78], [253.29, -396.6], [229.48, -388.28]],
+  "a11-taper-seagram": [[230.67, -385.51], [254.29, -393.78], [253.29, -396.6], [229.54, -388.31]],
   "a11-taper-southbound": taper([[235.64, -389.36], [232.44, -397.72], towards([232.44, -397.72], [202.34, -476.76], 22)], WIDE_CARRIAGEWAY, A11_CARRIAGEWAY),
   "a11-taper-northbound": taper([[247.87, -393.65], [244.57, -402.35], towards([244.57, -402.35], [211.37, -490.57], 22)], WIDE_CARRIAGEWAY, A11_CARRIAGEWAY),
   "a11-taper-eastbound": taper([[39.76, -664.65], towards([39.76, -664.65], [80.73, -683.7], 26)], WIDE_CARRIAGEWAY, A11_CARRIAGEWAY),
@@ -264,8 +264,6 @@ export const A11_CONTINUATIONS: Vec2[][] = [
 ];
 /** Gravel between the trail and the park lane, where the two run too close for a verge. */
 export const A11_GRAVEL: Vec2[] = [[404, -644.1], [408.6, -640.5], [416, -636.5], [416.4, -640.9], [409.3, -645.3], [404.6, -648.7]];
-/** The walk along University is laid up to the curb until there is room for a verge. */
-export const A11_CURB_WALK: Vec2[] = [[231.68, -377.43], [235.07, -378.62], [225.31, -406.31], [221.17, -404.85]];
 /** Street lights in and beside the area have surveyed places. */
 export const hasA11Lamps = (e: number, n: number): boolean => A11_RING.every((a, i) => {
   const b = A11_RING[(i + 1) % A11_RING.length], u = b[0] - a[0], v = b[1] - a[1];

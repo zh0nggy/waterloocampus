@@ -40,7 +40,10 @@ export function buildA16Landmarks(world: WorldData, parking: ParkingLot[], pavem
   buildCentral(at(DATUM.plant)); buildCommissary(at(DATUM.plant)); buildGeneral(at(DATUM.stores));
   buildMaths4(at(DATUM.m4));
   buildMatthews(at(DATUM.health)); buildHallman(at(DATUM.health)); buildExpansion(at(DATUM.expansion));
-  for (const { posts } of masses) obstacles.push(...posts);
+  for (const { posts, solids, floor } of masses) {
+    obstacles.push(...posts);
+    for (const [a, c, d, e, top] of solids) obstacles.push({ footprint: [site(a, c), site(d, c), site(d, e), site(a, e)], maxY: floor + top });
+  }
   liftWalls(b);
   buildEastParkingLots(lots, b, pavement, terrain, near, 1600611, [], A16_LOT_IDS);
   const cars = [0xd8dce0, 0x3a424c, 0x9c2e2e, 0x6b747e, 0xf0efe9, 0x2c4b6e, 0x22252b, 0xb8b2a6].map(color), white = color(0xeeeadd), blue = color(0x2f66b0);

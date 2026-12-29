@@ -5,11 +5,19 @@ import { site, toSite } from "../client/src/a05Site";
 import { GROUND } from "../client/src/a13Levels";
 import { A13_BUILDINGS, A13_DATUM, A13_PLANS, PAS } from "../client/src/a13Plans";
 import { A13_LOTS, A13_ROWS, a13Flights, COURTS, ENTRIES, FOOTBRIDGES, inA13, LAYBYS, onCourt, RETAINING, SPOTS } from "../client/src/a13Site";
-import { onCourt as onQuadCourt, outward } from "../client/src/a14Site";
+import { a14Flights, onCourt as onQuadCourt, onQuadSteps, outward, RETAINING as EAST_WALLS } from "../client/src/a14Site";
+import { a15Flights, RETAINING as WEST_WALLS } from "../client/src/a15Site";
+import { a16Flights } from "../client/src/a16Site";
 import { clearBays } from "../client/src/a02Lots";
 import { insideRingRoad, isCampusSurface } from "../client/src/campusPaving";
 import { FootprintCollider, type Obstacle } from "../client/src/collision";
-import { BENCHES, LAMPS, RACKS } from "../client/src/landmarks/a13Grounds";
+import { BENCHES, LAMPS, PLANTED } from "../client/src/landmarks/a13Grounds";
+import { BEDS, BRIDGEHEAD, DOCK, dockAt, LAWNS, PAS_TERRACE, RACKS } from "../client/src/a13Site";
+import { ZONES } from "../client/src/zones";
+import { OPENINGS } from "../client/src/landmarks/a04Walls";
+import { hangFaults, openingFaults, overRoadFaults, parts, pavedGrid, type Part } from "./part_checks";
+import { pavingFaults } from "./paving_checks";
+import { bridgeFaults, curbScraps, curbSteps, Drawn, floatFaults, foldFaults, paleStubs, reachFaults, sidewalkFaults, strayRoutes, windowFaults } from "./structure_checks";
 import { MASK_ALL_PATHS, MASK_ANY_ROAD, PavementIndex, pointInRing } from "../client/src/pavement";
 import type { Terrain } from "../client/src/terrain";
 
@@ -23,6 +31,17 @@ function* trace(points: Vec2[], step = 0.5): Generator<{ p: Vec2; u: Vec2; end: 
     for (let s = 0; s < spans[i]; s += step) yield { p: [a[0] + u[0] * s, a[1] + u[1] * s], u, end: Math.min(past + s, total - past - s) };
   }
 }
+
+/** Narrow strips, ends and slopes that are meant to be there: [x, z, radius, why]. */
+export const MEANT: [number, number, number, string][] = [
+  [-112.5, 290.4, 3, "bricks between the planters and the sidewalk west of Environment 3"], [-120, 312, 5, "the same bricks further south"], [182, 334, 3, "the edge between a stair and the wall of South Campus Hall"],
+  [-152.2, 599, 1.5, "the trail runs into the side of the drive at its corner"], [-61.6, 262.8, 2, "the yard drive ends level with the shed"], [44.9, 244, 2, "the seat steps of the quad"], [205.3, 285, 2, "the slab at the foot of the stair from the footbridge"],
+];
+
+/** Tree crowns surround their trunks without touching them, and the neighbours check their own buildings. */
+const FLYING = ({ name }: Part) => /foliage|wire|engineering-quad|student-science|north-campus/.test(name);
+/** The three posts at the raised sill of the loading door on the dock of South Campus Hall. */
+const IN_LANE = ({ box: [a, , c, d, , f] }: Part) => a > 195.6 && d < 196.4 && c > 293 && f < 299;
 
 const PAS_ID = "w43250606";
 
@@ -130,6 +149,19 @@ export function southCampusFaults(scene: THREE.Object3D, world: WorldData, terra
   COURTS.forEach(({ ring, lawns }, i) => even(`court ${i}`, ring, (x, z) => pointInRing(x, z, ring) && !lawns?.some(l => pointInRing(x, z, l)) && !inBuilding(x, z), 0.16));
   for (const [id, ring] of Object.entries(A13_LOTS)) even(`lot ${id}`, ring.map(p => toSite(...p)), (x, z) => pointInRing(...site(x, z), ring), A13_ROWS.some(r => pointInRing(...site(r.first[0], r.first[1]), ring)) ? 0.07 : 0.1);
 
+  // One paving wins wherever ways meet, and no lump of the ground shows in any of them, in the whole quarter as the game draws it
+  faults.push(...pavingFaults(scene.userData.paving, terrain, { ring: ZONES.get("A13")!.map(p => toSite(...p)), stairs: [...a13Flights, ...a14Flights, ...a15Flights, ...a16Flights], walls: [...RETAINING, ...EAST_WALLS, ...WEST_WALLS], paths: world.paths, parking: world.parking ?? [], closed: (x, z) => FOOTBRIDGES.some(({ a, b, half }) => Math.abs(x - a[0]) < half + 1 && z > a[1] - 1 && z < b[1] + 1) || collider.buildingAt(...site(x, z)) !== null || ENTRIES.some(({ at: [a, b] }) => Math.hypot(a - x, b - z) < 2), allow: MEANT }));
+  // Racks stand on level ground, and shrubs with their whole spread on soil
+  for (const [x, z, dx, dz, n] of RACKS) { const ys: number[] = []; for (const u of [-1, 0, 1]) for (const v of [-0.9, 0, 0.9]) ys.push(ground(site(x - dz * u * n * 0.4 + dx * v, z + dx * u * n * 0.4 + dz * v))); expect(Math.max(...ys) - Math.min(...ys) < 0.06, "rack", `the rack at ${x},${z} stands on ground that falls ${(100 * (Math.max(...ys) - Math.min(...ys))).toFixed(0)} cm`); }
+  expect(PLANTED.length > 100, "shrub", `only ${PLANTED.length} shrubs are planted`);
+  // Two flights that start at one spot are taken for each other, and one of them would lose its rails
+  a13Flights.forEach((f, i) => a13Flights.slice(0, i).forEach(g => expect(Math.hypot(f.x - g.x, f.z - g.z) > 0.02 || Math.abs(f.top - g.top) > 0.01, "rails", `two flights start at ${f.x.toFixed(1)},${f.z.toFixed(1)}`)));
+  // No bed is left as bare soil: each one has a shrub for every few square metres
+  for (const bed of BEDS) { const area = Math.abs(bed.reduce((sum, [x, z], i) => { const [u, v] = bed[(i + 1) % bed.length]; return sum + x * v - u * z; }, 0)) / 2, n = PLANTED.filter(([x, z]) => pointInRing(x, z, bed)).length; expect(area < 6 || n >= area / 12, "bed", `the bed of ${area.toFixed(0)} m2 at ${bed[0].map(v => v.toFixed(1)).join(",")} has ${n} shrubs`); }
+  // A car or a small truck fits through the garage below the terrace of Minota Hagey, all the way in from the lane
+  for (const d of [5.8, 7, 9, 11]) for (const side of [-1.6, 0, 1.6]) { const high = DOCK.top + A13_DATUM - 0.42 - ground(site(...dockAt((DOCK.from + DOCK.to) / 2 + side, d))); expect(high > 2.6, "garage", `the garage of Minota Hagey is ${high.toFixed(2)} m high seen from ${d} m`); }
+  for (const [x, z, r] of PLANTED) expect([0, 1, 2, 3, 4, 5, 6, 7].every(i => { const u = x + r * Math.cos(i * Math.PI / 4), v = z + r * Math.sin(i * Math.PI / 4); return [...BEDS, ...LAWNS].some(b => pointInRing(u, v, b)) && !onCourt(u, v); }), "shrub", `a shrub at ${x.toFixed(1)},${z.toFixed(1)} leaves its bed`);
+
   // Lamps and seats leave the way free. Trees stay out of the paving, the lots and the walls.
   const clear = (what: string, x: number, z: number, reach: number, mask: number) => {
     const p = site(x, z);
@@ -158,6 +190,26 @@ export function southCampusFaults(scene: THREE.Object3D, world: WorldData, terra
   // The lay-bys for buses beside Ring Road are asphalt up to their kerb, and both crossings by the Environment buildings run over the road
   for (const { line } of LAYBYS) for (const [a, b] of line) { const p = site((a[0] + b[0]) / 2, (a[1] + b[1]) / 2); expect(paved(p), "lay-by", `no asphalt in the lay-by at ${say(p)}`); }
   for (const [x, z] of [[-114.6, 269.7], [-120.6, 281.6]]) expect(world.paths.some(p => p.kind === "crossing" && p.points.some((b, i) => { const a = p.points[i - 1]; if (!a) return false; const q = site(x, z), u = b[0] - a[0], v = b[1] - a[1], t = Math.max(0, Math.min(1, ((q[0] - a[0]) * u + (q[1] - a[1]) * v) / (u * u + v * v || 1))); return Math.hypot(q[0] - a[0] - t * u, q[1] - a[1] - t * v) < 2; })), "crossing", `no crossing over Ring Road at ${x},${z}`);
+  // Shrubs stay off the banks
+  for (const [x, z] of PLANTED) { const ys = [[0.7, 0], [-0.7, 0], [0, 0.7], [0, -0.7]].map(([u, v]) => ground(site(x + u, z + v))); expect(Math.max(...ys) - Math.min(...ys) < 0.45, "shrub", `a shrub at ${x.toFixed(1)},${z.toFixed(1)} climbs a bank`); }
+  // Buildings, bridges and platforms, with the checks that every area shares
+  const zone = ZONES.get("A13")!.map(p => toSite(...p)), drawn = new Drawn(scene, zone, 20);
+  { const within = (x: number, z: number) => pointInRing(x, z, zone);
+    faults.push(...windowFaults(drawn, terrain, within), ...sidewalkFaults(scene.userData.paving, world.paths, within).faults,
+      ...floatFaults(drawn, terrain, world.buildings.filter(b => !((b.minHeight ?? 0) > 1) && b.footprint.every(p => inA13(...p))).map(b => ({ name: b.name ?? b.id, ring: b.footprint.map(p => toSite(...p)) }))),
+      ...bridgeFaults(drawn, terrain, collider, FOOTBRIDGES.map(f => ({ ...f, y0: f.y0 + A13_DATUM, y1: f.y1 + A13_DATUM })), world.paths, [...ENTRIES.map(e => e.at), ...FOOTBRIDGES.flatMap(f => [f.a, f.b].filter(p => FOOTBRIDGES.some(o => o !== f && [o.a, o.b].some(q => Math.hypot(p[0] - q[0], p[1] - q[1]) < 0.1)))), [207.5, BRIDGEHEAD], [5.1, 343], [208.45, 301.9]]),
+      ...reachFaults(terrain, collider, [-28, 392], PAS_TERRACE.slice(0, 1).concat(PAS_TERRACE.slice(5)).map(([a, b, c, d]): [number, number, number, string] => [(a + c) / 2, (b + d) / 2, 2.425 + A13_DATUM, "the roof of PAS"])),
+      ...reachFaults(terrain, collider, [-31, 488.5], PAS_TERRACE.slice(1, 5).map(([a, b, c, d]): [number, number, number, string] => [(a + c) / 2, (b + d) / 2, 2.425 + A13_DATUM, "the south roof of PAS"])),
+      ...reachFaults(terrain, collider, dockAt(18.6, 2.8), [[...dockAt(8, 2.5), DOCK.top + A13_DATUM, "the terrace on the dock of Minota Hagey"]])); }
+  const zoneBox = [Math.min(...zone.map(p => p[0])) - 15, Math.min(...zone.map(p => p[1])) - 15, Math.max(...zone.map(p => p[0])) + 15, Math.max(...zone.map(p => p[1])) + 15];
+  // Footbridges carry their own rails and posts over a lane, and the frame of a garage door lies over the asphalt that runs in under it
+  const beside = (x: number, z: number) => FOOTBRIDGES.some(({ a, b, half }) => { const u = b[0] - a[0], v = b[1] - a[1], l = Math.hypot(u, v), s = ((x - a[0]) * u + (z - a[1]) * v) / l; return s > -4 && s < l + 4 && Math.abs((x - a[0]) * v - (z - a[1]) * u) / l < half + 0.6; }) || [[0, 0], [0.7, 0], [-0.7, 0], [0, 0.7], [0, -0.7]].some(([a, c]) => inBuilding(x + a, z + c));
+  // Nothing hangs in the air or stands in a lane, every door leads onto paving that reaches a street, and no wall beside one is open
+  { const inside = (x: number, z: number) => pointInRing(x, z, zone), all = parts(drawn, (x, z) => x > zoneBox[0] && x < zoneBox[2] && z > zoneBox[1] && z < zoneBox[3]), ours = ({ box: [a, , c, d, , f] }: Part) => inside((a + d) / 2, (c + f) / 2), grid = pavedGrid(scene.userData.paving ?? [], zone, (world.parking ?? []).map(l => l.footprint.map(p => toSite(...p))), [...a13Flights, ...a14Flights, ...a15Flights, ...a16Flights]);
+    faults.push(...hangFaults(drawn, all, terrain, part => !ours(part) || FLYING(part)), ...overRoadFaults(all.filter(ours), terrain, (x, z) => grid.lane(x, z) && !beside(x, z), part => FLYING(part) || IN_LANE(part)), ...openingFaults(OPENINGS, drawn, terrain, { inside, ...grid, raised: (x, z) => onStairs(site(x, z), 0.5) || inBuilding(x, z) }), // A door over the ground floor opens onto a roof
+      ...curbScraps(scene.userData.paving ?? [], inside), ...foldFaults(scene.userData.paving ?? [], inside), ...curbSteps(scene.userData.paving ?? [], inside),
+      ...paleStubs(scene.userData.paving ?? [], world.paths, inside).faults,
+      ...strayRoutes(scene.userData.paving ?? [], world.paths, inside, p => onStairs(p, 0.6) || onQuadSteps(...toSite(...p), 1) || collider.buildingAt(...p) !== null || pavement.inParking(...p))); }
   // Footbridges carry people from end to end, with room to walk or drive below them
   for (const { a, b, y0, y1 } of FOOTBRIDGES) { const len = Math.hypot(b[0] - a[0], b[1] - a[1]); for (let s = 0.6; s < len - 0.6; s += 0.5) { const p = site(a[0] + (b[0] - a[0]) * s / len, a[1] + (b[1] - a[1]) * s / len), y = y0 + (y1 - y0) * s / len + A13_DATUM; expect(!collider.hit(...p, 0.3, y + 0.25), "bridge", `blocked at ${say(p)}`); } }
 
@@ -183,6 +235,8 @@ export function southCampusFaults(scene: THREE.Object3D, world: WorldData, terra
     const [u, v] = ring[(i + 1) % ring.length], long = Math.hypot(u - x, v - z); if (long < 1.5) return;
     const [mx, mz] = [(x + u) / 2, (z + v) / 2], way = pointInRing(mx + (v - z) / long * 0.05, mz - (u - x) / long * 0.05, ring) ? -1 : 1, at = (d: number): Vec2 => [mx + way * (v - z) / long * d, mz - way * (u - x) / long * d];
     if ([0.15, 0.5, 1, 1.6].some(d => paved(site(...at(d))) || inBuilding(...at(d)) || onStairs(site(...at(d)))) || !inA13(...site(...at(1)))) return;
+    // Soil or other paving may lie level against it instead of lawn
+    const floor = ground(site(...at(0.15))) + terrain.parkingLift; if (drawn.column(...at(0.15), "paths-surfaces").some(y => Math.abs(y - floor) < 0.05)) return;
     const p = site(...at(0.15)), low = ground(p) + terrain.parkingLift - Math.max(...[[0, 0], [0.03, 0.02], [-0.02, 0.03]].map(([e, n]) => topAt(lawn, [p[0] + e, p[1] + n]))); edges++;
     expect(low < 0.06, "lawn edge", `the paving stands ${(100 * low).toFixed(0)} cm over the grass at ${say(p)}`);
   });

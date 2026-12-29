@@ -61,7 +61,7 @@ export function buildPhysicalActivities(q: Quarter): void {
   const pool = PAC.gym, block = (box: Box, base: number, top: number, skip = "") => { m.box(b.panel, box, -4, base, CONCRETE_WARM, { roof: null, skip }); m.box(b.brick, box, base, top, PAC_BRICK, { roof: SEAM, coping: CHARCOAL, rise: 0.1, skip }); };
   block(pool, 2, 5.4); block(PAC.neck, 0.5, 5.4); PAC.porches.forEach((c, i) => m.box(b.brick, c, -3, PAC.porch[i], PAC_BRICK, { roof: SEAM, coping: CHARCOAL, rise: 0.08 }));
   const end = m.face("N", pool[1]); windows(end, about([-218.6], 1.7), 0.5, 2.9, { frame: ALU, panes: 2 }); end.louver(-219.5, -217.7, 2.95, 4.9);
-  m.face("N", PAC.neck[1]).louver(-230.2, -226.6, 0.9, 3.9); m.face("W", PAC.neck[0]).louver(-122.6, -119.8, 0.9, 3.9);
+ 
   // Brick runs down to the ground on the north end only
   end.rect(b.brick, pool[0], pool[2], -4, 2.02, PAC_BRICK, 0.02);
 
@@ -194,6 +194,13 @@ export function buildStudentBridge(q: Quarter): void {
   for (const t of [0, 0.25, 0.5, 0.75, 1]) for (const x of [l + 0.1, r - 0.1]) q.post(x, at(t), -0.4, 3.06, t % 1 ? 0.06 : 0.09, PAVILION, 6);
 }
 
+/** The pillars of the shelters. */
+export const SHELTER_POSTS: Vec2[] = [0, 1, 2, 3].flatMap(k => [0.182, 0.584, 0.987, 1.389].flatMap((a): Vec2[] => {
+  const t = -0.453 + k * Math.PI / 2 + a, deg = ((t * 180 / Math.PI) % 360 + 360) % 360; if (!SHELTERS.some(({ from, to }) => [0, 360, -360].some(d => deg + d > from - 3 && deg + d < to + 3))) return [];
+  return [4.278, 7.1].map((r): Vec2 => [8 + r * Math.cos(t), -206 + r * Math.sin(t)]);
+}));
+/** Low lights on the lawn beside the walks round the pavilion. */
+export const WALK_LIGHTS: Vec2[] = [[-10.6, -197], [-12.8, -203.7], [-13, -210.3], [-8.6, -219.5], [-3.9, -224.3], [5.2, -226.6], [10.3, -227.5], [15.1, -226.2], [26, -220.4], [23.6, -212.2], [29.7, -215.1], [25.5, -196.9], [11.8, -186.6], [-5.4, -190.6]];
 /** Two curved roofs of stepped rings round a fire circle. */
 export function buildGathering(q: Quarter): void {
   const { b } = q, TEAL = color(0x4b8c8c), SAGE = color(0x93a688), COPPER = color(0xb5673f), WOOD = color(0x9c7550), POST = color(0xcfcabd), cx = 8, cz = -206, turn = -0.453;
@@ -203,10 +210,10 @@ export function buildGathering(q: Quarter): void {
     for (const [r, y] of [[4.278, 4.1], [7.1, 3.1]]) q.post(cx + r * Math.cos(t), cz + r * Math.sin(t), -0.5, y, 0.17, POST, 10);
     q.bar([cx + 2.8 * Math.cos(t), 4, cz + 2.8 * Math.sin(t)], [cx + 7.2 * Math.cos(t), 3.05, cz + 7.2 * Math.sin(t)], 0.1, POST);
   }
-  // Fire ring, tables with curved benches, and the tall pole
+  // Fire ring, tables with curved benches that end clear of the pillars on both sides, and the tall pole
   q.post(cx, cz, -0.3, 0.35, 0.9, color(0x8d8578), 14); q.post(cx, cz, 0.3, 0.4, 0.62, BLACK, 14);
-  for (let k = 0; k < 4; k++) { const mid = (turn + k * Math.PI / 2) * 180 / Math.PI + 45; for (const [r, w, y] of [[6, 0.42, 0.45], [6.65, 0.62, 0.74], [7.3, 0.42, 0.45]]) q.solid(b.trim, [...arc(cx, cz, r + w / 2, mid - 13, mid + 13, 5), ...arc(cx, cz, r - w / 2, mid + 13, mid - 13, 5)], y - 0.07, y, WOOD, { roof: WOOD, under: WOOD }); for (const s of [-9, 9]) { const t = (mid + s) * Math.PI / 180; for (const r of [6, 6.65, 7.3]) q.post(cx + r * Math.cos(t), cz + r * Math.sin(t), -0.3, r === 6.65 ? 0.68 : 0.4, 0.05, DARK, 6); } }
+  for (let k = 0; k < 4; k++) { const mid = (turn + k * Math.PI / 2) * 180 / Math.PI + 45; for (const [r, w, y] of [[6, 0.42, 0.45], [6.65, 0.62, 0.74], [7.3, 0.42, 0.45]]) q.solid(b.trim, [...arc(cx, cz, r + w / 2, mid - 8.5, mid + 8.5, 5), ...arc(cx, cz, r - w / 2, mid + 8.5, mid - 8.5, 5)], y - 0.07, y, WOOD, { roof: WOOD, under: WOOD }); for (const s of [-6.5, 6.5]) { const t = (mid + s) * Math.PI / 180; for (const r of [6, 6.65, 7.3]) q.post(cx + r * Math.cos(t), cz + r * Math.sin(t), -0.3, r === 6.65 ? 0.68 : 0.4, 0.05, DARK, 6); } }
   const c = Math.cos(turn), s = Math.sin(turn), at = (u: number, v: number): Vec2 => [cx + u * c - v * s, cz + u * s + v * c];
   q.post(...at(10.826, -1.581), -0.5, 9.1, 0.12, WOOD, 8); q.post(...at(10.826, -1.581), 8.9, 9.2, 0.2, COPPER, 8);
-  for (const [u, v] of [[-20.7, -0.06], [-19.7, -7], [-16.5, -14.1], [-9, -19.4], [-2.7, -21.7], [4.8, -20.7], [11.5, -18.3], [14.5, -14.4], [22.5, -5.1], [19.6, 1.6], [23.5, 1.3], [3.5, 19.5], [-5.1, 19.1], [-18.8, 8]]) { const [x, z] = at(u, v), y = q.ground(x, z); q.post(x, z, y - 0.1, y + 0.85, 0.07, DARK, 8); q.post(x, z, y + 0.85, y + 0.98, 0.1, GLASS, 8); }
+  for (const [x, z] of WALK_LIGHTS) { const y = q.ground(x, z); q.post(x, z, y - 0.1, y + 0.85, 0.07, DARK, 8); q.post(x, z, y + 0.85, y + 0.98, 0.1, GLASS, 8); }
 }

@@ -1,5 +1,4 @@
 import { fillLot, type OpenBay } from "../parkedCars";
-import { districtLot } from "../districtPaving";
 import { a01Parked, A01_ACCESSIBLE, A01_BAYS, A01_HATCHES, A01_LINES, A01_ZEBRAS, isSurveyedLot, surveyedLotAt } from "../a01Lots";
 import { driveSide, residences, type ResidenceFrontage } from "../a01Access";
 import { A10_LOT_IDS } from "../a10Site";
@@ -10,7 +9,7 @@ import type { Obstacle } from "../collision";
 import { onA01Approach } from "./a01Frontages";
 import * as THREE from "three";
 import type { Building, Entrance, ParkingLot, Path, Vec2, WorldData } from "@wc/shared";
-import { forEachCurbRun, isAnyRoad, isWalkway, pathHalfWidth, MASK_ALL_PATHS, MASK_ANY_ROAD, type PavementIndex } from "../pavement";
+import { isAnyRoad, isWalkway, pathHalfWidth, MASK_ALL_PATHS, type PavementIndex } from "../pavement";
 import { Terrain } from "../terrain";
 import { forEachConformalTriLeaf } from "../conformal";
 import { hue2rgb } from "./eastShared";
@@ -1865,80 +1864,6 @@ function addParkedCar(
   }
 }
 
-/**
- * Add a seamless MITERED terrain-hugging perimeter curb around a parking lot.
- * Uses `offsetRing(ring, curbW)` so every corner connects cleanly in one continuous border
- * with ZERO corner gaps or overlaps, stopping flush at roads, adjacent lots, and walkways.
- */
-function addClippedLotCurb(
-  acc: Accum,
-  ring: Vec2[],
-  lotId: string,
-  lotOffset: number,
-  pavement: PavementIndex,
-  lotTerrain: Terrain,
-  ground: Terrain,
-  col: THREE.Color,
-): void {
-  const topCol = col.clone().multiplyScalar(1.07);
-  const sideCol = col.clone().multiplyScalar(0.84);
-  const curbTopOff = lotOffset + 0.11;
-  const curbW = 0.22;
-  const n = ring.length;
-  const outer = offsetRing(ring, curbW);
-
-  const pushMiterCurb = (
-    i0: Vec2, o0: Vec2,
-    i1: Vec2, o1: Vec2,
-  ) => {
-    const gi0 = lotTerrain.heightAt(i0[0], i0[1]);
-    const gi1 = lotTerrain.heightAt(i1[0], i1[1]);
-    const go0 = lotTerrain.heightAt(o0[0], o0[1]);
-    const go1 = lotTerrain.heightAt(o1[0], o1[1]);
-
-    const topI0 = gi0 + curbTopOff, topI1 = gi1 + curbTopOff;
-    const topO0 = go0 + curbTopOff, topO1 = go1 + curbTopOff;
-    const botI0 = lotTerrain.isFlat ? 0 : Math.min(gi0, ground.heightAt(i0[0], i0[1])) - 0.35;
-    const botI1 = lotTerrain.isFlat ? 0 : Math.min(gi1, ground.heightAt(i1[0], i1[1])) - 0.35;
-    const botO0 = lotTerrain.isFlat ? 0 : Math.min(go0, ground.heightAt(o0[0], o0[1])) - 0.35;
-    const botO1 = lotTerrain.isFlat ? 0 : Math.min(go1, ground.heightAt(o1[0], o1[1])) - 0.35;
-
-    // Smooth-shaded mitered top (+Y) matching lot surface normals
-    const nI0 = lotTerrain.normalAt(i0[0], i0[1], _uwpNA);
-    const nO0 = lotTerrain.normalAt(o0[0], o0[1], _uwpNB);
-    const nO1 = lotTerrain.normalAt(o1[0], o1[1], _uwpNC);
-    acc.smoothTri(
-      [i0[0], topI0, -i0[1]], [o0[0], topO0, -o0[1]], [o1[0], topO1, -o1[1]],
-      [nI0.x, nI0.y, nI0.z], [nO0.x, nO0.y, nO0.z], [nO1.x, nO1.y, nO1.z],
-      topCol,
-    );
-    const nI1 = lotTerrain.normalAt(i1[0], i1[1], _uwpNB);
-    acc.smoothTri(
-      [i0[0], topI0, -i0[1]], [o1[0], topO1, -o1[1]], [i1[0], topI1, -i1[1]],
-      [nI0.x, nI0.y, nI0.z], [nO1.x, nO1.y, nO1.z], [nI1.x, nI1.y, nI1.z],
-      topCol,
-    );
-    // Outer vertical face
-    acc.quad([o0[0], botO0, -o0[1]], [o1[0], botO1, -o1[1]], [o1[0], topO1, -o1[1]], [o0[0], topO0, -o0[1]], sideCol);
-    // Inner vertical face
-    acc.quad([i1[0], botI1, -i1[1]], [i0[0], botI0, -i0[1]], [i0[0], topI0, -i0[1]], [i1[0], topI1, -i1[1]], sideCol);
-  };
-
-  for (let i = 0; i < n; i++) {
-    const j = (i + 1) % n;
-    const ri0 = ring[i], ri1 = ring[j];
-    const ro0 = outer[i], ro1 = outer[j];
-    const len = Math.hypot(ri1[0] - ri0[0], ri1[1] - ri0[1]);
-    if (len < 0.18) continue;
-
-    const lerpPt = (a: Vec2, b: Vec2, t: number): Vec2 => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-    forEachCurbRun(ri0, ro0, ri1, ro1, len, lotTerrain === ground ? 2.1 : 0.7,
-      (_, cx, cn) => SERVICE_APRONS.some(ring => pointInRing(cx, cn, ring)) ||
-        pavement.inParking(cx, cn, lotId) || pavement.inPathMask(cx, cn, MASK_ANY_ROAD, 0.05),
-      (t0, t1) => pushMiterCurb(lerpPt(ri0, ri1, t0), lerpPt(ro0, ro1, t0), lerpPt(ri0, ri1, t1), lerpPt(ro0, ro1, t1)));
-  }
-}
-
 type CarStyle = "sedan" | "hatch" | "suv";
 const CAR_STYLES: CarStyle[] = ["suv", "sedan", "hatch", "suv", "sedan"];
 
@@ -2024,7 +1949,6 @@ function buildUWPParking(
   // Matches world.ts terrain lift (0.11) + parking priority offset (0.055) so lots stay cleanly above roads!
   const LOT_OFFSET = terrain.parkingLift;
   const asphaltCol = new THREE.Color(0x65686d);
-  const curbCol = new THREE.Color(0xcfcbc2);
   const yellowLine = new THREE.Color(0xe5c349);
   const whiteLine = new THREE.Color(0xeeece4);
   const blueBay = new THREE.Color(0x2f74c0);
@@ -2050,7 +1974,6 @@ function buildUWPParking(
 
     // 1. Priority-1 terrain-draped asphalt surface + clipped terrain-hugging perimeter curb (zero cliffs!)
     addDrapedCap(buckets.asphalt, ring, lotTerrain, LOT_OFFSET, asphaltCol, holes, 2.6);
-    if (!districtLot(lot)) addClippedLotCurb(buckets.trim, ring, lot.id, LOT_OFFSET, pavement, lotTerrain, terrain, curbCol);
 
     if (isSurveyedLot(lot.id)) continue;
     const stripeCol = li % 3 === 0 ? whiteLine : yellowLine;

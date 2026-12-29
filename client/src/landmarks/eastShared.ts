@@ -1,7 +1,7 @@
 import { fillLot, type OpenBay } from "../parkedCars";
 import * as THREE from "three";
 import type { Building, ParkingLot, Path, Vec2, WorldData } from "@wc/shared";
-import { forEachCurbRun, isAnyRoad, MASK_ALL_PATHS, MASK_ANY_ROAD, type PavementIndex } from "../pavement";
+import { isAnyRoad, MASK_ALL_PATHS, type PavementIndex } from "../pavement";
 import { addLotSurface } from "./lotSurface";
 import { A04_LOT_IDS } from "../a04Site";
 import { A07_LOT_IDS } from "../a07Site";
@@ -15,7 +15,6 @@ import { A14_LOT_IDS } from "../a14Site";
 import { A15_LOT_IDS } from "../a15Site";
 import { A16_LOT_IDS } from "../a16Site";
 import { A06_JOINED_LOTS } from "../a06Site";
-import { districtLot } from "../districtPaving";
 import { Terrain } from "../terrain";
 import { forEachConformalTriLeaf } from "../conformal";
 
@@ -1172,7 +1171,6 @@ export function buildEastParkingLots(
 ): void {
   const asphaltCol = new THREE.Color(0xc8ccd0);
   const driveCol = asphaltCol.clone().multiplyScalar(1.9);
-  const curbCol = new THREE.Color(0xc2c4c0);
   const stripeCol = new THREE.Color(0xe6e4dc);
   const carPalette = [
     new THREE.Color(0xd8dce0),
@@ -1217,13 +1215,9 @@ export function buildEastParkingLots(
   for (const lot of lots) {
     const ring = ensureCCW(lot.footprint);
     const lotTerrain = terrain.parkingSurface(lot.id);
-    const merged = districtLot(lot);
     // District lots share the tone of the drives that open onto them.
-    if (merged && (A06_JOINED_LOTS.has(lot.id) || A04_LOT_IDS.has(lot.id) || A07_LOT_IDS.has(lot.id) || A08_LOT_IDS.has(lot.id) || A09_LOT_IDS.has(lot.id) || A10_LOT_IDS.has(lot.id) || A11_LOT_IDS.has(lot.id) || A12_LOT_IDS.has(lot.id) || A13_LOT_IDS.has(lot.id) || A14_LOT_IDS.has(lot.id) || A15_LOT_IDS.has(lot.id) || A16_LOT_IDS.has(lot.id))) { /* paved together with its drives */ }
-    else if (merged) addLotSurface(buckets.asphalt, lot, terrain, markedLots?.has(lot.id) ? driveCol : asphaltCol, 1.8);
-    else addDrapedCap(buckets.asphalt, ring, lotTerrain, terrain.parkingLift, asphaltCol, 1.8);
-    const outer = offsetRing(ring, 0.22);
-    const inner = offsetRing(ring, 0.0);
+    if ((A06_JOINED_LOTS.has(lot.id) || A04_LOT_IDS.has(lot.id) || A07_LOT_IDS.has(lot.id) || A08_LOT_IDS.has(lot.id) || A09_LOT_IDS.has(lot.id) || A10_LOT_IDS.has(lot.id) || A11_LOT_IDS.has(lot.id) || A12_LOT_IDS.has(lot.id) || A13_LOT_IDS.has(lot.id) || A14_LOT_IDS.has(lot.id) || A15_LOT_IDS.has(lot.id) || A16_LOT_IDS.has(lot.id))) { /* paved together with its drives */ }
+    else addLotSurface(buckets.asphalt, lot, terrain, markedLots?.has(lot.id) ? driveCol : asphaltCol, 1.8);
     const nPts = ring.length;
     // Track placed stall centers from prior edges of this lot so opposite/corner edges never collide
     const placedStallBoxes: PlacedCar[] = [];
@@ -1259,30 +1253,6 @@ export function buildEastParkingLots(
       const len = Math.hypot(dx, dy);
       if (len < 0.4) continue;
       const nx = dy / len, ny = -dx / len;
-
-      const j = (i + 1) % nPts;
-      const blocked = (_t: number, e: number, n: number) =>
-        pavement.inParking(e, n, lot.id) || pavement.inPathMask(e, n, MASK_ANY_ROAD, 0.85);
-      if (!merged) forEachCurbRun(inner[i], outer[i], inner[j], outer[j], len, lotTerrain === terrain ? 2.1 : 0.7, blocked, (t0, t1) => {
-        const i0E = inner[i][0] + (inner[j][0] - inner[i][0]) * t0;
-        const i0N = inner[i][1] + (inner[j][1] - inner[i][1]) * t0;
-        const i1E = inner[i][0] + (inner[j][0] - inner[i][0]) * t1;
-        const i1N = inner[i][1] + (inner[j][1] - inner[i][1]) * t1;
-        const o0E = outer[i][0] + (outer[j][0] - outer[i][0]) * t0;
-        const o0N = outer[i][1] + (outer[j][1] - outer[i][1]) * t0;
-        const o1E = outer[i][0] + (outer[j][0] - outer[i][0]) * t1;
-        const o1N = outer[i][1] + (outer[j][1] - outer[i][1]) * t1;
-
-        const y0 = lotTerrain.heightAt(i0E, i0N);
-        const y1 = lotTerrain.heightAt(i1E, i1N);
-        const top0 = y0 + terrain.parkingLift + 0.11, top1 = y1 + terrain.parkingLift + 0.11;
-        const bot0 = Math.min(y0, terrain.heightAt(o0E, o0N)) - 0.20;
-        const bot1 = Math.min(y1, terrain.heightAt(o1E, o1N)) - 0.20;
-
-        buckets.trim.quad([i0E, top0, -i0N], [i1E, top1, -i1N], [o1E, top1, -o1N], [o0E, top0, -o0N], curbCol);
-        buckets.trim.quad([i1E, bot1, -i1N], [i0E, bot0, -i0N], [i0E, top0, -i0N], [i1E, top1, -i1N], curbCol);
-        buckets.trim.quad([o0E, bot0, -o0N], [o1E, bot1, -o1N], [o1E, top1, -o1N], [o0E, top0, -o0N], curbCol);
-      });
 
       // 90° perpendicular stalls: compact/narrow lots strictly align stalls along their long axis!
       if (markedLots?.has(lot.id)) continue;

@@ -1,13 +1,17 @@
-import type { Vec2, WorldData } from "@wc/shared";
+import type { ParkingLot, Vec2, WorldData } from "@wc/shared";
 import type { GradeZone } from "./a05Grade";
 import { site, toSite } from "./a05Site";
+import { a13Flights, COURTS as SOUTH_COURTS } from "./a13Site";
 import { landing } from "./a14Grade";
-import { inA14, outward } from "./a14Site";
+import { a14Flights, COURTS as EAST_COURTS, inA14, outward } from "./a14Site";
 import { GROUND } from "./a15Levels";
 import { A15_BUILDINGS, A15_DATUM, hall } from "./a15Plans";
-import { a15Flights, BANKS, CREEK_WAYS, DOCK, doorAt, ENTRIES, EVEN, GRADE_CORE, GRADE_PLOT, GRADED, LEVEL_DOORS, LEVELS, MOUND, RETAINING, RING_SOUTH, SHALLOW, SLOPES } from "./a15Site";
+import { a16Flights, COURTS as NORTH_COURTS } from "./a16Site";
+import { ZONES } from "./zones";
+import { A15_PLOT, a15Flights, BANKS, BEDS, COURTS, CREEK_WAYS, DOCK, doorAt, ENTRIES, EVEN, GRADE_CORE, GRADE_PLOT, GRADED, LEVEL_DOORS, LEVELS, MOUND, RETAINING, RING_SOUTH, SHALLOW, SLOPES } from "./a15Site";
 import { pointInRing as inRing, ringTest } from "./pavement";
 import type { Terrain } from "./terrain";
+import { walkGrade } from "./walkGrade";
 
 // Finished ground of the quarter inside Ring Road (A15). Ring Road, the courts
 // and the walks lie level at the datum of the quarter. The sunken courts, the
@@ -158,11 +162,6 @@ export function a15Grades(terrain: Terrain, world: WorldData, others: GradeZone[
     const gap = fall(SLOPES[0], x, z) - lift - aim[k]; if (gap < 0) aim[k] += gap * (1 - smooth((-66 - (0.729 * z - 0.6845 * x)) / 12));
   });
   for (const [ring, y] of LEVELS) within(ring, k => { aim[k] = y - lift; });
-  // The yard of the dock rises gently to meet the ramp, so that only its upper end needs a wall
-  within([[-162.2, -12.2], [-150.6, -12.2], [-150.6, -2.1], [-162.2, -2.1]].map(([u, v]) => hall(u, v)), (k, x, z) => {
-    const u = 0.729 * x + 0.6845 * z, v = 0.729 * z - 0.6845 * x, ramp = A15_DATUM + (DOCK - A15_DATUM) * (10.8 - v) / 23;
-    aim[k] = DOCK + Math.min(0.8, ramp - DOCK) * Math.max(0, 1 - (u + 162.2) / 11.6) - lift;
-  });
 
   const h = new Float32Array(W * D), old = new Float32Array(W * D);
   const known = new Uint8Array(W * D), look = (k: number, x: number, z: number) => { if (!known[k]) { known[k] = 1; old[k] = before(x, z, terrain.heightAt(...site(x, z))); } };
@@ -207,4 +206,49 @@ export function a15Grades(terrain: Terrain, world: WorldData, others: GradeZone[
   const level = sampled(h, RETAINING), part = sampled(share);
   const plot: GradeZone["level"] = (x, z, ground) => { const p = smooth(part(x, z) * 3); if (p >= 1) return level(x, z); const base = before(x, z, ground); return p ? base + (level(x, z) - base) * p : base; };
   return [...zones.map((ring): GradeZone => ({ ring, level: plot, banks: true })), ...others];
+}
+
+/** The near kerb of Ring Road from south to north. */
+const KERB: Vec2[] = [[-72, 170], [-70.8, 159.9], [-68.3, 151.9], [-66.8, 147.1], [-65.6, 143], [-64.6, 139.2], [-63.6, 134.4], [-63.3, 129.9], [-63.7, 126.7], [-64, 124], [-63.8, 120.6], [-63.4, 117.1], [-60.6, 100], [-59, 85], [-57, 66], [-54.8, 47], [-54, 41], [-52.4, 36], [-50.2, 20], [-49.7, 12], [-49.7, 0], [-51.6, -13], [-54.2, -21], [-60.2, -32.4], [-66.8, -40.4], [-99.4, -78.6], [-136.6, -115.8], [-192, -172.2],
+  // Then beside the drive to the car park north of the gym
+  [-190.6, -177.4], [-179.2, -182.1], [-172.4, -186.2], [-167.4, -189.9], [-163.3, -193.8], [-158.4, -198], [-142.8, -214], [-141, -250], [-150, -262], [-150, -276], [-138, -283]];
+/** Walks that already fall at one steady grade keep it. */
+const KEPT_WALKS: Vec2[][] = [
+  // Down beside the yard of the Science Teaching Complex, with the path that joins it
+  [[41, 111], [47.2, 111], [47.2, 132], [42, 132], [32, 126.6], [32, 122.4], [41, 126]],
+  // The top of the walk north of the gym, and the path up from the yard east of Chemistry 2
+  [[-76.5, -293], [-71.4, -293], [-71.4, -278.6], [-76.5, -279]], [[165, -48.9], [171.2, -52.6], [172.8, -50], [166.4, -46.3]],
+];
+/** The last step: every walk, drive and court of the quarter gets a steady grade and lies level across, like those of A13. */
+export function a15Walks(world: WorldData, parking: ParkingLot[], terrain: Terrain): GradeZone[] {
+  const lift = terrain.parkingLift, zone = ZONES.get("A15")!.map(p => toSite(...p)), all = [...COURTS, ...SOUTH_COURTS, ...EAST_COURTS, ...NORTH_COURTS];
+  // Buildings part the ground as well, except where a court runs on below them. Walls reach a little past their ends, so that no level leaks round a corner.
+  const near = world.buildings.filter(b => !b.minHeight).map(b => b.footprint.map(q => toSite(...q))).filter(r => r.some(p => inRing(...p, A15_PLOT)));
+  const sides = near.flatMap(r => r.map((a, i): [Vec2, Vec2] => [a, r[(i + 1) % r.length]]).filter(([a, b]) => {
+    const l = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.max(2, Math.round(l / 2)), u = (b[1] - a[1]) / l * 0.8, v = (a[0] - b[0]) / l * 0.8; if (l < 0.05) return false;
+    for (let k = 0; k < n; k++) { const t = (k + 0.5) / n, x = a[0] + (b[0] - a[0]) * t, z = a[1] + (b[1] - a[1]) * t; if ([[u, v], [-u, -v]].every(([p, q]) => all.some(c => inRing(x + p, z + q, c.ring)))) return false; }
+    return true;
+  }));
+  const barriers = [...RETAINING, ...sides].map(([a, b]): [Vec2, Vec2] => { const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, u = (b[0] - a[0]) / l * 0.3, v = (b[1] - a[1]) / l * 0.3; return [[a[0] - u, a[1] - v], [b[0] + u, b[1] + v]]; });
+  const walls = barriers.map(([a, b]) => ({ a, b, box: [Math.min(a[0], b[0]) - 0.01, Math.min(a[1], b[1]) - 0.01, Math.max(a[0], b[0]) + 0.01, Math.max(a[1], b[1]) + 0.01] }));
+  // The zone up to the near kerb of Ring Road, which already lies level with the trail beside it
+  // Its edge keeps clear of walls and walks, since the ground is blended along it: past the walk north of the gym, the steps of the yard east of Chemistry 2 and the steps behind the Davis Centre
+  const south = zone.findIndex(p => p[1] > 200), wider = (p: Vec2): Vec2[] => p[0] < -100 ? [p, [-79, -291], [-64, -284], [-51, -276]] : p[0] > 165 ? [p, [173, -78], [173, -44]] : p[0] > 150 ? [p, [146.5, -8], [142.4, 2], [142.4, 10.2], [136.5, 10.2], [136.5, 20]] : [p];
+  const ring = [...zone.slice(1, south + 1).flatMap(wider), ...KERB];
+  // Stairs that end at a building, or start from the foot of another flight, have no ground behind their landing
+  const flights = [...a13Flights, ...a14Flights, ...a15Flights, ...a16Flights], stairs = flights.map(f => {
+    const x = f.x - f.dx * (f.landing + 0.75), z = f.z - f.dz * (f.landing + 0.75), on = (g: typeof f) => { const s = (x - g.x) * g.dx + (z - g.z) * g.dz; return g !== f && s > -g.landing && s < (g.run ?? 0) && Math.abs((x - g.x) * g.dz - (z - g.z) * g.dx) < g.width / 2; };
+    const stacked = f.run !== undefined && flights.some(g => { const a = f.x + f.dx * (f.run! + 0.1), b = f.z + f.dz * (f.run! + 0.1), s = (a - g.x) * g.dx + (b - g.z) * g.dz; return g !== f && s > -g.landing && s < 0 && Math.abs((a - g.x) * g.dz - (b - g.z) * g.dx) < g.width / 2; });
+    return { ...f, closed: near.some(r => inRing(x, z, r)) || flights.some(on), foot: stacked ? undefined : f.foot };
+  });
+  /** Level ground before the doors of the turned frame. */
+  const aprons = ENTRIES.filter(e => { if (!e.frame) return false; const { p: [x, z], out: [u, v] } = doorAt(e); return Math.abs(terrain.heightAt(...site(x + u * 1.2, z + v * 1.2)) + lift - e.y) < 0.25; }).map((e): [Vec2[], number] => { const { p: [x, z], out: [u, v] } = doorAt(e), half = e.width / 2 + 0.7, at = (d: number, s: number): Vec2 => [x + u * d - v * s, z + v * d + u * s]; return [[at(-0.2, -half), at(2.4, -half), at(2.4, half), at(-0.2, half)], e.y - 0.02 - lift]; });
+  const indoors = near.map(r => ringTest(r));
+  return walkGrade({
+    ring, stairs, inside: (x, z) => indoors.some(has => has(x, z)),
+    doors: ENTRIES.filter(e => !e.steps && !e.frame).map((e): [[number, number, number, number], number] => [landing(e), e.y - 0.02 - lift]),
+    courts: all.map(c => c.ring), beds: [...BEDS, ...all.flatMap(c => c.lawns ?? [])], pads: [], keep: [[-1.2, 158, 10.5, 172]], walls: barriers,
+    levels: [...aprons, ...LEVELS.map(([r, y]): [Vec2[], number] => [r, y - lift]).reverse()], held: [...SLOPES.map(s => s[0]), ...KEPT_WALKS, ([[-176, -12.2], [-162.2, -12.2], [-162.2, 10.8], [-176, 10.8]] as Vec2[]).map(([u, v]) => hall(u, v))],
+    apart: (x, z, u, v) => walls.some(({ a, b, box }) => Math.max(x, u) >= box[0] && Math.min(x, u) <= box[2] && Math.max(z, v) >= box[1] && Math.min(z, v) <= box[3] && crosses([a, b], x, z, u, v)),
+  }, world, parking, terrain);
 }

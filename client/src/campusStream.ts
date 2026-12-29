@@ -2,6 +2,7 @@ import * as THREE from "three";
 import type { Building } from "@wc/shared";
 import { campusPavingMaterial, CAMPUS_PAVING, type CampusSurface } from "./campusPaving";
 import type { FootprintCollider } from "./collision";
+import { yieldFrame } from "./lighting";
 import { RuntimeTerrain, type TileObstacle } from "./runtimeTerrain";
 import type { DecodedCampus, DecodedTile, WorkerRequest, WorkerResponse } from "./tileWorker";
 
@@ -87,7 +88,12 @@ function getPool(): DecodePool {
   return sharedPool;
 }
 
-export async function loadCampus(root: string, revision: string, anisotropy: number) {
+export async function loadCampus(
+  root: string,
+  revision: string,
+  anisotropy: number,
+  onTexture?: (tex: THREE.Texture) => void,
+) {
   const pool = getPool();
   const data = await pool.request<DecodedCampus>("campus", root + "campus.bin", revision);
   const terrain = new RuntimeTerrain({
@@ -98,7 +104,7 @@ export async function loadCampus(root: string, revision: string, anisotropy: num
     world: data.world,
     buildingDatums: data.buildingDatums,
   });
-  const stream = new CampusStream(root, revision, data, terrain, anisotropy, pool);
+  const stream = new CampusStream(root, revision, data, terrain, anisotropy, pool, onTexture);
   return {
     world: data.world,
     terrain,
@@ -143,6 +149,7 @@ export class CampusStream {
   private collider?: FootprintCollider;
   private lastUpdate = -Infinity;
   private active = 0;
+  private mountQueue: Promise<void> = Promise.resolve();
 
   constructor(
     private root: string,
@@ -151,6 +158,7 @@ export class CampusStream {
     private terrain: RuntimeTerrain,
     private anisotropy: number,
     private pool: DecodePool,
+    private onTexture?: (tex: THREE.Texture) => void,
   ) {
     this.group.name = "campus-tiles";
     this.initTileGrid();
@@ -307,6 +315,7 @@ export class CampusStream {
         tex.repeat.fromArray(repeat);
         tex.offset.fromArray(offset);
         tex.anisotropy = Math.min(anisotropy, this.anisotropy);
+        this.onTexture?.(tex);
         return tex;
       });
       this.textures.set(key, pending);
@@ -333,9 +342,28 @@ export class CampusStream {
     return pending;
   }
 
-  private async fetchTile(tile: Tile): Promise<void> {
+  private async fetchTile(tile: Tile, paced = false): Promise<void> {
     const decoded = await this.pool.request<DecodedTile>("tile", this.root + tile.id + ".bin", this.revision);
     const materials = await Promise.all(decoded.batches.map(batch => this.material(batch.material)));
+    // Pace background tile mounting to at most one tile per frame so Stage 2 streaming
+    // never drops frames during loading-screen poster animations or walking.
+    if (paced) {
+      const wait = this.mountQueue;
+      let release!: () => void;
+      this.mountQueue = new Promise<void>(resolve => { release = resolve; });
+      await wait;
+      await yieldFrame();
+      try {
+        this.mountDecodedTile(tile, decoded, materials);
+      } finally {
+        release();
+      }
+      return;
+    }
+    this.mountDecodedTile(tile, decoded, materials);
+  }
+
+  private mountDecodedTile(tile: Tile, decoded: DecodedTile, materials: THREE.Material[]): void {
     const detail = new THREE.Group();
     detail.name = "tile-" + tile.id;
     for (let i = 0; i < decoded.batches.length; i++) {
@@ -376,11 +404,11 @@ export class CampusStream {
     if (tile.preview) tile.preview.visible = false;
   }
 
-  private load(tile: Tile): Promise<void> {
+  private load(tile: Tile, paced = false): Promise<void> {
     if (tile.detail) return Promise.resolve();
     if (!tile.loading) {
       this.active++;
-      tile.loading = this.fetchTile(tile).finally(() => {
+      tile.loading = this.fetchTile(tile, paced).finally(() => {
         tile.loading = undefined;
         this.active--;
       });
@@ -428,12 +456,22 @@ export class CampusStream {
         nearbySet.add(tile.id);
       }
     }
-    // Kick off worker downloads & decoding immediately in parallel while building coarse distant previews.
-    const loading = Promise.all(nearby.map(tile => this.load(tile)));
+    // Kick off worker downloads & decoding immediately in parallel while time-slicing coarse distant previews
+    // (<= 6 ms per frame) so loading screen animations never stutter.
+    const loading = Promise.all(nearby.map(tile => this.load(tile, false)));
+    const previewQueue: { tile: Tile; dist: number }[] = [];
     for (const tile of this.tiles) {
       if (nearbySet.has(tile.id) || tile.detail) continue;
-      if (this.distance(tile, x, z) <= PREVIEW_SHOW_DIST) {
-        this.ensurePreview(tile).visible = true;
+      const d = this.distance(tile, x, z);
+      if (d <= PREVIEW_SHOW_DIST) previewQueue.push({ tile, dist: d });
+    }
+    previewQueue.sort((a, b) => a.dist - b.dist);
+    let sliceStart = performance.now();
+    for (const { tile } of previewQueue) {
+      this.ensurePreview(tile).visible = true;
+      if (performance.now() - sliceStart >= 6) {
+        await yieldFrame();
+        sliceStart = performance.now();
       }
     }
     await loading;
@@ -481,7 +519,7 @@ export class CampusStream {
     queue.sort((a, b) => a.score - b.score);
     for (const { tile } of queue) {
       if (this.active >= 4) break;
-      this.load(tile).catch(error => {
+      this.load(tile, true).catch(error => {
         tile.retryAt = performance.now() + 10_000;
         console.warn("Will retry campus tile", tile.id, error);
       });

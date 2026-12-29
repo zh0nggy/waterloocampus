@@ -45,7 +45,7 @@ export function buildEV1(m: Hall): void {
   for (const z of [309.05, 311.55, 313.95, 318.95, 321.4, 331.25]) m.face("W", foot[0]).glaze(z - 0.95, z + 0.95, -1.2, 0.4, { panes: [z - 0.5, z + 0.5], bars: [-0.1], frame: stone, glass: pane });
   // Stair tower on the south, and the link to Environment 2 with a passage under it
   for (const [ring, low, skip] of [[EV1.tower, DEEP, "N"], [EV1.link, first, "E"], [EV1.pier, DEEP, ""]] as const) { m.box(b.brick, ring, low, 8.65, BROWN, { roof: null, skip, under: low > 0 ? stone : undefined }); m.box(b.panel, [ring[0] - 0.05, ring[1] - 0.05, ring[2] + 0.05, ring[3] + 0.05], 8.65, roof, stone, { coping: cap, rise: 0.08, skip, under: stone }); }
-  m.face("S", EV1.tower[3]).glaze(4.4, 6.2, -0.6, 1.75, { panes: 2, glass: GLASS });
+  { const f = m.face("S", EV1.tower[3]); f.glaze(4.4, 6.2, -0.6, 1.75, { panes: 2, glass: GLASS }); glassDoor(f, 5.1, 2.7, 1.9); }
   m.doors("w48359807", (f, at, y, e) => { if (e.width > 2.5) for (const i of [-1, 0, 1]) f.door(at + i * 0.97, y, 0.93, { h: 2.4, glass: 0.88, col: SASH, out: 0.07 }); else f.door(at, y, e.width, { h: 2.25, glass: 0.45, col: BLACK, frame: LOUVER }); });
   // Plant room with its louvres and coolers, and the glass pyramid over the court
   m.box(b.panel, EV1.plant, roof - 0.05, 12.2, stone, { coping: cap, rise: 0.1 }); for (const s of ["N", "S"] as const) for (const x of pitch(-46.1, 3.29, 7)) m.face(s, s === "N" ? EV1.plant[1] : EV1.plant[3]).louver(x - 1.4, x + 1.4, 9.8, 11.5);

@@ -81,6 +81,8 @@ export const A13_PLANS: Record<string, Plan> = {
   w43250637: { datum: A13_DATUM, ring: SCH.upper, volumes: [solid(SCH.ground, SCH.second), solid(SCH.upper, SCH.roof, SCH.second - 0.4), box(SCH.tower, 13.6), box(SCH.chimney, 19.7), box(SCH.crown, 9.25)] },
 };
 export const A13_BUILDINGS = new Set(Object.keys(A13_PLANS));
+/** The buildings as they stand on the ground, without what hangs over it. */
+export const A13_WALLS: Vec2[][] = Object.values(A13_PLANS).flatMap(p => p.volumes.filter(v => v.from === BURIED).map(v => v.ring));
 
 const mapped = (ring: Vec2[]): Vec2[] => {
   const out = ring.map(p => site(...p));

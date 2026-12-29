@@ -133,10 +133,10 @@ Run `npm run export:area -- A05 --out <new-directory>` to export an area's built
 - [x] **A12 — Waterloo Park East & WMRC** (`17.9 ha`, 13 bldgs / 12 lots, `?pos=732,-671`) — Waterloo Memorial Recreation Complex, Community Pavilion, Servery, Service Centre, Silver Lake, Laurier–WP ION Station (`waterlooParkSouth.ts`, `streetscape.ts`)
 
 ### Ring Road Core Campus (`A13–A16`)
-- [ ] **A13 — Main Campus South (Arts, Env & SCH)** (`18.1 ha`, 14 bldgs / 9 lots, `?pos=87,-346`) — SCH, Hagey Hall, PAS, EV1/EV2/EV3, Modern Languages, Arts Lecture Hall, Tatham Centre, Minota Hagey (`ringRoadCore.ts`, `ringRoadCoreSE.ts`, `streetscape.ts`)
+- [x] **A13 — Main Campus South (Arts, Env & SCH)** (`18.1 ha`, 14 bldgs / 9 lots, `?pos=87,-346`) — SCH, Hagey Hall, PAS, EV1/EV2/EV3, Modern Languages, Arts Lecture Hall, Tatham Centre, Minota Hagey (`ringRoadCore.ts`, `ringRoadCoreSE.ts`, `streetscape.ts`)
 - [x] **A14 — Main Campus Central-East (Eng & Phys)** (`9.0 ha`, 14 bldgs / 2 lots, `?pos=198,28`) — Dana Porter Library, Physics, EIT, E2, E3, CPH, DWE, RCH, Graduate House (`ringRoadCore.ts`, `ringRoadCoreSE.ts`, `streetscape.ts`)
-- [ ] **A15 — Main Campus Central-West (SLC/PAC/MC)** (`10.0 ha`, 15 bldgs / 3 lots, `?pos=-109,94`) — SLC, PAC, QNC, MC, Biology 1 & 2, Chemistry 2, ESC, STC, Needles Hall (`ringRoadCore.ts`, `ringRoadCoreNW.ts`, `streetscape.ts`)
-- [ ] **A16 — Main Campus North (DC, BMH & Services)** (`12.2 ha`, 12 bldgs / 7 lots, `?pos=-62,362`) — Davis Centre (DC), M3, BMH, AHS Expansion, LHI, GSC, Central Services, Commissary, ERC (`ringRoadCore.ts`, `ringRoadCoreNW.ts`, `streetscape.ts`)
+- [x] **A15 — Main Campus Central-West (SLC/PAC/MC)** (`10.0 ha`, 15 bldgs / 3 lots, `?pos=-109,94`) — SLC, PAC, QNC, MC, Biology 1 & 2, Chemistry 2, ESC, STC, Needles Hall (`ringRoadCore.ts`, `ringRoadCoreNW.ts`, `streetscape.ts`)
+- [x] **A16 — Main Campus North (DC, BMH & Services)** (`12.2 ha`, 12 bldgs / 7 lots, `?pos=-62,362`) — Davis Centre (DC), M3, BMH, AHS Expansion, LHI, GSC, Central Services, Commissary, ERC (`ringRoadCore.ts`, `ringRoadCoreNW.ts`, `streetscape.ts`)
 
 ### University Colleges & West Residences (`A17–A19`)
 - [ ] **A17 — University Colleges & Health Services** (`16.9 ha`, 13 bldgs / 12 lots, `?pos=-271,-181`) — Conrad Grebel, United College (Green Wing & Grad Apts), St. Jerome's (SJ1/SJ2/Res), Renison, Health Services, Laurel Creek pond (`colleges.ts`, `streetscape.ts`)

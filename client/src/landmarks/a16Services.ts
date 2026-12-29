@@ -26,9 +26,15 @@ export function buildCentral(m: North): void {
   for (let z = sz + 1.6; z < ez; z += 1.6) b.trim.quad(m.p(sx, lo + 0.08, z + 0.05), m.p(ex, hi + 0.03, z + 0.05), m.p(ex, hi + 0.03, z - 0.05), m.p(sx, lo + 0.08, z - 0.05), CLADDING);
   // Its south wall is rendered pale up to the tower
   const s = m.face("S", ez); s.rect(b.panel, 135.25, 163, deep, lo, CREAM, 0.03); s.rect(b.panel, 156, 163, lo, 19.75, CREAM, 0.03); b.panel.tri(m.p(sx, lo, ez + 0.03), m.p(ex, lo, ez + 0.03), m.p(ex, hi, ez + 0.03), CREAM);
-  s.door(147.2, 4.2, 1.1, { col: UMBER, glass: 0, h: 2.4 }); s.box(b.panel, 146.4, 148.4, 4, 4.18, 1.2, STEEL);
-  for (let i = 0; i < 12; i++) { const x = 148.4 + i * 0.32, y = 3.95 - i * 0.23; s.box(b.trim, x, x + 0.34, y - 0.12, y, 1.15, STEEL); }
-  s.box(b.panel, 151.8, 154, deep, 1.35, 1.2, ASH); for (const out of [0.08, 1.15]) b.trim.quad(s.p(146.4, 5.15, out), s.p(148.4, 5.15, out), s.p(148.4, 5.25, out), s.p(146.4, 5.25, out), LEDGE);
+  // Solid stair from the walk up to the high door, with a landing and rails on its open sides
+  s.door(147.2, 4.2, 1.1, { col: UMBER, glass: 0, h: 2.4 });
+  { const wide = 1.5, up = 4.18, foot = s.base(139.6, 0.7), n = Math.round((up - foot) / 0.18), tread = (146.2 - 139.8) / n, at = (i: number): [number, number] => [146.2 - i * tread, up - (up - foot) * i / n];
+    s.box(b.panel, 146.2, 148.4, deep, up, wide, ASH); for (let i = 1; i < n; i++) { const [x, y] = at(i); s.box(b.panel, x, x + tread + 0.01, deep, y, wide, ASH); s.box(b.trim, x - 0.03, x + tread, y - 0.05, y + 0.02, wide + 0.03, STONE); }
+    s.box(b.trim, 146.15, 148.45, up - 0.1, up + 0.02, wide + 0.05, STONE);
+    const z = ez + wide - 0.08, rail = (h: number) => m.tube([[139.9, foot + h, z], [146.2, up + h, z], [148.32, up + h, z]], 0.035, LEDGE, 6); for (const h of [0.35, 0.65, 1]) { rail(h); m.tube([[148.32, up + h, z], [148.32, up + h, ez + 0.05]], 0.035, LEDGE, 6); }
+    for (let i = 0; i <= 5; i++) { const x = 139.9 + i * 1.26, y = foot + (up - foot) * (x - 139.9) / 6.3; m.post(x, z, y - 0.15, y + 1.02, 0.035, LEDGE, 6); } for (const x of [147.3, 148.32]) m.post(x, z, up - 0.1, up + 1.02, 0.035, LEDGE, 6); m.post(148.32, ez + 0.08, up - 0.1, up + 1.02, 0.035, LEDGE, 6);
+    m.tube([[139.9, foot + 0.95, ez + 0.1], [146.2, up + 0.95, ez + 0.1]], 0.03, LEDGE, 6);
+    m.solids.push([139.8, ez, 146.2, ez + wide, up], [146.2, ez, 148.4, ez + wide, up]); }
   const w = m.face("W", 135.2); w.row([-275.2, -266.8, -259.1, -251.9], 1.1, [1.2], 1.1, { frame: CREAM, glass: SLATE });
   m.face("N", CSB.tower[1]).rect(b.panel, 157.4, 162, 16.3, 19.2, SLATE, 0.04); m.face("E", CSB.tower[2]).rect(b.panel, -270.8, -252.6, 17, 19.4, CLADDING, 0.04); mixed(m.face("E", CSB.tower[2]), -257, -253.2, 3.3, 4.6, STONE, [[-257, -255.8], [-254.5, -253.3]]);
   for (const [x, z] of [[158, -266], [160.4, -267], [159, -258]]) m.post(x, z, 19.8, 21.4, 0.22, STEEL, 8);
@@ -39,21 +45,26 @@ export function buildCentral(m: North): void {
   for (const [side, line, p, q] of [["N", bz, bx, cx], ["S", cz, bx, cx], ["E", cx, bz, cz], ["W", bx, bz, -271]] as const) { const f = m.face(side, line), n = Math.round((q - p - 1) / 3.3); mixed(f, p + 0.5, q - 0.5, 7.65, 8.7, STONE, side === "N" || side === "W" ? [[p + 0.6, q - 0.6]] : Array.from({ length: n }, (_, i): [number, number] => [p + 0.7 + i * 3.3, p + 2.3 + i * 3.3])); }
   m.face("N", bz).rect(b.panel, 173.8, 178.7, 1.4, 4.3, CLADDING, 0.05); gate(m.face("S", cz), 174.3, 177.6, 5.7);
   for (const z of [-280.6, -267.2]) { m.box(b.trim, [168.8, z - 3.5, 184.8, z + 3.5], 15, 15.5, STEEL, { roof: STEEL }); for (const x of [171.6, 176.8, 182]) { m.post(x, z, 15.4, 16.2, 2.1, GREY, 14); m.post(x, z, 16.18, 16.24, 1.8, DARK, 14); for (const [u, v] of [[1.7, 0.18], [0.18, 1.7]]) m.box(b.trim, [x - u, z - v, x + u, z + v], 16.22, 16.3, STEEL, { roof: STEEL }); m.post(x, z, 16.2, 16.42, 0.4, STEEL, 8); } }
-  for (const [a, c, d, e] of [[168, -286, 186, -285.9], [168, -260.4, 186, -260.3], [185.9, -286, 186, -260.3]]) m.box(b.trim, [a, c, d, e], 16, 16.08, STEEL, { roof: STEEL });
+  for (const [a, c, d, e] of [[168, -286, 186, -285.9], [168, -260.4, 186, -260.3], [185.9, -286, 186, -260.3]]) { for (const y of [15.5, 16]) m.box(b.trim, [a, c, d, e], y, y + 0.08, STEEL, { roof: STEEL, under: STEEL }); const long = Math.max(d - a, e - c), n = Math.ceil(long / 3); for (let i = 0; i <= n; i++) m.post(d - a > 1 ? a + (d - a) * i / n : (a + d) / 2, d - a > 1 ? (c + e) / 2 : c + (e - c) * i / n, 14.9, 16.08, 0.05, STEEL, 6); }
   m.box(b.trim, [163, -252.8, 170.4, -249.4], 12.2, 15.2, UMBER, { roof: LEDGE, under: UMBER, skip: "W" }); for (const x of [164.6, 166.8, 169]) m.box(b.trim, [x - 0.1, -252.95, x + 0.1, -249.25], 12.1, 15.3, STEEL, { roof: STEEL });
 
   // The stack, wider at its foot
   const [tx, tz] = CSB.stack, at = m.at(tx, tz), step = (y0: number, y1: number, r0: number, r1: number, col = CHIMNEY) => addPrism(m.b.panel, ...at, m.floor + y0, m.floor + y1, r0, r1, 18, col);
   step(deep, 0.35, 3.4, 3.4, ASH); step(0.3, 32, 3.05, 2.5); step(31.9, CSB.stackTop, 2.5, 1.95); step(CSB.stackTop - 0.1, CSB.stackTop + 0.35, 2.1, 2.1, LEDGE);
 
-  // Shelter along the yard, open to the east
-  const [hx, hz, gx, gz] = CSB.shelter; m.box(b.trim, [hx, hz, gx + 0.3, gz], 3.75, 4.2, STONE, { roof: ROOFING, coping: LEDGE, rise: 0.1, under: STONE }); m.box(W, [hx - 4, hz, hx + 9.3, hz + 0.35], deep, 3.8, BRICK, { roof: null }); m.box(W, [hx, gz - 0.35, gx, gz], deep, 3.8, BRICK, { roof: null });
+  // Shelter along the yard, open to the east. The inner face of its back wall lies in line with the brick block
+  const [hx, hz, gx, gz] = CSB.shelter, wx = hx - 0.35; m.box(b.trim, [wx, hz, gx + 0.3, gz], 3.75, 4.2, STONE, { roof: ROOFING, coping: LEDGE, rise: 0.1, under: STONE }); m.box(W, [wx, hz, hx + 9.3, hz + 0.35], deep, 3.8, BRICK, { roof: null }); m.box(W, [wx, hz + 0.35, hx, CSB.block[1]], deep, 3.8, BRICK, { roof: null }); m.solids.push([wx, hz, hx + 9.3, hz + 0.35, 3.8], [wx, hz, hx, CSB.block[1], 3.8]); m.box(W, [hx, gz - 0.35, gx, gz], deep, 3.8, BRICK, { roof: null });
   for (const z of [-286.4, -279.9, -273.3, -266.8, -260.3]) post(m, 194.73, z, 3.8);
   m.face("E", CSB.block[2]).rect(b.panel, -270.8, -268.4, 0.5, 2.6, CLADDING, 0.04); m.doors("w43250641", (f, at, y, { width }) => f.door(at, y, width, { col: UMBER, glass: 0, h: 2.3 }));
   // Transformers behind the plant, joined by a rack of pipes
-  for (let i = 0; i < 3; i++) for (const z of [-285.95, -282.25]) { const x = 137 + i * 3.7, w = i ? x - 1.4 : 135.32; m.box(b.panel, [w, z - 1.35, x + 1.4, z + 1.35], -0.3, 2, SLATE, { roof: null }); m.box(b.panel, [w, z - 1.35, x + 1.4, z + 1.35], 2, 3.3, STONE, { roof: STONE }); m.box(b.trim, [w - 0.06, z - 1.42, x + 1.45, z + 1.42], 3.3, 3.7, CREAM, { roof: GREY }); }
-  for (const r of [[135.4, -288.8, 135.75, -278], [147.05, -288.8, 147.4, -279.6], [135.75, -288.8, 147.05, -288.45]] as [number, number, number, number][]) m.box(W, r, deep, 2.9, BRICK, { roof: CREAM });
-  for (const z of [-283.4, -282.8]) m.tube([[147, 2.4, z], [156, 2.4, z], [156, 2.4, -277.9]], 0.14, UMBER, 6); m.post(151, -283.1, -0.5, 2.3, 0.1, STEEL, 6);
+  for (let i = 0; i < 3; i++) for (const z of [-285.95, -282.25]) { const x = 137 + i * 3.7, w = i ? x - 1.4 : 135.32; m.box(b.panel, [w, z - 1.35, x + 1.4, z + 1.35], -0.3, 2, SLATE, { roof: null }); m.box(b.panel, [w, z - 1.35, x + 1.4, z + 1.35], 2, 3.3, STONE, { roof: STONE }); m.box(b.trim, [w - 0.06, z - 1.42, x + 1.45, z + 1.42], 3.3, 3.7, CREAM, { roof: GREY }); m.solids.push([w, z - 1.35, x + 1.4, z + 1.35, 3.7]); }
+  // The wall round them leaves a way in beside the plant
+  for (const r of [[135.2, -288.8, 135.55, -277.9], [147.05, -288.8, 147.4, -279.6], [135.55, -288.8, 147.05, -288.45]] as [number, number, number, number][]) { m.box(W, r, deep, 2.9, BRICK, { roof: CREAM }); m.solids.push([...r, 2.9]); }
+  // The rack stands on pairs of posts and runs from a box on the enclosure to one on the wall of the plant
+  for (const [i, u] of [0, 0.45, 0.9].entries()) m.tube([[147.3, 2.95, -283.9 + u], [155.2 - u, 2.95, -283.9 + u], [155.2 - u, 2.95, -277.8]], 0.14, [UMBER, STEEL, UMBER][i], 8);
+  for (const x of [149.4, 152]) { for (const z of [-284.3, -282.6]) m.post(x, z, -0.5, 3.12, 0.08, STEEL, 6); m.box(b.trim, [x - 0.09, -284.45, x + 0.09, -282.45], 2.66, 2.82, STEEL, { roof: STEEL, under: STEEL }); }
+  for (const z of [-284.3, -280.4]) { for (const x of [153.9, 155.6]) m.post(x, z, -0.5, 3.12, 0.08, STEEL, 6); m.box(b.trim, [153.75, z - 0.09, 155.75, z + 0.09], 2.66, 2.82, STEEL, { roof: STEEL, under: STEEL }); }
+  m.box(b.panel, [146.95, -284.4, 147.75, -282.5], 2.55, 3.35, CLADDING, { roof: CLADDING, under: CLADDING }); m.box(b.panel, [153.8, -278.5, 155.7, -277.85], 2.55, 3.35, CLADDING, { roof: CLADDING, under: CLADDING });
 }
 
 export function buildCommissary(m: North): void {
@@ -72,10 +83,13 @@ export function buildCommissary(m: North): void {
   { const f = m.face("N", -282.9); f.row([232.4, 224.2, 222.8], 0.95, [2.3], 1, { ...PANES, panes: 1 }); }
   // A pale crown over the glazed corner
   n.box(b.panel, 253.8, 265.1, 2.6, T + 0.1, 0.3, CREAM); m.face("E", 264.9).box(b.panel, -292.3, -286.2, 2.6, T + 0.1, 0.3, CREAM);
-  { const f = m.face("N", -289); f.glaze(262.6, 264.7, 0.2, 2.5, { ...PANES, panes: 2, bars: [0.8] }); m.box(b.trim, [262.3, -292.1, 264.9, -289], -0.4, 0.06, STONE, { roof: STONE }); m.face("E", 262.3).glaze(-291.9, -289.2, 0.2, 2.5, { ...PANES, panes: 2 }); m.box(b.panel, [264.6, -292.1, 264.9, -291.8], deep, 2.7, CREAM, { roof: null }); }
+  { const f = m.face("N", -289); f.glaze(262.6, 264.7, 0.2, 2.5, { ...PANES, panes: 2, bars: [0.8] }); m.box(b.trim, [262.3, -292.1, 264.9, -289], -0.4, 0.06, STONE, { roof: STONE }); m.face("E", 262.3).glaze(-291.9, -289.2, 0.2, 2.5, { ...PANES, panes: 2 }); m.box(b.panel, [264.6, -292.1, 264.9, -291.8], deep, 2.7, CREAM, { roof: null });
+    // The corner is a glass porch: both outer sides are closed round the door
+    m.face("N", -292.1).glaze(262.35, 264.6, 0.12, 2.62, { ...PANES, panes: 2, bars: [0.8] }); const g = m.face("E", 264.9); g.glaze(-291.75, -291.42, 0.12, 2.62, PANES); g.glaze(-289.38, -289.02, 0.12, 2.62, PANES); g.rect(b.panel, -291.8, -289, 2.36, 2.7, CREAM, 0.05);
+    m.solids.push([262.3, -292.1, 264.9, -289, 2.7]); }
   const e = m.face("E", 264.9); e.row([-253.4, -256.7, -260.6, -264.5, -277.3, -280.5, -284.1], 2.7, [1.2], 1.3, { ...PANES, panes: 3 }); e.rect(b.trim, -273.4, -267.4, 0.3, 2.5, UMBER, 0.04); e.row([-270.9, -268.9], 1.7, [1.2], 1.2, { ...PANES, panes: 2, out: 0.02 }); e.row([-287.9, -286.9], 0.5, [0.3], 2.2, PANES);
   const o = m.face("S", -252); gate(o, 243.6, 246.6, 3.1); o.row([253.3], 2.3, [2.6], 0.9, { ...PANES, glass: STONE }); o.row([258.5], 2.9, [1.3], 1.6, { ...PANES, panes: 4 });
-  m.tube([[253.4, 4.9, -253.6], [253.4, 5.5, -253.6], [251.6, 5.5, -248.8], [251, 5.5, -245.4]], 0.32, UMBER, 8); for (const [u, v] of [[256, -255], [258, -262], [259, -272], [252, -266], [244, -271], [230, -268], [224, -271], [256, -283], [243, -287]]) m.post(u, v, T - 0.1, T + 0.5, 0.35, LEDGE, 8);
+  m.tube([[253.4, T - 0.1, -253.6], [253.4, 5.5, -253.6], [251.6, 5.5, -248.8], [251, 5.5, -244.9]], 0.32, UMBER, 8); for (const [u, v] of [[256, -255], [258, -262], [259, -272], [252, -266], [244, -271], [230, -268], [224, -271], [256, -283], [243, -287]]) m.post(u, v, T - 0.1, T + 0.5, 0.35, LEDGE, 8);
   m.doors("w43250642", (f, at, y, { width }) => width > 1.2 ? f.door(at, y, width, { col: CREAM, h: 2.3 }) : f.door(at, y, width, { col: UMBER, glass: 0, h: 2.2 }));
 }
 
@@ -88,7 +102,7 @@ export function buildGeneral(m: North): void {
   m.face("E", 226.8).glaze(-197.9, -195.3, 3.8, 6.8, { ...PANES, panes: 3, bars: [5.3] });
 
   // Street side
-  const s = m.face("S", -188.9); s.glaze(189.2, 195.9, 0.8, 3.5, { ...PANES, panes: 7, bars: [2.1] }); s.row([183], 1.6, [2.5], 0.95, { ...PANES, panes: 2 }); s.rect(b.panel, 174.6, 175.8, 1, 1.9, STONE, 0.04);
+  const s = m.face("S", -188.9); s.row([183], 1.6, [2.5], 0.95, { ...PANES, panes: 2 }); s.rect(b.panel, 174.6, 175.8, 1, 1.9, STONE, 0.04);
   { const f = m.face("S", -190.2); f.glaze(189.2, 196.2, 0.8, 3.5, { ...PANES, panes: 7, bars: [2.1] }); }
   for (const [p, q] of [[176.7, 182], [198.6, 203.2]]) { m.box(b.panel, [p, -190.2, q, -185.6], 3.05, 4.35, CREAM, { roof: ROOFING, under: STONE }); m.box(b.trim, [p - 0.03, -190.2, q + 0.03, -185.57], 3.3, 3.42, LEDGE, { roof: null }); } s.rect(b.panel, 198.8, 200.1, deep, 3.1, CREAM, 0.05);
   const o = m.face("S", pz); mixed(o, ox + 0.1, px - 0.1, 5.35, 6.9, STONE, [[212, 214], [215.4, 217.6], [219.4, 221.2], [222.6, 224.2], [225, 226.4]], PANES); o.row([213, 216.3, 219.6, 223], 2.3, [1.35], 1.45, { ...PANES, panes: 3 }); o.row([225.7], 1.3, [1.35], 1.45, { ...PANES, panes: 2 });
@@ -98,7 +112,7 @@ export function buildGeneral(m: North): void {
   const e = m.face("E", tx); mixed(e, sz + 0.4, tz - 0.4, 5.35, 6.5, STONE, Array.from({ length: 10 }, (_, i): [number, number] => [sz + 0.9 + i * 4.65, sz + 4 + i * 4.65]), PANES);
   m.box(b.trim, [267, -214.9, 267.4, -212.6], 0.55, 0.65, YELLOW, { roof: YELLOW }); for (const z of [-214.7, -212.8]) m.box(b.trim, [267.05, z - 0.05, 267.35, z + 0.05], -0.4, 0.56, YELLOW, { roof: null });
   // Back walls and the yard, with a deep roof along its south side
-  const w = m.face("W", 151); gate(w, -241.4, -237.2, 3.6); gate(w, -236, -232.4, 3.6, false); w.row([-230.3, -220.7, -212.5, -205.2, -194.6], 2.4, [2.8], 1.05, { ...PANES, frame: UMBER, panes: 3 });
+  const w = m.face("W", 151); w.row([-239.3, -234.4, -230.3, -220.7, -212.5, -205.2, -194.6], 2.4, [2.8], 1.05, { ...PANES, frame: UMBER, panes: 3 });
   const n = m.face("N", -245.3); gate(n, 175.4, 178.6, 3.4); const u = m.face("N", sz); gate(u, 257.3, 261.4, 3.6); gate(u, 235.9, 238.9, 4); u.door(264.2, u.base(264.2), 1.1, { col: UMBER, glass: 0 }); u.rect(b.panel, 245.2, 247.2, 5, 6.8, SLATE, 0.04);
   const y = m.face("N", -214); y.rect(b.panel, 179.4, 226.8, deep, 4.8, ASH, 0.03); for (const [p, q, top] of [[184, 188.4, 3.7], [192.7, 196.2, 3.7], [198.7, 201.3, 3], [206, 208.5, 3], [209.6, 211.2, 3]]) gate(y, p, q, top); y.row([203.2, 215], 2.2, [1.5], 1.1, { ...PANES, panes: 2 });
   const g = m.face("E", 179.4); g.rect(b.panel, -245.3, -214, deep, 4.75, CREAM, 0.03); for (let i = 0; i < 7; i++) gate(g, -245 + i * 4.4, -245 + i * 4.4 + 3.9, 4);

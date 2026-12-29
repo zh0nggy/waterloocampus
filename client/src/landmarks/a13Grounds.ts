@@ -1,5 +1,6 @@
 import type { Vec2 } from "@wc/shared";
-import { a13Flights, BEDS, BRIDGEHEAD, FOOTBRIDGES, isBedA13, LAWNS, onCourt, PAS_TERRACE, RETAINING, ROUTES, SHED, YARD_FENCE } from "../a13Site";
+import { addBridgeSlab, BRIDGE_THICKNESS } from "./footbridge";
+import { a13Flights, BEDS, BRIDGE_PIERS, BRIDGEHEAD, DOCK, dockAt, FOOTBRIDGES, isBedA13, LAWNS, onCourt, PAS_RAILS, PAS_TERRACE, RACKS, RETAINING, ROUTES, SHED, YARD_FENCE } from "../a13Site";
 import { A13_DATUM as D } from "../a13Plans";
 import { site, toSite } from "../a05Site";
 import type { Obstacle } from "../collision";
@@ -8,14 +9,14 @@ import type { Terrain } from "../terrain";
 import { addLeafyShrub } from "./a05Buildings";
 import { addRail } from "./a05Homes";
 import { addPrism, color } from "./a05Shell";
-import { addDrapedCap, addDrapedStripe, addFlatCap, addLamppost, addRingWalls, type EastBuckets } from "./eastShared";
+import { addFlatCap, addLamppost, addRingWalls, type EastBuckets } from "./eastShared";
 import { DetailFrame } from "./ringRoadDetails";
 import { bench, bikeRack } from "./ringRoadFurniture";
 
 // Stairs, footbridges, walls, beds and furniture of the arts, environment and
 // south campus quarter (A13), in plot metres along the campus grid.
 
-const STEEL = color(0x9aa3a8), IRON = color(0x3a3f43), CONCRETE = color(0xc6c0b3), STONE = color(0xb9ae97), PALE = color(0xd9d3c6), SOIL = color(0x6a5746), GRAVEL = color(0xb3a487), LEAVES = [0x4d7a3c, 0x5e8a45, 0x6f9650, 0x3f6b39].map(color), RED = [0x9c4a3c, 0xa8584a].map(color);
+const STEEL = color(0x9aa3a8), IRON = color(0x3a3f43), CONCRETE = color(0xc6c0b3), STONE = color(0xb9ae97), PALE = color(0xd9d3c6), LEAVES = [0x4d7a3c, 0x5e8a45, 0x6f9650, 0x3f6b39].map(color), RED = [0x9c4a3c, 0xa8584a].map(color);
 
 /** Lamps along the walks, with the direction their arm points: [x, z, dx, dz]. */
 export const LAMPS: [number, number, number, number][] = [
@@ -23,12 +24,10 @@ export const LAMPS: [number, number, number, number][] = [
   [20.2, 300, 1, 0], [20.2, 334, 1, 0], [-32, 283.6, 0, 1], [-56, 285.4, 0, 1], [-118.4, 361.6, 0, 1], [-27.2, 372, 1, 0], [-27.2, 404, 1, 0], [79.8, 268, 1, 0], [79.8, 302, 1, 0], [79.4, 346, 1, 0], [79.4, 374, 1, 0], [79.4, 396, 1, 0], [142.4, 337.6, -1, 0], [150.4, 361.4, 0, -1], [190.4, 331.4, -1, 0], [-86.4, 211.4, 1, 0], [-50, 217.4, 0, -1],
 ];
 /** Benches: [x, z, direction they face as dx, dz, length]. */
+/** Where the shrubs of the last build stand, with their radius. The checks read this. */
+export const PLANTED: [number, number, number][] = [];
 export const BENCHES: [number, number, number, number, number][] = [
-  [-44.4, 297.6, 0, 1, 1.8], [-47.5, 302.8, 0, -1, 1.8], [-41.4, 297.6, 0.3, 0.95, 1.8], [126, 321.4, 0, 1, 1.8], [128.8, 321.4, 0, 1, 1.8], [-31.6, 395, 0.7, 0.7, 1.8], [-36.1, 399.6, 0.6, 0.6, 1.8], [-47.1, 377.7, 1, 0, 1.8], [-42.6, 379.1, -1, 0, 1.8], [81.2, 258, 1, 0, 1.8], [-68.4, 505, 0, 1, 1.8],
-];
-/** Bicycle racks: [x, z, direction as dx, dz, loops]. */
-export const RACKS: [number, number, number, number, number][] = [
-  [-68.1, 286.8, 1, 0, 5], [-14.6, 286.5, 0, 1, 4], [-68.1, 292, 1, 0, 6], [-68.1, 297.6, 1, 0, 5], [15, 342.4, 0, 1, 8], [20.2, 330, 1, 0, 4], [73.6, 327, 0, 1, 5], [90.2, 307, -1, 0, 5], [108.2, 329, 1, 0, 4], [193, 331.6, 0, 1, 4], [-114, 296.4, 0, 1, 3],
+  [-44.4, 297.6, 0, 1, 1.8], [-47.5, 302.8, 0, -1, 1.8], [-41.4, 297.6, 0.3, 0.95, 1.8], [126, 321.4, 0, 1, 1.8], [128.8, 321.4, 0, 1, 1.8], [-30, 397.4, -0.57, -0.82, 1.8], [-36.4, 395.8, 0, 1, 1.8], [-47.1, 377.7, 1, 0, 1.8], [-42.6, 379.1, -1, 0, 1.8], [81.2, 258, 1, 0, 1.8], [-68.4, 505, 0, 1, 1.8],
 ];
 /** Stones to sit on, in rows across the slope: [from, to, count, rows, the way to the next row]. */
 const STONES: [Vec2, Vec2, number][] = [
@@ -41,7 +40,7 @@ const TUBS: Vec2[] = [[-109, 296.3], [-107.9, 299], [-107.9, 307], [-111, 305.6]
 
 export function buildA13Grounds(b: EastBuckets, pavement: PavementIndex, terrain: Terrain): Obstacle[] {
   const obstacles: Obstacle[] = [], ring = (...p: Vec2[]): Vec2[] => p.map(q => site(...q));
-  const ground = (x: number, z: number) => { const p = site(x, z); return terrain.heightAt(...p) + (pavement.inPathMask(...p, MASK_ALL_PATHS, 0) || onCourt(x, z) ? terrain.parkingLift : 0); };
+  const ground = (x: number, z: number) => { const p = site(x, z); return terrain.heightAt(...p) + (pavement.inPathMask(...p, MASK_ALL_PATHS, 0) || onCourt(x, z) || isBedA13(x, z) ? terrain.parkingLift : 0); };
   /** An upright wall between two points. */
   const wall = (p: Vec2, q: Vec2, half: number, y0: number, y1: number, col = CONCRETE, solid = true, acc = b.panel) => {
     const len = Math.hypot(q[0] - p[0], q[1] - p[1]), d: Vec2 = [-(q[1] - p[1]) / len * half, (q[0] - p[0]) / len * half], r = ring([p[0] + d[0], p[1] + d[1]], [q[0] + d[0], q[1] + d[1]], [q[0] - d[0], q[1] - d[1]], [p[0] - d[0], p[1] - d[1]]);
@@ -69,19 +68,25 @@ export function buildA13Grounds(b: EastBuckets, pavement: PavementIndex, terrain
   }
 
   // ---- Footbridges ----
-  for (const { a, b: c, half, y0, y1 } of FOOTBRIDGES) {
-    const [p, q] = [site(...a), site(...c)], len = Math.hypot(c[0] - a[0], c[1] - a[1]), lo = y0 + D, hi = y1 + D, r = ring([a[0] - half, a[1]], [a[0] + half, a[1]], [c[0] + half, c[1]], [c[0] - half, c[1]]);
+  for (const { a, b: c, half, y0, y1, open } of FOOTBRIDGES) {
+    const [p, q] = [site(...a), site(...c)], len = Math.hypot(c[0] - a[0], c[1] - a[1]), lo = y0 + D, hi = y1 + D;
     terrain.addDeck(p, q, half, lo, hi);
-    const v3 = ([e, n]: Vec2, y: number): [number, number, number] => [e, y, -n], [n0, n1, f1, f0] = r;
-    b.panel.quad(v3(f0, hi), v3(f1, hi), v3(n1, lo), v3(n0, lo), CONCRETE); b.panel.quad(v3(n0, lo - 0.55), v3(n1, lo - 0.55), v3(f1, hi - 0.55), v3(f0, hi - 0.55), STONE);
-    b.panel.quad(v3(n0, lo - 0.55), v3(n0, lo), v3(f0, hi), v3(f0, hi - 0.55), PALE); b.panel.quad(v3(f1, hi - 0.55), v3(f1, hi), v3(n1, lo), v3(n1, lo - 0.55), PALE);
+    addBridgeSlab(b.panel, p, q, half, lo, hi, CONCRETE, PALE);
+    const y = (z: number) => lo + (hi - lo) * (z - a[1]) / len;
     for (const s of [-1, 1]) {
-      const [g, h] = [site(a[0] + s * (half - 0.08), a[1]), site(c[0] + s * (half - 0.08), c[1])], x = a[0] + s * (half - 0.08);
-      addRail(b, g, h, lo, hi, 1.08, IRON, 0.32, 0.018); addRail(b, g, h, lo - 0.3, hi - 0.3, 0.42, IRON, 40);
-      for (let i = 0, k = Math.max(1, Math.round(len / 4)); i < k; i++) { const [z0, z1] = [a[1] + len * i / k, a[1] + len * (i + 1) / k]; obstacles.push({ footprint: ring([x - 0.06, z0], [x + 0.06, z0], [x + 0.06, z1], [x - 0.06, z1]), minY: Math.min(lo + (hi - lo) * i / k, lo + (hi - lo) * (i + 1) / k) - 0.5, maxY: Math.max(lo + (hi - lo) * i / k, lo + (hi - lo) * (i + 1) / k) + 1 }); }
+      const x = a[0] + s * (half - 0.08), runs: Vec2[] = s > 0 && open ? [[a[1], open[0]], [open[1], c[1]]] : [[a[1], c[1]]];
+      for (const [z0, z1] of runs) {
+        addRail(b, site(x, z0), site(x, z1), y(z0), y(z1), 1.08, IRON, 0.32, 0.018);
+        for (let i = 0, k = Math.max(1, Math.round((z1 - z0) / 4)); i < k; i++) { const [f, g] = [z0 + (z1 - z0) * i / k, z0 + (z1 - z0) * (i + 1) / k]; obstacles.push({ footprint: ring([x - 0.06, f], [x + 0.06, f], [x + 0.06, g], [x - 0.06, g]), minY: Math.max(y(f), y(g)) - BRIDGE_THICKNESS, maxY: Math.max(y(f), y(g)) + 1 }); }
+      }
     }
   }
-  for (const [x, z] of [[-68.2, 352.4], [-63.2, 352.4]]) block(x - 0.3, z - 0.3, x + 0.3, z + 0.3, ground(x, z) - 0.5, D + 0.95, STONE);
+  // Columns under the bridges, each pair with a beam that carries the slab
+  for (const [x0, x1, z] of BRIDGE_PIERS) {
+    const over = FOOTBRIDGES.find(f => x0 > f.a[0] - f.half && x1 < f.a[0] + f.half && z >= f.a[1] && z <= f.b[1])!, top = D + over.y0 + (over.y1 - over.y0) * (z - over.a[1]) / (over.b[1] - over.a[1]) - BRIDGE_THICKNESS + 0.03;
+    for (const x of [x0, x1]) block(x - 0.25, z - 0.25, x + 0.25, z + 0.25, ground(x, z) - 0.5, top, STONE);
+    block(x0 - 0.25, z - 0.25, x1 + 0.25, z + 0.25, top - 0.4, top, STONE, false);
+  }
   // The footbridge over the loading dock stands on two posts, with a rail across the end of its landing
   for (const x of [207.95, 208.95]) block(x - 0.17, 292.3, x + 0.17, 292.7, D, D + 3.6, PALE);
   { const y = 3.98 + D, x = 209.34, [z0, z1] = [BRIDGEHEAD - 0.9, BRIDGEHEAD + 0.95]; addRail(b, site(x, z0), site(x, z1), y, y, 1.08, IRON, 0.32, 0.018); obstacles.push({ footprint: ring([x - 0.06, z0], [x + 0.06, z0], [x + 0.06, z1], [x - 0.06, z1]), minY: y - 0.5, maxY: y + 1 }); }
@@ -105,28 +110,43 @@ export function buildA13Grounds(b: EastBuckets, pavement: PavementIndex, terrain
       wall(u, w, half, lo - 0.4, hi + 0.15, PALE); if (hi - lo > 1) addRail(b, site(...g), site(...h), hi + 0.15, hi + 0.15, 1, IRON, 1.3);
     }
   }
+  // The loading dock of Minota Hagey: concrete walls with an opening high enough for a truck, framed in concrete, and a railed terrace on top
+  { const { from, to, deep, top } = DOCK, y = top + D, out = dockAt((from + to) / 2, deep), low = ground(...out) - 1.2, mid = (from + to) / 2, dark = color(0x3b3f43), rail = (p: Vec2, q: Vec2) => { addRail(b, site(...p), site(...q), y, y, 1.05, IRON, 1.3); obstacles.push({ footprint: ring(p, q, [q[0] + 0.1, q[1] + 0.1], [p[0] + 0.1, p[1] + 0.1]), minY: y - 0.4, maxY: y + 1 }); };
+    wall(dockAt(from, deep / 2), dockAt(to, deep / 2), deep / 2, low, y - 0.02, CONCRETE);
+    const head = y - 0.42; wall(dockAt(mid - 2.1, deep + 0.01), dockAt(mid + 2.1, deep + 0.01), 0.03, low, head, dark, false);
+    for (let k = 0.45; k < 2.6; k += 0.45) wall(dockAt(mid - 2.05, deep + 0.05), dockAt(mid + 2.05, deep + 0.05), 0.02, head - k - 0.05, head - k, STONE, false);
+    for (const way of [-1, 1]) wall(dockAt(mid + way * 2.25, deep), dockAt(mid + way * 2.25, deep + 0.3), 0.15, low, head + 0.25, CONCRETE);
+    wall(dockAt(mid - 2.4, deep + 0.15), dockAt(mid + 2.4, deep + 0.15), 0.15, head, head + 0.25, CONCRETE);
+    rail(dockAt(from + 0.1, 0.1), dockAt(from + 0.1, deep - 0.1)); rail(dockAt(from + 0.1, deep - 0.1), dockAt(to - 0.1, deep - 0.1)); rail(dockAt(to - 0.1, deep - 0.1), dockAt(to - 0.1, 3.8)); rail(dockAt(to - 0.1, 1.7), dockAt(to - 0.1, 0.1));
+    // The door from the residence
+    wall(dockAt(mid - 0.95, 0.07), dockAt(mid + 0.95, 0.07), 0.06, y, y + 2.2, dark, false); }
   // Rails round the terrace of PAS
   { const y = 2.4 + D, edge = (p: Vec2, q: Vec2) => { addRail(b, site(...p), site(...q), y, y, 1.05, IRON, 1.2); wall(p, q, 0.05, y, y + 0.08, CONCRETE, false); obstacles.push({ footprint: ring([p[0] - 0.06, p[1] - 0.06], [q[0] + 0.06, p[1] - 0.06], [q[0] + 0.06, q[1] + 0.06], [p[0] - 0.06, q[1] + 0.06]), minY: y - 0.4, maxY: y + 1 }); };
-    const [a, , , , e] = PAS_TERRACE; edge([a[0], a[1] + 0.1], [a[2] - 0.1, a[1] + 0.1]); edge([a[2] - 0.1, a[1] + 0.1], [a[2] - 0.1, a[3]]);
-    edge([e[0], e[1] + 0.1], [e[2] - 0.1, e[1] + 0.1]); edge([-29.4, 471.4], [-29.4, 481.9]); edge([-50.5, 481.9], [-32, 481.9]); }
+    for (const [p, q] of PAS_RAILS) edge(p, q);
+    { const e = PAS_TERRACE[4]; edge([e[0], e[1] + 0.1], [e[2] - 0.1, e[1] + 0.1]); } edge([-29.4, 471.4], [-29.4, 481.9]); edge([-50.5, 481.9], [-32, 481.9]); }
 
   // ---- Beds ----
-  const beds = [...BEDS, ...LAWNS];
-  beds.forEach((bed, k) => {
-    addDrapedCap(b.roof, bed.map(p => site(...p)), terrain, terrain.parkingLift + 0.03, SOIL, 2);
+  // The soil is part of the paving, so it lies level with the walks round it. The shrubs keep clear of its edge and of everything that stands in it.
+  const rows = STONES.flatMap(([p, q]) => { const n = Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1])); return Array.from({ length: n + 1 }, (_, i): [number, number, number] => [p[0] + (q[0] - p[0]) * i / n, p[1] + (q[1] - p[1]) * i / n, 0.5]); });
+  const taken: [number, number, number][] = [...rows, ...BOULDERS.map(([x, z, r]): [number, number, number] => [x, z, r * 0.8]), ...TUBS.map(([x, z]): [number, number, number] => [x, z, 0.6]), ...BENCHES.map(([x, z]): [number, number, number] => [x, z, 1.1]), ...LAMPS.map(([x, z]): [number, number, number] => [x, z, 0.3]),
+    ...RACKS.flatMap(([x, z, dx, dz, n]) => Array.from({ length: n }, (_, i): [number, number, number] => [x - dz * (i - (n - 1) / 2) * 0.8, z + dx * (i - (n - 1) / 2) * 0.8, 1.1]))];
+  const gravel = ROUTES.filter(([, , o]) => o?.surface === "gravel").flatMap(([, line, o]) => line.slice(1).map((q, i): [Vec2, Vec2, number] => [line[i], q, (o?.width ?? 1.5) / 2]));
+  const beyond = (x: number, z: number, [a, c, half]: [Vec2, Vec2, number]) => { const u = c[0] - a[0], v = c[1] - a[1], t = Math.max(0, Math.min(1, ((x - a[0]) * u + (z - a[1]) * v) / (u * u + v * v))); return Math.hypot(a[0] + t * u - x, a[1] + t * v - z) - half; };
+  PLANTED.length = 0;
+  /** Nothing is planted where the ground curves up into a bank. */
+  const level = (x: number, z: number) => { const ys = [[0.7, 0], [-0.7, 0], [0, 0.7], [0, -0.7]].map(([u, v]) => terrain.heightAt(...site(x + u, z + v))); return Math.max(...ys) - Math.min(...ys) < 0.42; };
+  /** Whether a round shrub stands on open soil with its whole spread. */
+  const fits = (x: number, z: number, r: number, bed: Vec2[]): boolean => level(x, z) && Array.from({ length: 8 }, (_, i): Vec2 => [x + r * Math.cos(i * Math.PI / 4), z + r * Math.sin(i * Math.PI / 4)]).every(([u, v]) => inBed(u, v, bed) && !onCourt(u, v) && !pavement.inPathMask(...site(u, v), MASK_ALL_PATHS))
+    && taken.every(([u, v, w]) => Math.hypot(u - x, v - z) > w + r) && gravel.every(g => beyond(x, z, g) > r);
+  /** Every fifth bed is red. */
+  const red = (k: number) => (k < 12 ? k : k + 1) % 5 === 3;
+  [...BEDS, ...LAWNS].forEach((bed, k) => {
     const xs = bed.map(p => p[0]), zs = bed.map(p => p[1]), wide = (Math.max(...xs) - Math.min(...xs)) * (Math.max(...zs) - Math.min(...zs)), step = wide > 200 ? 2.3 : 1.35; let i = 0;
-    for (let z = Math.min(...zs) + 0.6, row = 0; z < Math.max(...zs); z += step * 0.87, row++) for (let x = Math.min(...xs) + 0.6 + row % 2 * step / 2; x < Math.max(...xs); x += step) {
-      const p = site(x, z); if (![[0.5, 0], [-0.5, 0], [0, 0.5], [0, -0.5]].every(([u, v]) => inBed(x + u, z + v, bed)) || pavement.inPathMask(...p, MASK_ALL_PATHS, 0.7)) continue;
-      shrub(x, z, 0.45 + (i * 7 % 5) * 0.06, 0.45 + (i * 3 % 4) * 0.12, i++, k % 5 === 3 ? RED : LEAVES);
+    for (let z = Math.min(...zs) + 0.5, row = 0; z < Math.max(...zs); z += step * 0.87, row++) for (let x = Math.min(...xs) + 0.5 + row % 2 * step / 2; x < Math.max(...xs); x += step) {
+      const big = 0.45 + (i * 7 % 5) * 0.06, r = [big, 0.42, 0.32].find(size => fits(x, z, size + 0.1, bed)); if (!r) continue;
+      PLANTED.push([x, z, r]); shrub(x, z, r, 0.45 + (i * 3 % 4) * 0.12, i++, red(k) ? RED : LEAVES);
     }
   });
-  // The gravel walks lie over the soil of the garden they cross
-  for (const [, line, options] of ROUTES) if (options?.surface === "gravel") line.slice(1).forEach((q, i) => {
-    const p = line[i], len = Math.hypot(q[0] - p[0], q[1] - p[1]), over = i < line.length - 2 ? 0.3 : 0, end: Vec2 = [q[0] + (q[0] - p[0]) / len * over, q[1] + (q[1] - p[1]) / len * over];
-    addDrapedStripe(b.paint, ...site(...p), ...site(...end), (options.width ?? 1.5) / 2, terrain, terrain.parkingLift + 0.05 + i * 0.003, GRAVEL, 1.5);
-  });
-  // Hedge between the walk round the seats and Ring Road
-  for (let i = 0, n = 15; i <= n; i++) shrub(146.2 + 14.6 * i / n, 374.7 - 14.6 * i / n, 0.55, 0.9, i, RED);
 
   // ---- Stones ----
   const stone = ([x, z]: Vec2, [dx, dz]: Vec2, long: number, deep: number, high: number) => { const w: Vec2 = [dx * long / 2, dz * long / 2], y = ground(x, z); wall([x - w[0], z - w[1]], [x + w[0], z + w[1]], deep / 2, y - 0.3, y + high, STONE); };

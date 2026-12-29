@@ -2,15 +2,21 @@
 // into compact v2 tiles using parallel Node worker threads.
 import { build } from "esbuild";
 import { createCanvas, ImageData } from "@napi-rs/canvas";
-import { mkdirSync, readFileSync, writeFileSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync, mkdtempSync, rmSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { createHash } from "node:crypto";
 import { cpus } from "node:os";
 import { Worker } from "node:worker_threads";
+import { readGradeCache, readPavingPlanCache, writeGradeCache, writePavingPlanCache } from "./dev-cache-codec.mjs";
 
-const client = fileURLToPath(new URL("../client/", import.meta.url));
+const snapshotDir = process.env.CAMPUS_SNAPSHOT_DIR || "";
+const client = snapshotDir ? join(snapshotDir, "client") : fileURLToPath(new URL("../client/", import.meta.url));
+const snapshotShared = snapshotDir ? join(snapshotDir, "shared", "index.ts") : "";
+const gradeCacheFile = process.env.CAMPUS_GRADE_CACHE || "";
+const pavingCacheFile = process.env.CAMPUS_PAVING_CACHE || "";
+const maxWorkersEnv = Number(process.env.CAMPUS_MAX_WORKERS || 0);
 const workerScript = fileURLToPath(new URL("./bake-tile-worker.mjs", import.meta.url));
 const [output, revision] = process.argv.slice(2);
 if (!output || !revision) throw new Error("Use npm run build to bake campus");
@@ -23,11 +29,15 @@ globalThis.document = {
     return createCanvas(1, 1);
   },
 };
-globalThis.fetch = async url => new Response(readFileSync(join(client, "public", url)));
+globalThis.fetch = async url => new Response(readFileSync(join(client, "public", String(url).replace(/^\/+/, ""))));
 
-const scratch = mkdtempSync(join(client, ".bake-"));
+const scratch = mkdtempSync(join(snapshotDir || client, ".bake-"));
 const entry = join(scratch, "scene.mjs");
 const codecEntry = join(scratch, "codec.mjs");
+const snapshotPlugins = snapshotShared ? [{
+  name: "snapshot-shared",
+  setup(b) { b.onResolve({ filter: /^@wc\/shared$/ }, () => ({ path: snapshotShared })); },
+}] : [];
 
 async function run() {
   try {
@@ -45,11 +55,11 @@ async function run() {
           `,
           resolveDir: client,
         },
-        outfile: entry, bundle: true, platform: "node", format: "esm",
+        outfile: entry, bundle: true, platform: "node", format: "esm", plugins: snapshotPlugins,
       }),
       build({
         entryPoints: [join(client, "src/campusCodec.ts")],
-        outfile: codecEntry, bundle: true, platform: "node", format: "esm",
+        outfile: codecEntry, bundle: true, platform: "node", format: "esm", plugins: snapshotPlugins,
       }),
     ]);
 
@@ -64,13 +74,33 @@ async function run() {
     const { BlockWriter } = codec;
 
     const tStart = performance.now();
-    console.log("Baking campus terrain, landmarks and roads…");
+    const cachedGrade = gradeCacheFile && existsSync(gradeCacheFile)
+      ? (() => { try { return readGradeCache(gradeCacheFile); } catch { return undefined; } })()
+      : undefined;
+    const cachedPaving = pavingCacheFile && existsSync(pavingCacheFile)
+      ? (() => { try { return readPavingPlanCache(pavingCacheFile); } catch { return undefined; } })()
+      : undefined;
+    console.log(
+      `Baking campus terrain, landmarks and roads…` +
+      (cachedGrade ? " [grade cache]" : "") +
+      (cachedPaving ? " [paving cache]" : ""),
+    );
     const raw = await loadWorld("/data/world.json"), survey = await Terrain.load();
     const bounds = computeMapBounds(raw, survey);
     const world = clipWorldToBounds(raw, bounds), terrain = survey.cropToBounds(bounds);
     const scene = new Scene();
     let paving;
-    const obstacles = buildScene(scene, world, terrain, 8, data => { paving = data; });
+    const obstacles = buildScene(scene, world, terrain, 8, {
+      capture: data => { paving = data; },
+      cachedGrade,
+      onGradeComputed: gradeCacheFile ? (g) => { try { writeGradeCache(gradeCacheFile, g); } catch {} } : undefined,
+      loadCachedPaving: cachedPaving
+        ? (padsJson) => (cachedPaving.pads === padsJson ? cachedPaving.plan : undefined)
+        : undefined,
+      onPavingComputed: pavingCacheFile
+        ? (padsJson, plan) => { try { writePavingPlanCache(pavingCacheFile, padsJson, plan); } catch {} }
+        : undefined,
+    });
     scene.updateMatrixWorld(true);
 
     // Precompute building datums & walkways graph once so the client starts in milliseconds.
@@ -447,7 +477,8 @@ async function run() {
     console.log("Wrote slim campus.bin:", (campusGz.length / 1e3).toFixed(1), "KB gz (default tiles:", defaultTiles.join(",") + ")");
 
     // Dispatch all tiles across parallel worker threads with bounded in-flight memory.
-    const workerCount = Math.min(8, Math.max(1, cpus().length - 1));
+    const defaultCap = maxWorkersEnv > 0 ? maxWorkersEnv : 8;
+    const workerCount = Math.min(defaultCap, Math.max(1, cpus().length - 1));
     const workers = Array.from({ length: workerCount }, () =>
       new Worker(workerScript, { workerData: { outputDir: output, codecPath: codecEntry } }),
     );

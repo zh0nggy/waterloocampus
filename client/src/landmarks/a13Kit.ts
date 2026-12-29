@@ -13,11 +13,24 @@ import type { Accum } from "./eastShared";
 export type Span = [from: number, to: number];
 export const SASH = color(0x3a3f43), PANE = color(0x6f8f9d), TINT = color(0x5f8282), LOUVER = color(0x4a4f52), BLACK = color(0x2b2e31);
 
+/** A wall whose windows stay clear of the ground: a sill is raised above a lawn that climbs the wall, and a window that would be buried is left out. */
+class Front extends Face {
+  override glaze(a: number, b: number, y0: number, y1: number, options: Glazing = {}): void {
+    const [lo, hi] = a < b ? [a, b] : [b, a], wide = hi - lo, n = Math.max(2, Math.ceil(wide / 0.8)), top = Math.max(...Array.from({ length: n + 1 }, (_, i) => Math.max(this.base(lo + wide * i / n, 0.3), this.base(lo + wide * i / n, 0.8))));
+    if (top < y0 + 0.05 || y1 < y0 + 0.5) return super.glaze(a, b, y0, y1, options);
+    // A long strip is cut up, so that only its buried part changes
+    if (wide > 4) { const k = Math.ceil(wide / 2.6); for (let i = 0; i < k; i++) this.glaze(lo + wide * i / k, lo + wide * (i + 1) / k, y0, y1, { ...options, panes: 2 }); return; }
+    const low = top + 0.12; if (y1 - low < 0.45) return;
+    super.glaze(a, b, low, y1, { ...options, bars: options.bars?.filter(y => y > low + 0.25) });
+  }
+}
+
 export class Hall extends Block {
+  override face(side: "N" | "E" | "S" | "W", line: number): Face { return new Front(this, side, line); }
   /** A wall between any two points, left to right as seen from outside. It is addressed by metres from its left end. */
   slant([x, z]: Vec2, [u, v]: Vec2): { f: Face; len: number } {
     const turned = new Block(this.b, this.group, this.terrain, this.floor, { x, z, angle: Math.atan2(z - v, u - x) });
-    return { f: turned.face("S", 0), len: Math.hypot(u - x, v - z) };
+    return { f: new Front(turned, "S", 0), len: Math.hypot(u - x, v - z) };
   }
   /** The outside doors that the ground plan gives a building, drawn on the wall behind them. */
   override doors(id: string, draw: (f: Face, at: number, y: number, entry: Entry) => void): void {

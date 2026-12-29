@@ -36,7 +36,7 @@ export function buildMatthews(m: North): void {
   // Low roof between the glass slope and the Hallman Institute
   m.solid(W, [[30.6, -335.8], [34, -339.6], [36.2, -338.2], [33, -334]], deep, 7.4, BRICK, flat);
   // Service entrance in the corner between them
-  { const f = edge(m, at(39.3, 10.1), at(29.8, 0.3)), y = Math.max(-0.1, f.base(7)); for (const [p, r] of [[0.7, 3.5], [10.2, 13]] as const) { f.rect(b.trim, p, r, 3.6, 11, BASE, 0.03); for (let v = 3.75; v < 11; v += 0.34) f.box(b.trim, p, r, v, v + 0.12, 0.12, DARK); f.door((p + r) / 2, y, 2.4, { col: DARK, glass: 0, h: 2.9 }); } f.shutter(3.9, 9.8, y, 2.95, BASE); f.box(b.brick, 0, 13.6, 3.25, 3.55, 0.2, BRICK); }
+  { const f = edge(m, at(39.3, 10.1), at(29.8, 0.3)), y = f.base(7); for (const [p, r] of [[0.7, 3.5], [10.2, 13]] as const) { f.rect(b.trim, p, r, 3.6, 11, BASE, 0.03); for (let v = 3.75; v < 11; v += 0.34) f.box(b.trim, p, r, v, v + 0.12, 0.12, DARK); f.door((p + r) / 2, y, 2.4, { col: DARK, glass: 0, h: 2.9 }); } f.shutter(3.9, 9.8, y, 2.95, BASE); f.box(b.brick, 0, 13.6, 3.25, 3.55, 0.2, BRICK); }
   // Stair towers with a slot of glass down one corner
   q.solid(W, BMH.towerNorth, deep, 13.2, BRICK, flat); q.solid(W, BMH.towerSouth, deep, 13.2, BRICK, flat); q.box(W, BMH.neck, deep, 10.6, BRICK, flat);
   for (const [p, r] of [[[-4.1, 18.9], [-1.9, 20.8]], [[22.4, 45.5], [24.3, 45.5]]] as [Vec2, Vec2][]) { const f = edge(m, at(...p), at(...r)); f.glaze(0.15, span(p, r) - 0.15, 0.5, 13, { panes: 2, frame: DARK, glass: SKY, bars: [2.4, 4.4, 6.4, 8.4, 10.6] }); }
@@ -54,7 +54,7 @@ export function buildMatthews(m: North): void {
   for (const [p, r] of [[[30.2, -337], [27, -334.2]], [[27, -334.2], [16.2, -322.6]]] as [Vec2, Vec2][]) { const f = edge(m, p, r), len = span(p, r); ribbon(f, 0.2, len - 0.2, 5, 6.35, 1.3, { glass: SKY }); ribbon(f, 0.2, len - 0.2, 1, 2.95, 1.3, { glass: SKY });
     b.roof.quad(f.p(0.1, 3, 1.5), f.p(len - 0.1, 3, 1.5), f.p(len - 0.1, 4.85, 0.04), f.p(0.1, 4.85, 0.04), BASE); b.trim.quad(f.p(len - 0.1, 2.98, 1.5), f.p(0.1, 2.98, 1.5), f.p(0.1, 4.8, 0.04), f.p(len - 0.1, 4.8, 0.04), SLATE); for (let x = 0.1; x < len; x += 1.4) b.trim.quad(f.p(x, 3.03, 1.52), f.p(x + 0.06, 3.03, 1.52), f.p(x + 0.06, 4.9, 0.05), f.p(x, 4.9, 0.05), DARK); }
   { const p: Vec2 = [8, -330.4], r: Vec2 = [-9.8, -312.1], f = edge(m, p, r), len = span(p, r); ribbon(f, 0.2, len - 0.2, 5, 6.35, 1.3, { glass: SKY }); ribbon(f, 7.2, len - 0.3, 1, 3, 1.3, { glass: SKY }); f.rect(W, 0.3, 6.8, deep, 3.6, DEEP, 0.02); for (const x of [0.3, 2.4, 4.5, 6.6, 13, 19]) f.box(W, x - 0.15, x + 0.15, deep, 3.7, 0.5, BRICK); f.box(W, 0, 7, 3.6, 4, 0.5, BRICK); }
-  { const f = edge(m, [-14, -307.2], [-15.6, -304.4]); f.rect(b.panel, 0, 3.2, deep, 6.8, PALE, 0.03); f.door(1.6, f.base(1.6), 1.1, { col: DARK }); const g = edge(m, [-10.2, -307.4], [-14, -307.2]); g.rect(b.panel, 0, 3.8, deep, 3.4, PALE, 0.03); g.glaze(0.4, 2.6, 0.9, 3.2, { panes: 2, glass: SKY }); }
+  { const f = edge(m, [-14, -307.2], [-15.6, -304.4]); f.rect(b.panel, 0, 3.2, deep, 6.8, PALE, 0.03); const g = edge(m, [-10.2, -307.4], [-14, -307.2]); g.rect(b.panel, 0, 3.8, deep, 3.4, PALE, 0.03); g.glaze(0.4, 2.6, 0.9, 3.2, { panes: 2, glass: SKY }); }
   // Clerestory over the rooms to the south
   m.solid(W, BMH.south, low, 3.4, BRICK, flat); m.box(W, BMH.step, low, 5.4, BRICK, flat); m.solid(W, BMH.southWest, low, 4.4, BRICK, flat);
   { const f = edge(m, [-9.4, -294.2], [27.2, -294.8]); for (let x = 0.4; x < 35.6; x += 1.83) f.glaze(x, x + 1.3, 5, 6.3, { panes: 1, frame: DARK, glass: SKY }); }
@@ -70,6 +70,14 @@ export function buildMatthews(m: North): void {
   { const p: Vec2 = [29.6, -303.2], r: Vec2 = [36, -303.4], f = edge(m, p, r), len = span(p, r); f.rect(b.panel, 0, len, deep, 7.35, TAN, 0.03); f.glaze(0.25, len - 0.25, 4.7, 7, { panes: 4, glass: SKY, frame: TAN, out: 0.02 }); f.glaze(0.25, len - 0.25, 0.4, 3.6, { panes: 4, glass: SKY, frame: TAN, out: 0.02 }); f.box(b.trim, 0, len, 7.35, 7.6, 0.2, TAN); }
   addPrism(b.panel, ...m.at(...BMH.vent), m.floor + R, m.floor + 10.2, 1.15, 2.1, 14, STONE); for (const [x, z, h] of [[26, -311, 0.7], [23, -315, 0.7], [4, -300, 0.6], [16, -304, 0.6]]) m.plant([x - 0.9, z - 0.6, x + 0.9, z + 0.6], R, R + h);
   m.doors("w43250643", (f, x, y, { width, face }) => { if (face === "E") f.door(x, y, width, { col: PALE, glass: 0.9 }); else portal(f, x, y, width, { h: 2.4, over: 0.5, deep: 0.3, frame: TAN }); });
+}
+
+/** A finished roof over an entrance: a dark fascia round a pale soffit, a coping, brackets on the wall and, where it is deep, a post at each outer corner. */
+function canopy(f: Face, a: number, c: number, y: number, front: number, col: typeof STEEL, posts = false): void {
+  const { b } = f.m;
+  f.box(b.trim, a, c, y, y + 0.42, front, col); f.box(b.trim, a - 0.06, c + 0.06, y + 0.42, y + 0.5, front + 0.06, PALE); f.box(b.panel, a + 0.12, c - 0.12, y - 0.03, y + 0.01, front - 0.12, PALE);
+  for (const x of [a + 0.1, c - 0.1]) { b.trim.quad(f.p(x, y - 0.55, 0.03), f.p(x, y, front * 0.6), f.p(x, y, 0.03), f.p(x, y - 0.3, 0.03), col); }
+  if (posts) for (const x of [a + 0.14, c - 0.14]) f.box(b.trim, x - 0.07, x + 0.07, Math.min(0, f.base(x, front - 0.2)) - 0.3, y + 0.02, front - 0.1, col, front - 0.24);
 }
 
 /** Three storeys of windows between pale sills and dark heads, with slim uprights. */
@@ -94,7 +102,7 @@ export function buildHallman(m: North): void {
   // Main entrance at the corner to Matthews Hall
   const main = (p: Vec2, r: Vec2) => darkGlass(edge(m, p, r), 0.1, span(p, r) - 0.1, 0.2, 11.3, [3.4, 7.2]);
   main([29.8, -343.6], [29.8, -345.2]); main([34.2, -339.4], [29.8, -343.6]); main([26.4, -339.8], [31, -336]); main([31, -336], [34.2, -339.4]);
-  for (const [p, r, width] of [[[34.2, -339.4], [29.8, -343.6], 2.6], [[26.4, -339.8], [31, -336], 2.6]] as [Vec2, Vec2, number][]) { const f = edge(m, p, r), c = span(p, r) / 2; f.box(b.trim, 0.2, 2 * c - 0.2, 2.85, 3.1, 1.6, SLATE); portal(f, c, Math.max(0.05, f.base(c)), width, { h: 2.4, over: 0.2, deep: 0 }); }
+  for (const [p, r, width] of [[[34.2, -339.4], [29.8, -343.6], 2.6], [[26.4, -339.8], [31, -336], 2.6]] as [Vec2, Vec2, number][]) { const f = edge(m, p, r), c = span(p, r) / 2; canopy(f, 0.1, 2 * c - 0.1, 2.95, 1.8, SLATE); portal(f, c, Math.max(0.05, f.base(c)), width, { h: 2.4, over: 0.2, deep: 0 }); }
   { const f = edge(m, [29.3, -354.4], [28.8, -362.2]); f.door(1.2, f.base(1.2), 1.1, { col: BASE, glass: 0 }); }
   // Bay, porch and glazed corner at the west end
   { const f = m.face("W", -14.4); f.rect(b.panel, -358, -357.4, deep, 11.4, PALE, 0.03); f.glaze(-357, -348.2, 8.5, 11.2, { panes: 7, frame: DARK, glass: SKY }); f.box(b.trim, -357.2, -348, 11, 11.4, 0.16, NAVY); f.glaze(-354.4, -351.4, 0.95, 3.3, { panes: 3, frame: DARK, glass: SKY }); }
@@ -106,7 +114,7 @@ export function buildHallman(m: North): void {
   // Clinics round the sunken lawn, one storey over a basement
   m.solid(W, LHI.south, low, LHI.low, BRICK, flat); m.box(W, LHI.loft, deep, 8.2, BRICK, flat); m.box(W, LHI.bridge, 0, 3.4, BRICK, { ...flat, under: DEEP });
   for (const [p, r] of [[[-49, -302.4], [-61.6, -301.8]], [[-25.2, -299.8], [-36.4, -299.7]], [[-36.4, -299.7], [-38.8, -301]]] as [Vec2, Vec2][]) edge(m, p, r).rect(b.panel, 0, span(p, r), deep, 4.2, PALE, 0.03);
-  { const f = edge(m, [-38.8, -301], [-48.2, -300.8]); f.glaze(0.5, 1.8, 0.5, 3, clear); f.glaze(4.1, 5.8, 0.4, 3.2, { panes: 2, ...clear, bars: [2.3] }); f.glaze(7.7, 9.2, 0.9, 3.2, { panes: 2, ...clear }); f.box(b.trim, -0.2, 5, 2.85, 3.05, 2.2, STEEL); }
+  { const f = edge(m, [-38.8, -301], [-48.2, -300.8]); f.glaze(0.5, 1.8, 0.5, 3, clear); f.glaze(4.1, 5.8, 0.4, 3.2, { panes: 2, ...clear, bars: [2.3] }); f.glaze(7.7, 9.2, 0.9, 3.2, { panes: 2, ...clear }); canopy(f, 0.15, 7.6, 3.25, 2.4, SLATE, true); }
   edge(m, [-62.4, -300.4], [-67.6, -300.2]).glaze(0.3, 4.9, 1, 3.5, { panes: 5, ...clear, bars: [2.4] });
   { const n = m.face("N", LHI.loft[1]), w = m.face("W", LHI.loft[0]), e = m.face("E", LHI.loft[2]); n.glaze(-74.4, -71, 4.9, 7.7, { panes: 3, ...clear, bars: [6.6] }); for (const [p, r, n2] of [[-301, -299.6, 1], [-299, -296.8, 2], [-296.4, -293.2, 3]]) w.glaze(p, r, 4.7, 7.7, { panes: n2, ...clear, bars: [6.6] }); w.glaze(-300.4, -299, 0.9, 3.5, clear); w.glaze(-296.6, -293.2, 0.8, 3.6, { panes: 3, ...clear, bars: [2.4] }); for (const [p, r] of [[-301, -298.4], [-296, -293]]) e.glaze(p, r, 4.8, 7.5, { panes: 2, ...clear, bars: [6.4] }); }
   m.face("W", -72.6).glaze(-289.4, -287.2, 1, 3.3, { panes: 2, ...clear });
@@ -136,14 +144,14 @@ export function buildExpansion(m: North): void {
     f.box(b.panel, a, len, 5.6, 14.5, 0.35, BLACK); for (const [y0, y1] of [[5.7, 8.4], [10.1, 12.8]]) f.glaze(a + 0.1, len - 0.1, y0, y1, { panes: bays, frame: DARK, glass: SKY, rim: 0, out: 0.36 });
     for (let i = 0; i <= bays; i++) { const c = a + (len - a) * i / bays; f.box(b.trim, c - 0.03, c + 0.03, 4, 14.6, 0.92, DARK, 0.7); } f.box(b.panel, a, len, 14.6, 14.75, 1.05, BLACK); f.box(b.panel, a, len, 3.88, 4.02, 1.05, BLACK);
   }
-  s.glaze(-57.7, -54.9, 0.9, 4.2, { ...G, panes: 2 }); s.glaze(-57.7, -54.9, 5.2, 9.8, { ...G, panes: 2, bars: [7.6] }); s.box(b.trim, x0, -54.8, 4.2, 5.2, 0.08, NAVY); s.glaze(-54.5, -40.6, 6.8, 8.3, { ...G, panes: 7 }); s.shutter(-53.6, -50.5, s.base(-52), 3.2, BASE); for (const x of [-49.8, -43]) s.louver(x, x + 1, 3.2, 4);
+  s.glaze(-57.7, -54.9, 0.9, 4.2, { ...G, panes: 2 }); s.glaze(-57.7, -54.9, 5.2, 9.8, { ...G, panes: 2, bars: [7.6] }); s.box(b.trim, x0, -54.8, 4.2, 5.2, 0.08, NAVY); s.glaze(-54.5, -40.6, 6.8, 8.3, { ...G, panes: 7 }); for (const x of [-49.8, -43]) s.louver(x, x + 1, 3.2, 4);
   s.glaze(-37.1, -32, 10.4, 19.8, { ...G, panes: 3, bars: [12.6, 14.8, 17] }); e.glaze(-351.8, -325.2, 10.6, 18, { ...G, panes: 19, bars: [12, 16.4] }); e.box(b.trim, -351.8, -325.2, 13, 14.5, 0.1, NAVY);
   // Glazed link between the old and new buildings
   { const f = m.face("E", AHS.east[2]), h = m.face("N", AHS.east[1]), y = 1.1; f.glaze(-359.36, -320.2, y, 8.6, { ...G, panes: 28, bars: [3.4, 6] }); f.box(b.trim, -359.4, -320, 8.6, 9.2, 0.08, NAVY);
     h.glaze(-25.1, -18.24, y, 8.7, { ...G, panes: 5, bars: [3.6, 6] }); h.rect(b.trim, -25.2, -18.2, 8.7, 10, NAVY, 0.04); h.box(b.trim, -26, -18, 4, 4.2, 2.2, STEEL); m.face("W", AHS.east[0]).glaze(-359.36, -358.25, y, 8.7, { ...G, panes: 1, bars: [3.6, 6] }); for (const z of [-347.8, -327]) f.rect(b.panel, z - 1.4, z + 1.4, deep, 4.2, PALE, 0.1); }
   // Lecture rooms in the south wing
   { const f = edge(m, [-7.4, -309.6], [-18.2, -320]); f.rect(b.panel, 3.6, 14.9, deep, 9.9, PALE, 0.02); f.glaze(3.7, 14.9, 0.6, 3.6, { ...G, panes: 9 }); f.glaze(3.7, 14.9, 4.2, 8.4, { ...G, panes: 9, bars: [6.4] }); f.box(b.trim, 3.6, 15, 3.6, 4.2, 0.1, NAVY); f.box(b.trim, 3.6, 15, 8.4, 9.9, 0.1, NAVY); }
-  { const f = edge(m, [-14.4, -304], [-7.4, -309.6]); f.rect(b.panel, 0.2, 8.8, deep, 7.4, GREY, 0.03); for (const [y0, y1] of [[0.5, 3.4], [4.3, 7.2]]) f.glaze(0.6, 4.6, y0, y1, { ...G, panes: 3, out: 0.02 }); f.door(6.8, f.base(6.8), 1.1, { col: PALE }); }
+  { const f = edge(m, [-14.4, -304], [-7.4, -309.6]); f.rect(b.panel, 0.2, 8.8, deep, 7.4, GREY, 0.03); for (const [y0, y1] of [[0.5, 3.4], [4.3, 7.2]]) f.glaze(0.6, 4.6, y0, y1, { ...G, panes: 3, out: 0.02 }); }
   { const f = m.face("W", -37.1); f.glaze(-314.3, -304.7, 0.35, 8.3, { ...G, panes: 7, bars: [2.6, 5.4] }); f.rect(b.trim, -314.4, -304.4, 8.3, 9.9, NAVY, 0.04); f.glaze(-318.6, -315.2, 4.7, 6.2, { ...G, panes: 3, out: 0.16 }); }
   { const f = edge(m, [-37.1, -304.4], [-14.4, -304]); f.glaze(0.3, 19.6, 4.2, 8.3, { ...G, panes: 14, bars: [6.2] }); f.rect(b.trim, 0, 19.7, 8.3, 9.9, NAVY, 0.04); for (const [p, q] of [[18.4, 22.5]]) f.glaze(p, q, 0.5, 3.4, { ...G, panes: 3 }); }
   { const f = m.face("S", AHS.bridge[3]), h = m.face("W", AHS.bridge[0]); f.rect(b.panel, -25.8, -19.1, low, 3.9, PALE, 0.03); f.glaze(-25.4, -19.4, Math.max(-0.6, f.base(-22)) + 0.05, 3.5, { ...G, panes: 5, bars: [2.1] }); f.box(b.trim, -26, -21.6, 2.3, 2.5, 1.3, STEEL); h.rect(b.panel, -304.3, -299.7, deep, 3.8, PALE, 0.03); m.face("E", AHS.bridge[2]).glaze(-303.8, -300, 0.4, 3.4, { ...G, panes: 3 }); }

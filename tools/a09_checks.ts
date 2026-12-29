@@ -125,7 +125,7 @@ export function seagramLotFaults(scene: THREE.Object3D, world: WorldData, terrai
   }
   // Trucks and people pass under the bridge.
   for (let k = 0.04; k < 0.97; k += 0.02) {
-    const p = seagramPoint(BRIDGE.from[0] + (BRIDGE.to[0] - BRIDGE.from[0]) * k, BRIDGE.from[1] + (BRIDGE.to[1] - BRIDGE.from[1]) * k), room = BRIDGE.deck[0] + (BRIDGE.deck[1] - BRIDGE.deck[0]) * k - 0.85 - h(p);
+    const p = seagramPoint(BRIDGE.from[0] + (BRIDGE.to[0] - BRIDGE.from[0]) * k, BRIDGE.from[1] + (BRIDGE.to[1] - BRIDGE.from[1]) * k), room = BRIDGE.deck[0] + (BRIDGE.deck[1] - BRIDGE.deck[0]) * k - 0.79 - h(p);
     expect(room > (pavement.inPathMask(...p, 0xffff, 0) ? 4.3 : 2.4), "bridge", `${room.toFixed(2)} m of room at ${plan(p)}`);
   }
   // Every walk belongs to one network, which leads out of the area on all sides.

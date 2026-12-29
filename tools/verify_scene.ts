@@ -64,6 +64,7 @@ import { Player } from "../client/src/player";
 import { WalkGuide } from "../client/src/guide";
 import { Walkways, destinations } from "../client/src/walkways";
 import { SIGN, SIGN_YAW } from "../client/src/landmarks/ringRoadDetails";
+import { indexDownRays } from "./ray_index";
 
 const pubDir = path.resolve("client/public");
 
@@ -188,18 +189,21 @@ function checkExplorer(world: WorldData, terrain: Terrain, obstacles: Obstacle[]
   // Measure across the actual sidewalk, including the apron beside Pizza
   // Nova. The overall rise along Phillip must survive the crossfall fit.
   const eastWalk = world.paths.find(p => p.kind === "sidewalk" &&
-    p.points.some(([x, y]) => x === 529.81 && y === 213.6));
+    p.points.some(([x, y], i) => {
+      const [e, n] = p.points[i + 1] ?? [x, y], u = e - x, v = n - y, t = Math.max(0, Math.min(1, ((529.81 - x) * u + (213.6 - y) * v) / (u * u + v * v || 1)));
+      return Math.hypot(x + u * t - 529.81, y + v * t - 213.6) < 0.5;
+    }));
   assert(eastWalk, "Missing east Phillip sidewalk");
   let maxCrossfall = 0, run = 0;
   const half = pathHalfWidth(eastWalk);
   for (let i = 1; i < eastWalk.points.length; i++) {
     const [x, y] = eastWalk.points[i - 1], [e, n] = eastWalk.points[i];
-    if (y < 197.4 || n > 492.08) continue;
     const length = Math.hypot(e - x, n - y);
     const u = (e - x) / length, v = (n - y) / length;
-    run += length;
     for (let j = 0; j <= Math.ceil(length * 4); j++) {
       const d = j * length / Math.ceil(length * 4);
+      if (y + d * v < 197.4 || y + d * v > 492.08) continue;
+      if (j) run += length / Math.ceil(length * 4);
       const h = (offset: number) => terrain.heightAt(x + d * u + offset * v, y + d * v - offset * u);
       maxCrossfall = Math.max(maxCrossfall, Math.abs(h(half) - h(-half)) / (2 * half));
     }
@@ -908,6 +912,7 @@ async function main() {
   const terrain = await Terrain.load("/data/terrain.json");
   const scene = new THREE.Scene();
   const obstacles = buildScene(scene, world, terrain, 1);
+  indexDownRays(scene);
   checkTerrainSnapshot(terrain);
   checkExplorer(world, terrain, obstacles);
   checkFinishedGrade(world, terrain, obstacles);

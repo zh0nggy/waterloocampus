@@ -16,6 +16,8 @@ export const RED = color(0xc43c32), TEAL = color(0x34706f), CREAM = color(0xdcd8
 export class North extends Block {
   /** Posts that stand on the ground, which stop a player. */
   readonly posts: Obstacle[] = [];
+  /** Walls and stairs that stand apart from the building, as boxes with their top. */
+  readonly solids: [x0: number, z0: number, x1: number, z1: number, top: number][] = [];
   override post(...args: Parameters<Block["post"]>): void {
     super.post(...args);
     const [x, z, y0, y1, r] = args;

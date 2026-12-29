@@ -1,47 +1,16 @@
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { cpSync, existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { defineConfig } from "vite";
+import {
+  buildPrefetchScript, computeRevisions, isBakeReady, readBakeManifest,
+} from "../tools/campus-revisions.mjs";
 
 export default defineConfig(({ command, mode }) => {
   const baker = resolve(__dirname, "../tools/bake-campus.mjs");
-  const bakerWorker = resolve(__dirname, "../tools/bake-tile-worker.mjs");
   const cache = resolve(__dirname, ".vite/baked");
-  const runtimeOnly = new Set([
-    "main.ts", "campusStream.ts", "tileWorker.ts", "runtimeTerrain.ts", "lighting.ts", "procedural.ts",
-    "map.ts", "controls.ts", "wardrobe.ts", "character.ts", "guide.ts", "player.ts",
-    "pedestrians.ts", "zones.ts", "zoneStatus.ts", "paths.worker.ts",
-  ]);
-  const revision = (watch?: (path: string) => void) => {
-    const hash = createHash("sha256");
-    const add = (file: string) => {
-      watch?.(file);
-      hash.update(readFileSync(file));
-    };
-    add(baker);
-    if (existsSync(bakerWorker)) add(bakerWorker);
-    add(resolve(__dirname, "../package-lock.json"));
-    for (const dir of ["src", "../shared", "public/data"]) {
-      const root = resolve(__dirname, dir);
-      for (const name of readdirSync(root, { recursive: true }).sort()) {
-        if (!/\.(ts|bin|json)$/.test(name) || (dir === "src" && runtimeOnly.has(name))) continue;
-        hash.update(name.replaceAll("\\", "/"));
-        add(resolve(root, name));
-      }
-    }
-    return hash.digest("hex");
-  };
-  const ready = (id: string) => existsSync(resolve(cache, id, "complete"));
-  const readManifest = (id: string): { defaultTiles?: number[] } | undefined => {
-    const file = resolve(cache, id, "manifest.json");
-    if (!existsSync(file)) return undefined;
-    try {
-      return JSON.parse(readFileSync(file, "utf8"));
-    } catch {
-      return undefined;
-    }
-  };
+  const revisions = (watch?: (path: string) => void) => computeRevisions(__dirname, watch);
+  const ready = (id: string) => isBakeReady(cache, id);
   const pruneCache = (keepId: string) => {
     if (!existsSync(cache)) return;
     // Keep the current revision plus at most one most-recent completed previous revision.
@@ -60,11 +29,17 @@ export default defineConfig(({ command, mode }) => {
       try { rmSync(e.dir, { recursive: true, force: true }); } catch {}
     }
   };
-  const ensureBaked = (id: string) => {
+  const ensureBaked = (id: string, revs?: { terrain: string; paving: string }) => {
     const output = resolve(cache, id);
     if (!ready(id)) {
-      execFileSync(process.execPath, [baker, output, id], { stdio: "inherit" });
-      if (revision() !== id) throw new Error("Campus inputs changed while baking. Run the build again.");
+      const devCache = resolve(__dirname, ".vite/dev-cache");
+      const env = { ...process.env };
+      if (revs) {
+        env.CAMPUS_GRADE_CACHE = resolve(devCache, `grade-v3-${revs.terrain}.bin`);
+        env.CAMPUS_PAVING_CACHE = resolve(devCache, `paving-v3-${revs.paving}.json`);
+      }
+      execFileSync(process.execPath, [baker, output, id], { stdio: "inherit", env });
+      if (revisions().full !== id) throw new Error("Campus inputs changed while baking. Run the build again.");
       writeFileSync(resolve(output, "complete"), id);
     }
     pruneCache(id);
@@ -72,6 +47,7 @@ export default defineConfig(({ command, mode }) => {
   };
   const url = (id: string) => command === "build" ? `/baked/${id}/` : ready(id) ? `/.vite/baked/${id}/` : "";
   let buildId: string;
+  let buildRevs: { full: string; terrain: string; paving: string } | undefined;
   return {
     // The test server shows the verification areas. It runs beside the main one, so it needs its own port and cache.
     ...(mode === "test"
@@ -82,44 +58,50 @@ export default defineConfig(({ command, mode }) => {
       enforce: "pre",
       buildStart() {
         if (command !== "build") return;
-        buildId = revision();
-        ensureBaked(buildId);
+        buildRevs = revisions();
+        buildId = buildRevs.full;
+        ensureBaked(buildId, buildRevs);
       },
       transform(code, id) {
         if (!id.endsWith("/src/main.ts")) return;
-        const key = command === "build" && buildId ? buildId : revision(path => this.addWatchFile(path));
+        const revs = revisions(command === "build" ? undefined : path => this.addWatchFile(path));
+        const key = command === "build" && buildId ? buildId : revs.full;
         buildId = key;
-        return code.replace('"__CAMPUS_REVISION__"', JSON.stringify(key));
+        return code
+          .replace('"__CAMPUS_REVISION__"', JSON.stringify(key))
+          .replace('"__TERRAIN_REVISION__"', JSON.stringify(revs.terrain))
+          .replace('"__PAVING_REVISION__"', JSON.stringify(revs.paving));
       },
       transformIndexHtml() {
-        const id = command === "build" && buildId ? buildId : revision();
+        const id = command === "build" && buildId ? buildId : revisions().full;
         const root = url(id);
+        const tags: { tag: string; attrs?: Record<string, string | boolean>; children?: string; injectTo?: "head-prepend" | "head" }[] = [];
         if (!root) {
-          return ["/data/world.json", "/data/terrain.json", "/data/terrain.bin"].map(href => ({
-            tag: "link",
-            attrs: { rel: "preload", href, as: "fetch", crossorigin: true, "data-campus": false },
-          }));
+          for (const href of ["/data/world.json", "/data/terrain.json", "/data/terrain.bin"]) {
+            tags.push({
+              tag: "link",
+              attrs: { rel: "preload", href, as: "fetch", crossorigin: true, "data-campus": false },
+            });
+          }
+          return tags;
         }
-        const manifest = readManifest(id);
+        const manifest = readBakeManifest(cache, id);
         const defaultTiles = manifest?.defaultTiles ?? [];
-        const tags: { tag: string; attrs?: Record<string, string | boolean>; children?: string; injectTo?: "head-prepend" | "head" }[] = [{
+        tags.push({
           tag: "meta",
           attrs: { name: "campus-root", content: root },
           injectTo: "head-prepend",
-        }];
-        // Kick off campus.bin + default arrival tiles in parallel before index.js even finishes parsing,
-        // checking Cache API first for zero-network repeat visits and skipping default tiles on ?pos/?spawn deep links.
-        const revShort = id.slice(0, 16);
+        });
         tags.push({
           tag: "script",
-          injectTo: "head-prepend",
-          children: `(function(){var q=location.search;if(/[?&]procedural=/.test(q)||typeof DecompressionStream==="undefined")return;var r=${JSON.stringify(root)},cName="waterloo-campus-v2-${revShort}",m=new Map();window.__campusPrefetch=m;var openC=typeof caches!=="undefined"?caches.open(cName).catch(function(){return null}):Promise.resolve(null);function go(u){m.set(u,openC.then(function(c){return c?c.match(u).catch(function(){return null}):null}).then(function(h){if(h)return h.arrayBuffer();return fetch(u).then(function(res){if(!res.ok)throw 0;return res.arrayBuffer()})}).catch(function(){return undefined}));}go(r+"campus.bin");if(!/[?&](pos|spawn)=/.test(q)){${JSON.stringify(defaultTiles)}.forEach(function(t){go(r+t+".bin")});}})();`,
+          injectTo: "head",
+          children: buildPrefetchScript(root, id, defaultTiles, false),
         });
         return tags;
       },
       writeBundle(options) {
         if (!options.dir || !buildId) return;
-        const output = ensureBaked(buildId);
+        const output = ensureBaked(buildId, buildRevs);
         cpSync(output, resolve(options.dir, "baked", buildId), { recursive: true });
       },
     }],

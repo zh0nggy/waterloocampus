@@ -4,7 +4,7 @@
   "workspaces": ["client", "server", "shared"],
   "scripts": {
     "dev": "npm run dev -w client",
-    "dev:test": "npm run dev -w client -- --mode test",
+    "dev:test": "node tools/dev-test.mjs",
     "dev:server": "npm run dev -w server",
     "build": "npm run build -w client",
     "models": "node tools/model-library/build.mjs",
@@ -13,7 +13,7 @@
     "data:terrain": "python tools/fetch_terrain.py",
     "streetview": "python tools/fetch_streetview.py",
     "export:area": "python tools/campus_area/export.py",
-    "verify": "esbuild tools/verify_scene.ts --bundle --platform=node --format=esm --outfile=tools/.verify_scene.mjs && node tools/.verify_scene.mjs"
+    "verify": "esbuild tools/verify_scene.ts --bundle --platform=node --format=esm --outfile=tools/.verify_scene.mjs && node --max-old-space-size=8192 tools/.verify_scene.mjs"
   },
   "devDependencies": {
     "@napi-rs/canvas": "^1.2.1",
