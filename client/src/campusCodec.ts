@@ -18,8 +18,6 @@ export type EncodedBlock =
   | { $b: "grid2d"; o: number; cols: number; rows: number; scale: number }
   | { $b: "mat12"; o: number; n: number }
   | { $b: "tint"; o: number; n: number }
-  | { $b: "delta"; o: number; n: number; scale: number }
-  | { $b: "udelta"; o: number; n: number }
   | { $b: "patches"; o: number; n: number; scale: number };
 
 const OCT_SCALE = 511;
@@ -270,36 +268,6 @@ export class BlockWriter {
     return { $b: "tint", o: this.push(u8), n };
   }
 
-  /** 1D delta-encoded quantized floats (great for walkways node coords & sequential lists). */
-  deltaFloats(arr: Float32Array, scale = 1000): EncodedBlock {
-    const n = arr.length;
-    const enc = new Uint32Array(n);
-    let prev = 0;
-    for (let i = 0; i < n; i++) {
-      const q = Math.round(arr[i] * scale);
-      const d = q - prev;
-      enc[i] = ((d << 1) ^ (d >> 31)) >>> 0;
-      prev = q;
-    }
-    const planar = toBytePlanar(new Uint8Array(enc.buffer), n, 4);
-    return { $b: "delta", o: this.push(planar), n, scale };
-  }
-
-  /** 1D zigzag delta-encoded unsigned integers (great for graph edge indices). */
-  deltaUints(arr: Uint32Array): EncodedBlock {
-    const n = arr.length;
-    const enc = new Uint32Array(n);
-    let prev = 0;
-    for (let i = 0; i < n; i++) {
-      const v = arr[i];
-      const d = v - prev;
-      enc[i] = ((d << 1) ^ (d >> 31)) >>> 0;
-      prev = v;
-    }
-    const planar = toBytePlanar(new Uint8Array(enc.buffer), n, 4);
-    return { $b: "udelta", o: this.push(planar), n };
-  }
-
   /** 2D parallelogram delta-predicted per-patch refined terrain heightfields. */
   patches(cells: Int32Array, samples: Float32Array, scale = 4000): EncodedBlock {
     const total = samples.length;
@@ -491,33 +459,6 @@ export function decodeBlock(payload: Uint8Array, base: number, block: EncodedBlo
       }
       return out;
     }
-    case "delta": {
-      const { n, scale } = block;
-      const bytes = fromBytePlanar(payload, off, n, 4);
-      const enc = new Uint32Array(bytes.buffer);
-      const out = new Float32Array(n);
-      const inv = 1 / scale;
-      let acc = 0;
-      for (let i = 0; i < n; i++) {
-        const u = enc[i];
-        acc += (u >>> 1) ^ -(u & 1);
-        out[i] = acc * inv;
-      }
-      return out;
-    }
-    case "udelta": {
-      const { n } = block;
-      const bytes = fromBytePlanar(payload, off, n, 4);
-      const enc = new Uint32Array(bytes.buffer);
-      const out = new Uint32Array(n);
-      let acc = 0;
-      for (let i = 0; i < n; i++) {
-        const u = enc[i];
-        acc += (u >>> 1) ^ -(u & 1);
-        out[i] = acc;
-      }
-      return out;
-    }
     case "patches":
       throw new Error("Use decodePatches() for patches block");
   }
@@ -562,8 +503,4 @@ export function decodePatches(
     }
   }
   return out;
-}
-
-export function isEncodedBlock(v: unknown): v is EncodedBlock {
-  return typeof v === "object" && v !== null && "$b" in v;
 }

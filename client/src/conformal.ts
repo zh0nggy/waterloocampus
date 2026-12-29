@@ -1,4 +1,3 @@
-import type { Vec2 } from "@wc/shared";
 import type { Terrain } from "./terrain";
 
 /**
@@ -189,7 +188,7 @@ function clipDiagonal(
   return outN >= 3 ? outN : 0;
 }
 
-export type ConformalPolyCallback = (
+type ConformalPolyCallback = (
   poly: Float64Array,
   n: number,
   leaf: Terrain,
@@ -198,7 +197,7 @@ export type ConformalPolyCallback = (
   isLowerRight: boolean,
 ) => void;
 
-export type ConformalLeafCallback = (
+type ConformalLeafCallback = (
   x0: number,
   y0: number,
   x1: number,
@@ -393,30 +392,6 @@ export function forEachConformalTriLeaf(
     const x0 = poly[0], y0 = poly[1];
     for (let k = 1; k < n - 1; k++) {
       onTri(x0, y0, poly[k * 2], poly[k * 2 + 1], poly[(k + 1) * 2], poly[(k + 1) * 2 + 1], leaf, col, row, isLowerRight);
-    }
-  });
-}
-
-/**
- * Clip a 2D triangle `(a, b, c)` (in `(east, north)`) against the exact terrain grid triangles
- * and invoke `onTri(p0, p1, p2)` for every resulting coplanar sub-triangle (preserving winding).
- */
-export function forEachConformalTri(
-  a: Vec2,
-  b: Vec2,
-  c: Vec2,
-  terrain: Terrain,
-  onTri: (p0: Vec2, p1: Vec2, p2: Vec2) => void,
-): void {
-  const p0: Vec2 = [0, 0];
-  const p1: Vec2 = [0, 0];
-  const p2: Vec2 = [0, 0];
-  clipPolyDepth(a[0], a[1], b[0], b[1], c[0], c[1], terrain, 0, (poly, n) => {
-    p0[0] = poly[0]; p0[1] = poly[1];
-    for (let k = 1; k < n - 1; k++) {
-      p1[0] = poly[k * 2]; p1[1] = poly[k * 2 + 1];
-      p2[0] = poly[(k + 1) * 2]; p2[1] = poly[(k + 1) * 2 + 1];
-      onTri(p0, p1, p2);
     }
   });
 }

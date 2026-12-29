@@ -6,10 +6,9 @@ import type { Obstacle } from "../collision";
 import type { Terrain } from "../terrain";
 import { addWalls } from "./a05Forecourt";
 import { addRail } from "./a05Homes";
-import { addPrism } from "./a05Shell";
+import { addPrism, color as col } from "./a05Shell";
 import type { EastBuckets } from "./eastShared";
 
-const col = (hex: number) => new THREE.Color(hex);
 const steel = col(0x828986), bin = col(0x3f5a4a), lid = col(0x262a2c), white = col(0xe9e8e2), red = col(0xb02233);
 const YAW = Math.atan2(SITE_EAST[1], SITE_EAST[0]);
 

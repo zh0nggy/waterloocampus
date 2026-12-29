@@ -16,7 +16,7 @@ const clay = color(0xcfb193), turf = color(0x4f8648), pitch = color(0x67994f), c
 const white = color(0xeeeadd), yellow = color(0xe0b13a), leaf = color(0x55803f), stone = color(0xa39b8c), timber = color(0x7a6148), rubber = color(0x4a4f52), concrete = color(0xb9b4a8), dirt = color(0xa08a6c);
 
 /** Trees as [east, north, height, kind], from the satellite view. */
-export const A10_TREES: [number, number, number, TreeKind?][] = [
+const A10_TREES: [number, number, number, TreeKind?][] = [
   // Seagram and the lots
   [713, -113.4, 5.4, "young"], [706.6, -119.6, 5, "young"], [731.4, -108.8, 7.6, "spruce"], [699, -146.4, 11, "spruce"], [708.4, -150.4, 10.4, "spruce"], [717, -160, 8.6], [696.4, -153.4, 9.4], [711.4, -168.6, 9], [723.6, -172.4, 8], [752.4, -130.2, 5, "young"],
   [835, -27.6, 5.6], [862, 7.6, 5.2, "young"], [884, 26, 6], [886.6, 15.4, 6.6], [893.4, 1, 6.4], [899.4, -5.4, 7.4], [907, -10.8, 7], [914.4, -8, 7.8], [922.4, -4.4, 8.4], [930.2, 3.6, 7.2], [938.6, 11.4, 6.8], [946.8, 19.6, 7.4], [956, 26, 8], [962.6, 30.4, 7.6],

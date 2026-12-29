@@ -1,11 +1,8 @@
 import type { Vec2 } from "@wc/shared";
-import { site } from "./a05Site";
+import { PAINT_RAINBOW, PAINT_WARNING, PAINT_WHITE, PAINT_YELLOW, paintSheet, paintSheets, type PaintLayer } from "./paintSheet";
 
 // Paint on Ring Road and the ways off it between Columbia Street and Davis
 // Centre (A16), in plot metres.
-
-const YELLOW = 0xe0b43c, WHITE = 0xe9e6de, WARNING = 0xdfa43a;
-const RAINBOW = [0xc8372f, 0xe08a2e, 0xe8cf3e, 0x3f9a4c, 0x2f5fae, 0x6d3f94];
 
 /** Lines to stop at. */
 const STOPS: [Vec2, Vec2][] = [
@@ -22,19 +19,8 @@ const TABLE: [Vec2, Vec2] = [[247.5, -354.7], [252, -360.5]];
 /** Warning plates, each as a line of 0.6 m width. */
 export const PLATES: [Vec2, Vec2][] = [[[267, -184.9], [268.7, -185.1]], [[268, -174.6], [269.7, -174.1]], [[-12, -380.3], [-9.9, -380.3]], [[-12.85, -368.7], [-11.25, -366.9]]];
 /** The painted shapes by colour, as quads in east and north. */
-export function a16Paint(): { quads: Vec2[][]; color: number; lift?: number }[] {
-  const sheet = (color: number) => {
-    const quads: Vec2[][] = [], quad = (...p: Vec2[]) => {
-      const [a, b, c, d] = p.map(q => site(...q)), up = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]) > 0;
-      quads.push(up ? [a, b, c, d] : [d, c, b, a]);
-    };
-    const line = (p: Vec2, q: Vec2, wide: number) => {
-      const len = Math.hypot(q[0] - p[0], q[1] - p[1]), n = Math.max(1, Math.round(len / 3)), u: Vec2 = [(q[1] - p[1]) / len * wide / 2, -(q[0] - p[0]) / len * wide / 2];
-      for (let i = 0; i < n; i++) { const at = (t: number, s: number): Vec2 => [p[0] + (q[0] - p[0]) * t + u[0] * s, p[1] + (q[1] - p[1]) * t + u[1] * s]; quad(at(i / n, -1), at((i + 1) / n, -1), at((i + 1) / n, 1), at(i / n, 1)); }
-    };
-    return { quads, color, quad, line };
-  };
-  const yellow = sheet(YELLOW), white = sheet(WHITE), warning = sheet(WARNING), blue = sheet(0x2f66b0), rainbow = RAINBOW.map(sheet);
+export function a16Paint(): PaintLayer[] {
+  const yellow = paintSheet(PAINT_YELLOW), white = paintSheet(PAINT_WHITE), warning = paintSheet(PAINT_WARNING), blue = paintSheet(0x2f66b0), rainbow = PAINT_RAINBOW.map(paintSheet);
   for (const [p, q] of STOPS) white.line(p, q, 0.35);
 
   // Bays beside Davis Centre, two of them accessible, then the lane kept for buses
@@ -54,7 +40,7 @@ export function a16Paint(): { quads: Vec2[][]; color: number; lift?: number }[] 
     for (const s of [-0.6, len + 0.6]) warning.line(at(s, -1.5), at(s, 1.5), 0.6);
   }
   // Rainbow in front of the health buildings
-  RAINBOW.forEach((_, i) => { const x = -12.05 + i * 0.18; rainbow[i].line([x, -378.7], [x, -370.2], 0.18); });
+  PAINT_RAINBOW.forEach((_, i) => { const x = -12.05 + i * 0.18; rainbow[i].line([x, -378.7], [x, -370.2], 0.18); });
   for (const x of [-12.3, -10.9]) white.line([x, -378.7], [x, -370.2], 0.2);
   // The gate: lanes, their arrows and the hatching where the planted median narrows
   const dashes = (x: number, from: number, to: number) => { for (let z = from; z < to - 1; z += 6) white.line([x, z], [x, z + 3], 0.12); };
@@ -77,5 +63,5 @@ export function a16Paint(): { quads: Vec2[][]; color: number; lift?: number }[] 
   for (const z of [-123.9, -117.5]) { const [a, b] = across(z), x = (a + b) / 2; blue.line([x - 0.7, z], [x + 0.7, z], 1.4); }
   // Plates on the sidewalk at both ends of a crossing, in line with it and clear of the kerb
   for (const [p, q] of PLATES) warning.line(p, q, 0.6);
-  return [yellow, white, warning, blue, ...rainbow].map(({ quads, color }) => ({ quads, color }));
+  return paintSheets(yellow, white, warning, blue, ...rainbow);
 }

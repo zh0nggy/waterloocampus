@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { PathSurface, Vec2 } from "@wc/shared";
+import { pointInRing } from "./geom2d";
 
 // Inline the campus grid affine frame from a05Site so runtime paving never pulls in zone modules.
 function toSite(e: number, n: number): Vec2 {
@@ -21,16 +22,9 @@ export const RING_ROAD: Vec2[] = [
   [299.4, -44.8], [304.4, -23.1], [320.8, 31.5], [337.8, 77], [357.8, 124.7], [382.5, 176.7], [388.4, 191.8],
   [390.3, 199.5], [391.1, 205.5], [390, 220.5], [388, 230.2], [383.1, 240.7], [379.9, 246], [373.5, 254.3], [366.2, 261.2], [321.2, 296.5], [301, 310.1], [281, 320], [237.3, 335.7], [217.4, 344.4], [205.7, 348.9], [183.8, 359.6], [167.8, 370.8], [143.2, 394.1], [107.7, 430.1], [41.5, 492.1],
 ];
-const xs = RING_ROAD.map(p => p[0]), zs = RING_ROAD.map(p => p[1]), RING_BOX = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)];
 /** Whether a place in plot metres lies inside Ring Road. */
 export function insideRingRoad(x: number, z: number): boolean {
-  if (x < RING_BOX[0] || x > RING_BOX[1] || z < RING_BOX[2] || z > RING_BOX[3]) return false;
-  let within = false;
-  for (let i = 0, j = RING_ROAD.length - 1; i < RING_ROAD.length; j = i++) {
-    const [a, b] = RING_ROAD[i], [c, d] = RING_ROAD[j];
-    if (b > z !== d > z && x < (c - a) * (z - b) / (d - b) + a) within = !within;
-  }
-  return within;
+  return pointInRing(x, z, RING_ROAD);
 }
 
 export const CAMPUS_PAVING = { tarmac: 0x6f655b, flags: 0xa39a90, slabs: 0xae967d, pavers: 0xa17a64, planks: 0xcab496, herringbone: 0xc4ae9a, setts: 0xb79a8c } as const;

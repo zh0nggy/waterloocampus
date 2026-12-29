@@ -11,18 +11,9 @@ import { WALL_OVERRUNS } from "../client/src/landmarks/a04Walls";
 import { WP_ARMOUR_BOULDERS } from "../client/src/landmarks/waterlooParkSouth";
 import { MASK_ALL_PATHS, MASK_ANY_ROAD, PavementIndex, pointInRing } from "../client/src/pavement";
 import type { Terrain } from "../client/src/terrain";
+import { assertAreaFaults, checkMappedRoutes, checkRowBays, checkWorldLots, say, trace } from "./area_check_helpers";
 
-const say = (p: Vec2) => p.map(v => v.toFixed(1)).join(",");
 const north = -A11_SOUTH + 1;
-/** Points every half metre along a line, with its direction and distance to the nearer end. */
-function* trace(points: Vec2[], step = 0.5): Generator<{ p: Vec2; u: Vec2; end: number }> {
-  const spans = points.slice(1).map((b, i) => Math.hypot(b[0] - points[i][0], b[1] - points[i][1])), total = spans.reduce((a, l) => a + l, 0);
-  let past = 0;
-  for (let i = 0; i < spans.length; past += spans[i++]) {
-    const [a, b] = [points[i], points[i + 1]], u: Vec2 = [(b[0] - a[0]) / spans[i], (b[1] - a[1]) / spans[i]];
-    for (let s = 0; s < spans[i]; s += step) yield { p: [a[0] + u[0] * s, a[1] + u[1] * s], u, end: Math.min(past + s, total - past - s) };
-  }
-}
 
 /** Every A11 fault as [kind, text]. */
 export function westmountFaults(scene: THREE.Object3D, world: WorldData, terrain: Terrain, obstacles: Obstacle[]): { faults: [string, string][]; summary: string } {
@@ -32,13 +23,7 @@ export function westmountFaults(scene: THREE.Object3D, world: WorldData, terrain
   collider.addObstacles(obstacles);
 
   // Lots are even planes.
-  let spots = 0;
-  for (const [id, ring] of Object.entries(A11_LOTS)) for (let e = Math.min(...ring.map(p => p[0])); e < Math.max(...ring.map(p => p[0])); e += 2) for (let n = Math.max(north, Math.min(...ring.map(p => p[1]))); n < Math.max(...ring.map(p => p[1])); n += 2) {
-    if (![[0, 0], [1.5, 0], [-1.5, 0], [0, 1.5], [0, -1.5]].every(([u, v]) => pointInRing(e + u, n + v, ring))) continue;
-    const tilt = Math.hypot(ground(e + 1, n) - ground(e - 1, n), ground(e, n + 1) - ground(e, n - 1)) / 2, bend = Math.max(Math.abs(ground(e + 1, n) + ground(e - 1, n) - 2 * ground(e, n)), Math.abs(ground(e, n + 1) + ground(e, n - 1) - 2 * ground(e, n)));
-    expect(tilt < 0.07 && bend < 0.08, "lot", `${id} tilts ${(100 * tilt).toFixed(1)}% and bends ${(100 * bend).toFixed(1)} cm at ${say([e, n])}`);
-    spots++;
-  }
+  const spots = checkWorldLots(Object.entries(A11_LOTS), ground, expect, { minN: north, maxTilt: () => 0.07, maxBend: 0.08 });
   // Streets are level from curb to curb and climb steadily.
   for (const { line, half, street } of A11_ROADS) for (const { p: [e, n], u, end } of trace(line, 2)) {
     if (end < 12 || n < north + 4 || e > 498) continue;
@@ -47,20 +32,14 @@ export function westmountFaults(scene: THREE.Object3D, world: WorldData, terrain
     expect(bend < (street ? 0.05 : 0.17), street ? "street bend" : "drive bend", `${(100 * bend).toFixed(1)} cm at ${say([e, n])}`);
   }
   // Every mapped route is open, level across and even.
-  let mapped = 0;
-  for (const path of world.paths) {
-    const drive = ["arterial", "road", "service"].includes(path.kind);
-    for (const { p: [e, n], u, end } of trace(path.points)) {
-      if (!inA11(e, n) || n < north || path.bridge) continue;
-      mapped++;
-      const r = Math.min((path.width ?? 2) * 0.45, 3), open = [0, 0.7, -0.7].some(s => !collider.hit(e - u[1] * s * r, n + u[0] * s * r, drive ? 0.9 : 0.35, ground(e, n) + 0.2));
-      if (end > (drive ? 3 : 0.8)) expect(open, "blocked", `${path.kind} at ${say([e, n])}`);
-      if (path.kind === "crossing" || end < 2) continue;
-      const lean = Math.abs(ground(e - u[1] * r, n + u[0] * r) - ground(e + u[1] * r, n - u[0] * r)) / (2 * r), climb = Math.abs(ground(e + u[0], n + u[1]) - ground(e - u[0], n - u[1])) / 2;
-      expect(lean < (path.surface ? 0.15 : 0.11), "lean", `${path.name ?? path.kind} ${(100 * lean).toFixed(1)}% at ${say([e, n])}`);
-      expect(climb < (path.surface ? 0.23 : 0.13), "climb", `${path.name ?? path.kind} ${(100 * climb).toFixed(1)}% at ${say([e, n])}`);
-    }
-  }
+  const mapped = checkMappedRoutes(world, inA11, ground, ground, collider, expect, {
+    surfaceOffset: 0.2, useGroundForBlock: true,
+    skipPoint: (_p, [, n]) => n < north,
+    maxLean: p => (p.surface ? 0.15 : 0.11),
+    maxClimb: p => (p.surface ? 0.23 : 0.13),
+    pathName: (p, k) => (k === "blocked" ? p.kind : p.name ?? p.kind),
+    formatPoint: say,
+  });
   // The ground lies level in front of every door, just below the floor.
   const doors: { name: string; a: Vec2; b: Vec2; t: number; rect: Vec2[] }[] = [];
   for (const [no, [a, b]] of Object.entries(A11_APARTMENTS)) doors.push({ name: no, a, b, t: Math.hypot(b[0] - a[0], b[1] - a[1]) / 2, rect: [a, b] });
@@ -91,7 +70,7 @@ export function westmountFaults(scene: THREE.Object3D, world: WorldData, terrain
   expect(A11_TREES.length > 60, "tree", "few trees");
   // Most marked bays fit, and about a third of them hold a car.
   const bays = clearBays(A11_ROWS, pavement, world.buildings);
-  A11_ROWS.forEach((row, i) => { const drawn = bays.filter(b => b.row === i).length; expect(drawn >= row.bays * 0.55, "bays", `row ${i} keeps ${drawn} of ${row.bays}`); });
+  checkRowBays(A11_ROWS, bays, 0.55, expect);
 
   // Each building stands once, solid and closed on top, and nothing passes the edge of the map.
   const built = scene.getObjectByName("westmount-bauer-landmarks"), down = new THREE.Raycaster();
@@ -152,7 +131,5 @@ export function westmountFaults(scene: THREE.Object3D, world: WorldData, terrain
 }
 
 export function checkWestmountBauer(scene: THREE.Object3D, world: WorldData, terrain: Terrain, obstacles: Obstacle[]): void {
-  const { faults, summary } = westmountFaults(scene, world, terrain, obstacles);
-  assert(!faults.length, `${faults.length} A11 faults:\n${faults.slice(0, 40).map(f => f.join(": ")).join("\n")}`);
-  console.log(`A11: ${summary} passed.`);
+  assertAreaFaults("A11", westmountFaults(scene, world, terrain, obstacles), { limit: 40 });
 }

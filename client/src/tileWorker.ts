@@ -1,9 +1,8 @@
-import type { Path, Railway, TerrainMeta, WorldData } from "@wc/shared";
+import type { TerrainMeta, WorldData } from "@wc/shared";
 import type { MapBounds } from "./bounds";
 import { decodeBlock, decodePatches, parseArchiveHeader, type AnyTypedArray, type EncodedBlock } from "./campusCodec";
-import type { DistrictZonePoly, RoadBridgeSpan, TileNavData, TileObstacle } from "./runtimeTerrain";
+import type { RoadBridgeSpan, TileNavData, TileObstacle } from "./runtimeTerrain";
 import type { StepSurface } from "./stepSurfaces";
-import type { BakedWalkways } from "./walkways";
 
 export interface CampusTextureSpec {
   url: string;
@@ -34,21 +33,10 @@ export interface CampusHeaderV2 {
     cols: number;
     rows: number;
     parkingLift: number;
-    lifts: Record<Path["kind"] | "asphalt", number>;
     curbRise: number;
     turfLift: number;
     heights: EncodedBlock;
-    walkwayDiff: EncodedBlock;
-    tracks: Railway[];
-    railProfile?: { start: number; step: number; profile: number[] };
     roadBridges: RoadBridgeSpan[];
-    districtZones: DistrictZonePoly[];
-  };
-  walkways: {
-    xs: EncodedBlock;
-    ns: EncodedBlock;
-    edgesA: EncodedBlock;
-    edgesB: EncodedBlock;
   };
   materials: { json: { name?: string }; maps: string[] }[];
   textures: Record<string, CampusTextureSpec>;
@@ -68,17 +56,11 @@ export interface DecodedCampus {
     cols: number;
     rows: number;
     parkingLift: number;
-    lifts: Record<Path["kind"] | "asphalt", number>;
     curbRise: number;
     turfLift: number;
     heights: Float32Array;
-    walkway: Float32Array;
-    tracks: Railway[];
-    railProfile?: { start: number; step: number; profile: number[] };
     roadBridges: RoadBridgeSpan[];
-    districtZones: DistrictZonePoly[];
   };
-  walkways: BakedWalkways;
   materials: { json: { name?: string }; maps: string[] }[];
   textures: Record<string, CampusTextureSpec>;
 }
@@ -223,15 +205,7 @@ function decodeCampusArchive(raw: ArrayBuffer, expectedRevision: string): { data
     throw new Error("Campus archive version or revision mismatch");
   }
   const heights = decodeBlock(payload, payloadOffset, header.grade.heights) as Float32Array;
-  const diff = decodeBlock(payload, payloadOffset, header.grade.walkwayDiff) as Float32Array;
-  const walkway = new Float32Array(heights.length);
-  for (let i = 0; i < heights.length; i++) walkway[i] = heights[i] + diff[i];
-
   const buildingDatums = decodeBlock(payload, payloadOffset, header.buildingDatums) as Float32Array;
-  const xs = decodeBlock(payload, payloadOffset, header.walkways.xs) as Float32Array;
-  const ns = decodeBlock(payload, payloadOffset, header.walkways.ns) as Float32Array;
-  const edgesA = decodeBlock(payload, payloadOffset, header.walkways.edgesA) as Uint32Array;
-  const edgesB = decodeBlock(payload, payloadOffset, header.walkways.edgesB) as Uint32Array;
 
   const data: DecodedCampus = {
     revision: header.revision,
@@ -247,17 +221,11 @@ function decodeCampusArchive(raw: ArrayBuffer, expectedRevision: string): { data
       cols: header.grade.cols,
       rows: header.grade.rows,
       parkingLift: header.grade.parkingLift,
-      lifts: header.grade.lifts,
       curbRise: header.grade.curbRise,
       turfLift: header.grade.turfLift,
       heights,
-      walkway,
-      tracks: header.grade.tracks,
-      railProfile: header.grade.railProfile,
       roadBridges: header.grade.roadBridges,
-      districtZones: header.grade.districtZones,
     },
-    walkways: { xs, ns, edgesA, edgesB },
     materials: header.materials,
     textures: header.textures,
   };
@@ -265,12 +233,7 @@ function decodeCampusArchive(raw: ArrayBuffer, expectedRevision: string): { data
     data,
     transfer: [
       heights.buffer as ArrayBuffer,
-      walkway.buffer as ArrayBuffer,
       buildingDatums.buffer as ArrayBuffer,
-      xs.buffer as ArrayBuffer,
-      ns.buffer as ArrayBuffer,
-      edgesA.buffer as ArrayBuffer,
-      edgesB.buffer as ArrayBuffer,
     ],
   };
 }

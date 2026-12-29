@@ -130,7 +130,7 @@ export function clipPolylineToBounds(points: Vec2[], bounds: MapBounds): Vec2[][
 }
 
 /** Exact Sutherland-Hodgman polygon clip against the 4 half-planes of `bounds`. */
-export function clipPolygonToBounds(ring: Vec2[], bounds: MapBounds): Vec2[] {
+function clipPolygonToBounds(ring: Vec2[], bounds: MapBounds): Vec2[] {
   if (ring.length < 3) return [];
   // Fast path: check bounding box first.
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;

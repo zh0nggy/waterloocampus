@@ -1,6 +1,5 @@
 import * as THREE from "three";
 import type { ParkingLot, Vec2, WorldData } from "@wc/shared";
-import { clearBays, drawBays } from "../a02Lots";
 import { site, toSite } from "../a05Site";
 import { A07_BLOCKS, A07_BUILDINGS } from "../a07Plans";
 import { A07_LOT_IDS, A07_ROWS, inA07 } from "../a07Site";
@@ -14,9 +13,10 @@ import { buildA07Grounds } from "./a07Grounds";
 import { buildA07Homes } from "./a07Homes";
 import { liftWalls } from "./a07Kit";
 import * as lester from "./a07LesterBlocks";
-import { addCar, addDrapedStripe, buildDistrictGrass, buildEastParkingLots, finalizeEastBuckets, makeEastBuckets } from "./eastShared";
+import { drawMarkedBays, LOT_WHITE } from "./aCoreShared";
+import { addDrapedStripe, buildDistrictGrass, buildEastParkingLots, finalizeEastBuckets, makeEastBuckets } from "./eastShared";
 
-export interface A07Result { group: THREE.Group; handledIds: Set<string>; handledParkingIds: Set<string>; obstacles: Obstacle[] }
+interface A07Result { group: THREE.Group; handledIds: Set<string>; handledParkingIds: Set<string>; obstacles: Obstacle[] }
 
 const BLOCKS: Record<string, (m: Mass) => void> = {
   w553423729: lester.sage5, w556537849: lester.lester268, w1200703036: lester.lester256, w553423732: lester.lester250, w760090114: lester.lester246, w204014208: lester.lester214,
@@ -37,10 +37,8 @@ export function buildA07Landmarks(world: WorldData, parking: ParkingLot[], pavem
   const near = world.buildings.filter(({ footprint }) => footprint.some(([e, n]) => inA07(e, n)));
   const lots = parking.filter(l => A07_LOT_IDS.has(l.id));
   buildEastParkingLots(lots, b, pavement, terrain, near, 770411, [], A07_LOT_IDS);
-  const cars = [0xd8dce0, 0x3a424c, 0x9c2e2e, 0x6b747e, 0xf0efe9, 0x2c4b6e, 0x22252b, 0xb8b2a6].map(color), white = color(0xeeeadd), blue = color(0x2f66b0), green = color(0x79b06a);
-  drawBays(clearBays(A07_ROWS, pavement, world.buildings), (p, q, half, accessible) =>
-    addDrapedStripe(b.paint, ...p, ...q, half, terrain, terrain.parkingLift + (accessible ? 0.012 : 0.014), accessible ? blue : white, 3),
-    ([e, n], heading, seed) => addCar(b.car, e, n, terrain.heightAt(e, n) + terrain.parkingLift + 0.005, heading, cars[(seed * 3) % 8]));
+  drawMarkedBays(A07_ROWS, world, b, pavement, terrain);
+  const white = LOT_WHITE, green = color(0x79b06a);
 
   const bar = (p: Vec2, q: Vec2, half: number, col = white, up = 0.016) => addDrapedStripe(b.paint, ...site(...p), ...site(...q), half, terrain, terrain.parkingLift + up, col, 2);
   // Paint on the roadway only, so nothing strays over a kerb

@@ -50,8 +50,6 @@ export const CPH = {
   /** The round stair: a drum on the ground, and a larger one that stands out over it. */ drum: [[327.4, 210.6], ...arc(324.2, 208.2, 2.35, 90, 270, 12), [327.4, 205.7]] as Vec2[], tower: [[327.4, 212.1], ...arc(324.1, 209.8, 2.3, 90, 270, 12), [327.4, 207.5]] as Vec2[], brim: 5.3, bend: [[350.4, 229.8], [353.4, 230.4], [355.1, 231.4], [356.4, 233], [356.9, 235.4], [350.4, 235.4]] as Vec2[], nose: [[360.8, 207.5], [360.8, 204.4], ...arc(365.1, 205.95, 1.55, -90, 90, 8)] as Vec2[],
   high: 14.45, mid: 9.75, low: 5.85,
 };
-/** The way under the south end of Pollock Hall. */
-export const UNDERPASS: Box = [327.4, 217.3, 352.2, 229.8];
 
 // ---- Engineering 3 ----
 export const E3 = {

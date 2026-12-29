@@ -1,5 +1,5 @@
 import { addRail } from "./a05Homes";
-import { addPrism } from "./a05Shell";
+import { addPrism, color as col } from "./a05Shell";
 import * as THREE from "three";
 import type { Vec2 } from "@wc/shared";
 import { bankLevel, CHUTE, CHUTE_LEVEL, COURT_EDGE, EAST_LEVEL, phillipLevel, plazaRamp, WALL_WEST } from "../a05Grade";
@@ -11,7 +11,6 @@ import { addTree, type EastBuckets } from "./eastShared";
 
 // Phillip Square: the paved frontage of Rez-One, the stepped beds beside
 // its stairs, and the pole line along the east side of Phillip.
-const col = (hex: number) => new THREE.Color(hex);
 const smoke = col(0x34373b), concrete = col(0xb0aa9c), stone = col(0xc4c0b5), soil = col(0x5b4d3d), block = col(0x968e80), hoop = col(0x2c4a85), timber = col(0x6d5a48);
 const metal = col(0x828986), wire = col(0x2f3133), pale = col(0xe6e3da), badge = col(0xb02233);
 const leaves = [0x4f7040, 0x5d7c48, 0x466638].map(col);
@@ -25,7 +24,7 @@ const TERRACE_BEDS: [number, number, number, number, number, number][] = [
 ];
 export interface Wall { from: Vec2; to: Vec2; base: number; top: [number, number]; rail?: boolean; thick?: number }
 /** Walls wherever two levels meet: around the gate, Blair's north stair and chute, and beside the trail. */
-export const RETAINING_WALLS: Wall[] = (() => {
+const RETAINING_WALLS: Wall[] = (() => {
   const { stairs, gate, lawn, landing: [north, south], top } = COURT_EDGE, court = REZ_COURT + 0.2, [west, cn, east, cs] = CHUTE;
   const bank = (x: number) => bankLevel(x) + 0.25;
   return [
@@ -54,13 +53,13 @@ const BED_TREES: [number, number, number][] = [
 const COURT_TREES: Vec2[] = [
   [690.4, 11.78], [700.17, 6.42], [704.21, 4.24], [717.21, 9.92], [721.56, 18.24], [711.66, 22.88], [700.02, 27.38], [695.03, 29.54], [702.13, 30.26],
 ];
-export const PHILLIP_POLES: Vec2[] = [
+const PHILLIP_POLES: Vec2[] = [
   [600.26, -388.88], [601.49, -343.16], [603.49, -289.03], [604.71, -250.82], [605.82, -212.25],
   [606.89, -173.98], [608.15, -137.45], [609.52, -100.48], [610.97, -66.64], [611.97, -31.37], [613.11, 5.89],
   [614.34, 43.98], [615.55, 80.27], [616.83, 116.27], [617.73, 147.98],
 ];
 /** Poles on the north verge of University. */
-export const UNIVERSITY_POLES: Vec2[] = [[666.96, 164.5], [702.77, 164.6], [738.64, 165.5], [767.09, 166.1], [795.74, 166.7]];
+const UNIVERSITY_POLES: Vec2[] = [[666.96, 164.5], [702.77, 164.6], [738.64, 165.5], [767.09, 166.1], [795.74, 166.7]];
 
 /** Concrete retaining walls with a cap, and a railing where people could step off the top. */
 export function addWalls(b: EastBuckets, terrain: Terrain, walls: Wall[]): Obstacle[] {

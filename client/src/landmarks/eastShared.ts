@@ -201,27 +201,6 @@ export class Accum {
     );
   }
 
-  smoothTri(
-    a: [number, number, number],
-    b: [number, number, number],
-    c: [number, number, number],
-    na: [number, number, number],
-    nb: [number, number, number],
-    nc: [number, number, number],
-    col: THREE.Color,
-    ua: [number, number] = [0, 0],
-    ub: [number, number] = [1, 0],
-    uc: [number, number] = [0, 1],
-  ): void {
-    this.smoothTriXYZ(
-      a[0], a[1], a[2], na[0], na[1], na[2],
-      b[0], b[1], b[2], nb[0], nb[1], nb[2],
-      c[0], c[1], c[2], nc[0], nc[1], nc[2],
-      col.r, col.g, col.b,
-      ua[0], ua[1], ub[0], ub[1], uc[0], uc[1],
-    );
-  }
-
   quad(
     a: [number, number, number],
     b: [number, number, number],
@@ -458,7 +437,7 @@ function makeAsphaltTexture(maxAnisotropy: number): THREE.CanvasTexture | null {
 
 let cachedMats: Record<keyof EastBuckets, THREE.Material> | null = null;
 
-export function getEastMaterials(maxAnisotropy: number): Record<keyof EastBuckets, THREE.Material> {
+function getEastMaterials(maxAnisotropy: number): Record<keyof EastBuckets, THREE.Material> {
   if (cachedMats) return cachedMats;
   const brickTex = makeBrickTexture(maxAnisotropy);
   const sidingTex = makeSidingTexture(maxAnisotropy);
@@ -696,7 +675,7 @@ export function addRoofCoping(
 }
 
 export function addWallBand(
-  acc: Accum,
+  acc: Pick<Accum, "quad">,
   a: Vec2,
   b: Vec2,
   t0: number,
@@ -729,7 +708,7 @@ export function addWallBand(
 }
 
 export function addWallBox(
-  acc: Accum,
+  acc: Pick<Accum, "box">,
   e: number,
   n: number,
   nx: number,
@@ -780,7 +759,7 @@ export function addPitchedRoof(
  * Reusable architectural building builder supporting brick, siding, panel, glass curtain wall,
  * horizontal spandrel bands, punched windows, balconies, rooftop mechanical penthouses, and pitched roofs.
  */
-export interface BuildingStyle {
+interface BuildingStyle {
   wallBucket: "brick" | "siding" | "panel";
   wallColor: number;
   accentColor?: number;

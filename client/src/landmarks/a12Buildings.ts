@@ -2,7 +2,7 @@ import type * as THREE from "three";
 import type { Vec2 } from "@wc/shared";
 import { ccw } from "../a11Plans";
 import { HOMES_SOUTH, HOMES_WEST, type HomeRow, homeRing, PICNIC, PICNIC_POSTS, RESIDENCE_CENTRE, RESIDENCE_EAST, RESIDENCE_WEST, SERVERY_DECK, SERVERY_FRONT, SERVERY_POSTS, SERVERY_REAR, SAIL, SERVICE_CENTRE, SHADE_POSTS, SHADES, WASHROOM } from "../a12Plans";
-import { DARK, GLASS, STEEL, type Wall, WHITE } from "./a04Walls";
+import { DARK, STEEL, type Wall, WHITE } from "./a04Walls";
 import { addPrism, addRidgeRoof, addSoffit, color } from "./a05Shell";
 import { spread } from "./a07Kit";
 import type { A11Builder } from "./a11Buildings";
@@ -12,7 +12,7 @@ import { addFlatCap, addRingWalls, addRoofCoping, offsetRing } from "./eastShare
 // the service centre, the servery, the picnic shelter and the splash pad's
 // pump house. Each face is laid out in metres from its left end.
 
-const BROWN = color(0x8a6853), RUST = color(0x93503f), LIME = color(0xd0cabd), PALE = color(0xd6cebd), SILL = color(0xdedbd3), SHINGLE = color(0x5b5450), FLAT = color(0x8f918f), TINT = color(0x5d7f95), CREAM = color(0xd9cfb4), TAN = color(0x94704f), GREEN = color(0x3f6b52), WINE = color(0x6d3436), PORCH = color(0x6b4a3b);
+const BROWN = color(0x8a6853), RUST = color(0x93503f), LIME = color(0xd0cabd), PALE = color(0xd6cebd), SILL = color(0xdedbd3), SHINGLE = color(0x5b5450), FLAT = color(0x8f918f), TINT = color(0x5d7f95), CREAM = color(0xd9cfb4), TAN = color(0x94704f), GREEN = color(0x3f6b52), PORCH = color(0x6b4a3b);
 const near = (a: Vec2, b: Vec2) => Math.hypot(a[0] - b[0], a[1] - b[1]) < 0.3;
 
 /** The ring moved inwards by the same distance on every side. */

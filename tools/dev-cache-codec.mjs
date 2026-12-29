@@ -1,8 +1,8 @@
 // Shared disk cache codec for dev:test & bake-campus (Node side).
 // - Grade cache (`grade-v3-*.bin`, ~52 MB): uncompressed 4-byte-aligned binary unpacked via zero-copy views.
 // - Paving cache (`paving-v3-*.json`, ~16 MB): compact PavingPlan skipping 23s roads.plan() without storing 2.8 GB of raw triangles.
-import { closeSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync, writeSync } from "node:fs";
-import { dirname } from "node:path";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
+import { dirname, join } from "node:path";
 
 const RAW_CTORS = {
   Float32Array,
@@ -123,4 +123,20 @@ export function writePavingPlanCache(outFile, padsJson, plan) {
 
 export function readPavingPlanCache(filePath) {
   return JSON.parse(readFileSync(filePath, "utf8"));
+}
+
+/** Keep `keepName` plus at most `maxExtra` most-recent sibling cache files matching `prefix`. */
+export function pruneDevCache(cacheDir, prefix, keepName, maxExtra = 1) {
+  if (!existsSync(cacheDir)) return;
+  const entries = readdirSync(cacheDir)
+    .filter(name => name.startsWith(prefix) && name !== keepName && !name.endsWith(".tmp"))
+    .map(name => {
+      let mtime = 0;
+      try { mtime = statSync(join(cacheDir, name)).mtimeMs; } catch {}
+      return { name, mtime };
+    })
+    .sort((a, b) => b.mtime - a.mtime);
+  for (let i = maxExtra; i < entries.length; i++) {
+    try { rmSync(join(cacheDir, entries[i].name), { force: true }); } catch {}
+  }
 }

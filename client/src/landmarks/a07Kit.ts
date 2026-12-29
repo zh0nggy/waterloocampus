@@ -37,7 +37,7 @@ export function curtain(w: Wall, t0: number, t1: number, y0: number, y1: number,
   }
 }
 
-export interface Balconies {
+interface Balconies {
   deep?: number; bays?: number; slab?: THREE.Color; rail?: THREE.Color; fin?: THREE.Color; back?: THREE.Color; frame?: THREE.Color;
   /** Solid balustrades instead of glass ones. */
   solid?: boolean;

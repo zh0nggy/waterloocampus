@@ -1,9 +1,10 @@
 import * as THREE from "three";
 import type { Vec2 } from "@wc/shared";
 import { driveSide, front } from "../a01Access";
-import { COLUMN, DECK, FRONT, garden, LOBBY, MILLAR_RAILS, millarObstacles, PIERS, RAIL_HEIGHT, TERRACE } from "../a01Millar";
+import { COLUMN, DECK, garden, LOBBY, MILLAR_RAILS, millarObstacles, PIERS, RAIL_HEIGHT, TERRACE } from "../a01Millar";
 import type { Obstacle } from "../collision";
 import type { Terrain } from "../terrain";
+import { color } from "./a05Shell";
 import { addGlazedDoubleDoor, addWindow3D, type UWPBuckets } from "./uwp";
 
 // Claudette Millar Hall close up: the corner entrance, the drive side with its
@@ -12,7 +13,6 @@ import { addGlazedDoubleDoor, addWindow3D, type UWPBuckets } from "./uwp";
 // maQZJ1NkJPcEvLTbbz1bGg and DxcdvPIJrab7vuVWZERGtQ). The garden follows the
 // Hanzpo campus as seen on 22 December 2026. Heights here are absolute.
 
-const color = (hex: number) => new THREE.Color(hex);
 const brick = color(0x9f705f), concrete = color(0xc6c3bc), pale = color(0xd8d5cc), silver = color(0xcad0d8), panel = color(0xdfe3e8);
 const frame = color(0xd9dde2), glass = color(0x91acbf), frosted = color(0x8d959b), steel = color(0x9ea4ab), dark = color(0x34383d);
 const soffit = color(0xc6cbd2), seam = color(0x9aa1a9), cedar = color(0xc48850), gas = color(0xe0b93a), warm = color(0xfff1cc);
@@ -21,7 +21,7 @@ const fescue = color(0x5f7a45), plume = color(0xc4ab72), burgundy = color(0x6a30
 /** Length of the brick wall along the drive. */
 const WALL = 15.77;
 /** Cedar yard around the refuse containers. */
-export const YARD: Vec2[] = [driveSide(-0.1, -0.1), driveSide(-0.1, 1.3), driveSide(-6.4, 0.6), driveSide(-6.4, -5)];
+const YARD: Vec2[] = [driveSide(-0.1, -0.1), driveSide(-0.1, 1.3), driveSide(-6.4, 0.6), driveSide(-6.4, -5)];
 
 type Point = [number, number, number];
 type Buckets = UWPBuckets;
@@ -296,7 +296,7 @@ function courtyard(b: Buckets, terrain: Terrain): Obstacle[] {
 }
 
 /** Beds on the lawns around the terrace, clear of the walks. */
-export const GARDEN_BEDS: { at: Vec2; r: [number, number]; turn: number }[] = [
+const GARDEN_BEDS: { at: Vec2; r: [number, number]; turn: number }[] = [
   { at: [618.9, -1.6], r: [2.3, 0.9], turn: 0.67 }, { at: [625.8, 1.1], r: [2.4, 1.7], turn: 0.3 },
   { at: [634.2, 0.6], r: [2.6, 1.1], turn: 1.2 }, { at: [641.5, 5.2], r: [2.6, 1.1], turn: 0.7 }, { at: [634.6, -8.6], r: [2.2, 1], turn: 1.4 },
 ];

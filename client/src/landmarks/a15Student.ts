@@ -159,7 +159,7 @@ export function buildStudentLife(q: Quarter): void {
   plain.along([[-53.4, -210.2], [-27.5, -236.6]].reverse() as Vec2[], (f, len) => { for (let s = 4.6; s < len - 1; s += 4.6) f.rect(b.trim, s - 0.03, s + 0.03, 0, 13.7, BLACK, 0.02); });
   // Glazed study floors over the brick court, and the dark stair hall beside them
   plain.along([[-40.2, -159.7], [-41.4, -181]].reverse() as Vec2[], (f, len) => { const l = len; f.rect(b.panel, 0, l, 9, 12.5, PLAZA, 0.03); f.glaze(0.4, l - 0.3, 3.6, 8.9, { panes: 16, bars: [5.3, 7.9], frame: BLACK, glass: VISION }); for (const s of [0.15, 4, 7.85]) f.glaze(s, s + 3.45, 0.05, 3.45, { panes: 4, bars: [2.35], frame: BLACK, glass: VISION }); for (const s of [1.87, 5.72, 9.57]) glassDoors(f, s, 0.05, 3.1, { frame: BLACK }); f.rect(b.panel, 0.3, l, 9.1, 10.6, SOFT, 0.06); f.rect(b.panel, 0.3, l, 10.8, 12.2, SOFT, 0.06); });
-  plain.along([[-55.6, -194.6], [-41.4, -181]], (f, len) => { f.glaze(1, 10.2, 0.3, 4.9, { panes: 8, bars: [3], frame: ALU, glass: VISION });
+  plain.along([[-55.6, -194.6], [-41.4, -181]], (f) => { f.glaze(1, 10.2, 0.3, 4.9, { panes: 8, bars: [3], frame: ALU, glass: VISION });
     // Teal panels between dark fins with a window over them, then the tall glass over the way in
     f.box(b.panel, 2.2, 10.2, 6.6, 9.95, 0.2, PANEL_TEAL); for (let i = 0; i <= 6; i++) { const s = 2.2 + i * 8 / 6; f.box(b.trim, s - 0.05, s + 0.05, i === 6 ? 5 : 6.55, 10.15, 0.32, BLACK); } f.glaze(4.4, 9.4, 10.1, 11.95, { panes: 3, frame: BLACK, glass: VISION });
     f.glaze(14.25, 17.8, 0.05, 12.3, { panes: 2, bars: [2.6, 4.95, 7.3, 9.7], frame: BLACK, glass: VISION }); f.box(b.trim, 15.93, 16.11, 2.6, 12.4, 0.24, ALU); });

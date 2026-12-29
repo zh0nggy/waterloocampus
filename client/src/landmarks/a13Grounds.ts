@@ -4,11 +4,12 @@ import { a13Flights, BEDS, BRIDGE_PIERS, BRIDGEHEAD, DOCK, dockAt, FOOTBRIDGES, 
 import { A13_DATUM as D } from "../a13Plans";
 import { site, toSite } from "../a05Site";
 import type { Obstacle } from "../collision";
-import { MASK_ALL_PATHS, type PavementIndex } from "../pavement";
+import { MASK_ALL_PATHS, pointInRing, type PavementIndex } from "../pavement";
 import type { Terrain } from "../terrain";
 import { addLeafyShrub } from "./a05Buildings";
 import { addRail } from "./a05Homes";
 import { addPrism, color } from "./a05Shell";
+import { makeGroundsCtx } from "./aCoreShared";
 import { addFlatCap, addLamppost, addRingWalls, type EastBuckets } from "./eastShared";
 import { DetailFrame } from "./ringRoadDetails";
 import { bench, bikeRack } from "./ringRoadFurniture";
@@ -39,16 +40,10 @@ const BOULDERS: [number, number, number][] = [[89, 397.4, 0.8], [90.7, 396.6, 0.
 const TUBS: Vec2[] = [[-109, 296.3], [-107.9, 299], [-107.9, 307], [-111, 305.6]];
 
 export function buildA13Grounds(b: EastBuckets, pavement: PavementIndex, terrain: Terrain): Obstacle[] {
-  const obstacles: Obstacle[] = [], ring = (...p: Vec2[]): Vec2[] => p.map(q => site(...q));
-  const ground = (x: number, z: number) => { const p = site(x, z); return terrain.heightAt(...p) + (pavement.inPathMask(...p, MASK_ALL_PATHS, 0) || onCourt(x, z) || isBedA13(x, z) ? terrain.parkingLift : 0); };
-  /** An upright wall between two points. */
-  const wall = (p: Vec2, q: Vec2, half: number, y0: number, y1: number, col = CONCRETE, solid = true, acc = b.panel) => {
-    const len = Math.hypot(q[0] - p[0], q[1] - p[1]), d: Vec2 = [-(q[1] - p[1]) / len * half, (q[0] - p[0]) / len * half], r = ring([p[0] + d[0], p[1] + d[1]], [q[0] + d[0], q[1] + d[1]], [q[0] - d[0], q[1] - d[1]], [p[0] - d[0], p[1] - d[1]]);
-    addRingWalls(acc, r, y0, y1, col); addFlatCap(acc, r, y1, col); if (solid) obstacles.push({ footprint: r, maxY: y1, ...y0 > ground(...p) + 1.8 ? { minY: y0 } : {} });
-  };
+  const { obstacles, ground, ring, wall } = makeGroundsCtx(b, pavement, terrain, (x, z) => onCourt(x, z) || isBedA13(x, z), CONCRETE, true);
   const block = (x0: number, z0: number, x1: number, z1: number, y0: number, y1: number, col = CONCRETE, solid = true, acc = b.panel) => wall([x0, (z0 + z1) / 2], [x1, (z0 + z1) / 2], (z1 - z0) / 2, y0, y1, col, solid, acc);
   const shrub = (x: number, z: number, r: number, h: number, i: number, tones = LEAVES) => addLeafyShrub(b, ...site(x, z), ground(x, z) - 0.05, r, h, tones[i % tones.length]);
-  const inBed = (x: number, z: number, bed: Vec2[]): boolean => { let odd = false; for (let i = 0, j = bed.length - 1; i < bed.length; j = i++) { const [a, c] = bed[i], [d, e] = bed[j]; if (c > z !== e > z && x < (d - a) * (z - c) / (e - c) + a) odd = !odd; } return odd; };
+  const inBed = pointInRing;
 
   // ---- Stairs ----
   // Rails on every stair, and a slab where its foot meets the ground

@@ -1,5 +1,5 @@
 import type { Motion, Player } from "./player";
-import { destinations, distance, type Stop, type Walkways, type Waypoint } from "./walkways";
+import { distance, type Walkways, type Waypoint } from "./walkways";
 
 /** Steering shares the same acceleration, terrain and obstacle checks as manual input. */
 export class WalkGuide {
@@ -29,19 +29,6 @@ export class WalkGuide {
     this.label = label;
     this.stuck = 0;
     return true;
-  }
-
-  /** Begin with the next stop on the central campus circuit. */
-  next(): boolean {
-    const { x, z } = this.player.position;
-    const dist = (dest: Stop) => Math.hypot(dest.e - x, dest.n + z);
-    const nearest = destinations.reduce((a, b) => dist(a) < dist(b) ? a : b);
-    const start = destinations.indexOf(nearest) + (dist(nearest) < 20 ? 1 : 0);
-    for (let i = 0; i < destinations.length; i++) {
-      const d = destinations[(start + i) % destinations.length];
-      if (dist(d) > 20 && this.start(d.e, d.n, d.name)) return true;
-    }
-    return false;
   }
 
   cancel(): void {

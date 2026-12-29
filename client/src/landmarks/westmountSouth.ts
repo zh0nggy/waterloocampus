@@ -993,7 +993,7 @@ function buildSuburbanHouse(b: Building, buckets: EastBuckets, terrain: Terrain)
   }
 }
 
-export interface WestmountSouthResult {
+interface WestmountSouthResult {
   group: THREE.Group;
   handledIds: Set<string>;
   handledParkingIds: Set<string>;

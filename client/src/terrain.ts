@@ -21,6 +21,7 @@ import { LESTER_RAMP, residences } from "./a01Access";
 import * as THREE from "three";
 import type { Building, Entrance, ParkingLot, Path, Railway, TerrainMeta, Vec2, WaterBody, Waterway } from "@wc/shared";
 import type { MapBounds } from "./bounds";
+import { distSqToRing } from "./geom2d";
 import {
   isAnyRoad, isPavedWalk, pathHalfWidth, MASK_ASPHALT_WALK, MASK_ANY_ROAD, MASK_CONCRETE_WALK, MASK_WALKWAY,
   PATH_KIND_BIT, type PavementIndex, pointInRing,
@@ -118,8 +119,6 @@ export const A07_POLY: Vec2[] = [[554.93, 581.12], [829.48, 721.26], [969.21, 76
 
 // Lester to the Northdale campus and Hickory to Columbia, as far as the edges of the map.
 export const A08_POLY: Vec2[] = [[432.51, 806.86], [625.65, 902.31], [969.4, 902.31], [969.4, 760.85], [829.48, 721.26], [554.93, 581.12]];
-/** Seagram to the light rail. The south-west side runs beyond the tracks to keep it convex. */
-export const A10_POLY: Vec2[] = [[653, -153], [668, -128.8], [898, 57], [969.4, 109], [969.4, -469], [941.2, -470], [652, -166]];
 
 // Next to a wall the average of both sides would shade the level pad as a
 // slope. Designed ground takes the gentler side there instead.
@@ -132,22 +131,6 @@ function centralSlope(before: number, h: number, after: number, step: number, cr
 /** Export the area with shared paving, which is the whole map, for the baked runtime. */
 export function districtGradePolys(): { ring: Vec2[]; pad: number }[] {
   return [{ ring: [[-5000, -5000], [5000, -5000], [5000, 5000], [-5000, 5000]], pad: 0 }];
-}
-
-function distSqToRing(x: number, y: number, ring: Vec2[]): number {
-  let best = Infinity;
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    const a = ring[j], b = ring[i];
-    const ax = a[0], ay = a[1];
-    const dx = b[0] - ax, dy = b[1] - ay;
-    const len2 = dx * dx + dy * dy;
-    let t = len2 > 0 ? ((x - ax) * dx + (y - ay) * dy) / len2 : 0;
-    if (t < 0) t = 0; else if (t > 1) t = 1;
-    const ex = x - (ax + t * dx), ey = y - (ay + t * dy);
-    const d2 = ex * ex + ey * ey;
-    if (d2 < best) best = d2;
-  }
-  return best;
 }
 
 async function readArrayBufferWithProgress(
@@ -497,12 +480,6 @@ export class Terrain {
     }
 
     return new Terrain(meta, meshCols, meshRows, sampled, false);
-  }
-
-  /** True if `(east, north)` lies within the LiDAR heightmap bounds. */
-  inBounds(east: number, north: number): boolean {
-    const m = this.meta;
-    return east >= m.minE && east <= m.maxE && north >= m.minN && north <= m.maxN;
   }
 
   /**
@@ -1735,10 +1712,7 @@ export class Terrain {
     }
 
     const collarM = 1.8;
-    const collarM2 = collarM * collarM;
     const featherM = 6.0;
-    const featherM2 = featherM * featherM;
-    const invFeather = 1 / (featherM - collarM);
 
     for (const b of buildings) {
       const ring = b.footprint;
@@ -2045,11 +2019,6 @@ export class Terrain {
         this.heights[idx] += weight * Math.min(0, target - this.heights[idx]);
       }
     }
-  }
-
-  /** Backwards-compatible alias for `gradePavementTerrain`. */
-  flattenParkingLots(lots: ParkingLot[], _featherM = 7.5): Map<string, number> {
-    return this.gradePavementTerrain(lots, []);
   }
 
   /**

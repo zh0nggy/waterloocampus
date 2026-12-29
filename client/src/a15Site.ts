@@ -162,8 +162,6 @@ export const COURTS: Court[] = [
   { color: HERRINGBONE, ring: [[-67.7, 158.5], [-55.5, 193.7], [-58.45, 193.7], [-70.35, 159.4]] },
   { color: SLABS, ring: [[15.6, 157], [18.6, 157], [18.6, 160.1], [15.6, 160.1]] }, { color: SLABS, ring: [[-13.2, 141.4], [-12, 140.1], [1.6, 140.1], [1.6, 154], [-6.9, 154], [-6.9, 148]] },
 ];
-/** Any planted island inside a court. */
-export const LAWNS: Vec2[][] = [...PAC_LAWNS, ...STC_LAWNS, QNC_GRASS];
 
 // ---- Entrances: threshold above sea level and the way the door faces, in the frame of its building ----
 export interface HallEntry { b: string; at: Vec2; y: number; face: Facing; width: number; /** Reached by steps, or in the turned frame, so the ground outside has a level of its own. */ steps?: boolean; frame?: "hall" | "wing" }

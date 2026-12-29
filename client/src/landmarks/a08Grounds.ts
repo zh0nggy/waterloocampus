@@ -65,7 +65,7 @@ const PARK = { court: [1134.6, -243.6, 7.6], arc: [[1143.4, -237.6], [1147, -231
 /** Ground without grass. */
 export const bareGround = (x: number, z: number): boolean => pointInRing(x, z, EMPTY) || pointInRing(x, z, GRAVEL) || Math.hypot(x - PARK.court[0], z - PARK.court[1]) < PARK.court[2] + 0.5 || x > 1193 && x < 1217 && z > -343 && z < -331;
 
-export function buildA08Grounds(b: EastBuckets, group: THREE.Group, pavement: PavementIndex, terrain: Terrain): Obstacle[] {
+export function buildA08Grounds(b: EastBuckets, pavement: PavementIndex, terrain: Terrain): Obstacle[] {
   const obstacles: Obstacle[] = [], lift = terrain.parkingLift;
   const ground = (x: number, z: number) => terrain.heightAt(...site(x, z)), paved = (x: number, z: number) => ground(x, z) + lift;
   const solidRing = (acc: EastBuckets["trim"], ring: Vec2[], y0: number, y1: number, col: THREE.Color, solid = true) => {

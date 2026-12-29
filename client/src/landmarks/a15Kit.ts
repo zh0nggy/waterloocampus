@@ -13,7 +13,7 @@ import type { Accum, EastBuckets } from "./eastShared";
 // block works in its own frame: the campus grid, or the turned frame of the
 // Physical Activities Complex, the Student Life Centre or Needles Hall.
 
-export type Frame = "hall" | "wing" | undefined;
+type Frame = "hall" | "wing" | undefined;
 export type Span = [from: number, to: number];
 export const ALU = color(0xb9bfc0), BRONZE_TRIM = color(0x4f4435), CONCRETE_WARM = color(0xb3a898), BUFF = color(0xb69579), CHARCOAL = color(0x444247), VISION = color(0x5d7f8d), DEEP = color(0x35505c), SOFT = color(0xd1d0cb), BLACK = color(0x2b2c30), PEARL = color(0xd5d5c9);
 
@@ -66,10 +66,7 @@ export function windows(f: Face, spans: Span[], y0: number, y1: number, options:
     if (sill) f.box(f.m.b.trim, Math.min(a, c) - 0.1, Math.max(a, c) + 0.1, y0 - 0.16, y0 - 0.06, 0.12, sill);
   }
 }
-/** Spans of equal width round their centres. */
-export const about = (centres: number[], width: number): Span[] => centres.map(c => [c - width / 2, c + width / 2]);
-/** Bands across a wall from bottom to top. */
-export function bands(f: Face, a: number, c: number, rows: [y0: number, y1: number, col: THREE.Color, acc?: Accum][], out = 0.025): void { for (const [y0, y1, col, acc = f.m.b.panel] of rows) f.rect(acc, a, c, y0, y1, col, out); }
+export { about } from "./a13Kit";
 /** A continuous strip of glass with uprights at a steady distance. */
 export const ribbon = (f: Face, a: number, c: number, y0: number, y1: number, step = 1.5, options: Glazing = {}): void => f.glaze(a, c, y0, y1, { panes: Math.max(1, Math.round(Math.abs(c - a) / step)), glass: VISION, frame: DARK, rim: 0.05, ...options });
 /** Glass doors in a slim frame, with a light above where the opening is taller. */
@@ -80,7 +77,7 @@ export function glassDoors(f: Face, at: number, y: number, width: number, { top 
   if (side) for (const [a, c] of [[at - width / 2 - side, at - width / 2 - 0.08], [at + width / 2 + 0.08, at + width / 2 + side]]) f.rect(glass, a, c, y + 0.12, y + 2.14, GLASS, 0.12);
   if (top > y + 2.7) f.rect(glass, at - width / 2 - side + 0.05, at + width / 2 + side - 0.05, y + 2.28, top, GLASS, 0.12);
 }
-export const boxOf = ([a, b, c, d]: Box): Vec2[] => [[a, d], [c, d], [c, b], [a, b]];
+export { boxRing as boxOf } from "./aCoreShared";
 
 /** A covered bridge whose floor may climb: solid sides with a glass strip, uprights, a roof and an underside. */
 export function covered(q: Quarter, { a, b: to, half, foot, top }: { a: Vec2; b: Vec2; half: number; foot: Vec2; top: Vec2 }, { side, post, roof, under = SOFT, from = 0.2, upto = 0.85, count = 12, truss = false }: { side: THREE.Color; post: THREE.Color; roof: THREE.Color; under?: THREE.Color; from?: number; upto?: number; count?: number; truss?: boolean }): void {

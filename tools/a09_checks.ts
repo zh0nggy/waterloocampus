@@ -9,17 +9,9 @@ import { FootprintCollider, type Obstacle } from "../client/src/collision";
 import { PavementIndex, pathHalfWidth, pointInRing } from "../client/src/pavement";
 import type { Terrain } from "../client/src/terrain";
 import { Walkways } from "../client/src/walkways";
+import { assertAreaFaults, checkMappedRoutes, checkRowBays, say } from "./area_check_helpers";
 
-const say = (p: Vec2) => p.map(v => v.toFixed(1)).join(","), plan = (p: Vec2) => say(onPlan(toSite(...p)));
-/** Points every half metre along a line, with its direction and distance to the nearer end. */
-function* trace(points: Vec2[]): Generator<{ p: Vec2; u: Vec2; end: number }> {
-  const spans = points.slice(1).map((b, i) => Math.hypot(b[0] - points[i][0], b[1] - points[i][1])), total = spans.reduce((a, l) => a + l, 0);
-  let past = 0;
-  for (let i = 0; i < spans.length; past += spans[i++]) {
-    const [a, b] = [points[i], points[i + 1]], u: Vec2 = [(b[0] - a[0]) / spans[i], (b[1] - a[1]) / spans[i]];
-    for (let s = 0; s < spans[i]; s += 0.5) yield { p: [a[0] + u[0] * s, a[1] + u[1] * s], u, end: Math.min(past + s, total - past - s) };
-  }
-}
+const plan = (p: Vec2) => say(onPlan(toSite(...p)));
 
 /** Every A09 fault as [kind, text], with places as metres north and east on the plan. */
 export function seagramLotFaults(scene: THREE.Object3D, world: WorldData, terrain: Terrain, obstacles: Obstacle[]): { faults: [string, string][]; summary: string } {
@@ -70,25 +62,18 @@ export function seagramLotFaults(scene: THREE.Object3D, world: WorldData, terrai
   for (let s = 44; s < SEAGRAM_LONG - 14; s += 4) across(`Seagram at ${s} m`, side => seagramAt(s, side), [-6, -3, 0, 3, 6]);
 
   // Every path is level across, climbs steadily and is open. Lanes stay on the street.
-  let metres = 0;
-  for (const path of world.paths) {
-    if (path.bridge) continue;
-    const drive = ["arterial", "road", "service"].includes(path.kind), r = Math.min((path.width ?? (drive ? 5 : 2)) * 0.45, 3);
-    for (const { p, u, end } of trace(path.points)) {
-      const [e, n] = p;
-      if (!inA09(e, n) || end < (drive ? 5 : 1)) continue;
-      metres += 0.5;
-      const name = path.name ?? path.kind;
-      expect([0, 0.7, -0.7].some(s => { const q: Vec2 = [e - u[1] * s * r, n + u[0] * s * r]; return !collider.hit(...q, drive ? 0.75 : 0.3, h(q)); }), "blocked", `${name} at ${plan(p)}`);
-      if (drive && onPlan(toSite(...p))[0] > -117 && onPlan(toSite(...p))[1] > 18) expect(onStreet(...onPlan(toSite(...p))), "lane", `${name} off the street at ${plan(p)}`);
-      if (path.kind === "crossing" || end < 2.5) continue;
-      const lean = Math.abs(ground(e - u[1] * r, n + u[0] * r) - ground(e + u[1] * r, n - u[0] * r)) / (2 * r), climb = Math.abs(ground(e + u[0], n + u[1]) - ground(e - u[0], n - u[1])) / 2, bend = Math.abs(ground(e + u[0], n + u[1]) + ground(e - u[0], n - u[1]) - 2 * ground(e, n));
-      expect(lean < 0.08, "lean", `${name} ${(100 * lean).toFixed(1)}% at ${plan(p)}`);
-      // The walk from Two Row Path down into the lot west of Ring Road has only 8 m to drop a metre
-      expect(climb < (onPlan(toSite(...p))[0] < 76 && onPlan(toSite(...p))[1] < 24 ? 0.145 : 0.1), "climb", `${name} ${(100 * climb).toFixed(1)}% at ${plan(p)}`);
-      if (end > 4) expect(bend < 0.05, "bend", `${name} ${(100 * bend).toFixed(1)} cm at ${plan(p)}`);
-    }
-  }
+  const metres = checkMappedRoutes(world, inA09, ground, (e, n) => h([e, n]), collider, expect, {
+    defaultDriveWidth: 5, minDriveEnd: -1, minWalkEnd: -1, driveRadius: 0.75, walkRadius: 0.3, surfaceOffset: 0, countStep: 0.5,
+    skipPoint: (_path, _p, end, drive) => end < (drive ? 5 : 1),
+    extraCheck: (path, p, _u, _end, drive) => { if (drive && onPlan(toSite(...p))[0] > -117 && onPlan(toSite(...p))[1] > 18) expect(onStreet(...onPlan(toSite(...p))), "lane", `${path.name ?? path.kind} off the street at ${plan(p)}`); },
+    skipGrade: (_path, _p, end) => end < 2.5,
+    maxLean: () => 0.08,
+    // The walk from Two Row Path down into the lot west of Ring Road has only 8 m to drop a metre
+    maxClimb: (_path, p) => (onPlan(toSite(...p))[0] < 76 && onPlan(toSite(...p))[1] < 24 ? 0.145 : 0.1),
+    maxBend: (_path, _p, _d, end) => (end > 4 ? 0.05 : undefined),
+    pathName: path => path.name ?? path.kind,
+    formatPoint: plan,
+  });
   // Nothing solid stands in a lane, nor on Seagram Bend road/bike asphalt or sidewalks.
   for (const { footprint, maxY } of obstacles) {
     const c = [0, 1].map(k => footprint.reduce((s, p) => s + p[k], 0) / footprint.length) as Vec2;
@@ -104,7 +89,7 @@ export function seagramLotFaults(scene: THREE.Object3D, world: WorldData, terrai
   }
   // Most of the marked bays fit, and about a third of them hold a car.
   const bays = clearBays(A09_ROWS, pavement, world.buildings), planned = A09_ROWS.reduce((a, r) => a + r.bays, 0);
-  A09_ROWS.forEach((row, i) => { const drawn = bays.filter(b => b.row === i).length; expect(drawn >= row.bays * 0.7, "bays", `row ${i} at ${say(onPlan(row.first))} keeps ${drawn} of ${row.bays}`); });
+  checkRowBays(A09_ROWS, bays, 0.7, expect, { label: (row, i) => `row ${i} at ${say(onPlan(row.first))}` });
   for (const id of ["w30689463", "w232461252"]) { const own = bays.filter(b => pavement.parkingIdAt(...b.centre) === id), full = own.filter(b => b.car).length / own.length; expect(full > 0.22 && full < 0.4, "bays", `${id} is ${(100 * full).toFixed(0)}% full`); }
 
   // The residence stands once, is solid, and people walk in level from the paving.
@@ -138,9 +123,5 @@ export function seagramLotFaults(scene: THREE.Object3D, world: WorldData, terrai
 }
 
 export function checkSeagramLots(scene: THREE.Object3D, world: WorldData, terrain: Terrain, obstacles: Obstacle[]): void {
-  const { faults, summary } = seagramLotFaults(scene, world, terrain, obstacles), kinds = new Map<string, string[]>();
-  for (const [kind, text] of faults) kinds.set(kind, [...kinds.get(kind) ?? [], text]);
-  for (const [kind, list] of kinds) console.log(`A09 ${kind}: ${list.length}\n  ${list.filter((_, i) => i % Math.ceil(list.length / 14) === 0).join("\n  ")}`);
-  assert(!faults.length, `A09: ${faults.length} faults in ${summary}`);
-  console.log(`A09: ${summary}.`);
+  assertAreaFaults("A09", seagramLotFaults(scene, world, terrain, obstacles), { groupMax: 14 });
 }

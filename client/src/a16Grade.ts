@@ -8,62 +8,18 @@ import { GROUND } from "./a16Levels";
 import { A16_BUILDINGS } from "./a16Plans";
 import { a16Flights, A16_LOTS, COURTS, DIRT, ENTRIES, FALLS, GRADE_PLOTS, LAUREL, LEVELS, RING_BEND, RING_EAST, RING_NORTH, RING_WEST } from "./a16Site";
 import { pointInRing as inRing } from "./pavement";
+import { createLattice, lengthOf, smooth, type LatticeLevel as Level } from "./siteLattice";
 import type { Terrain } from "./terrain";
 
 // Finished ground between Columbia Street and Davis Centre (A16). Courts, lots
 // and lawns follow the measured shape. Streets and walks keep a steady grade
 // and stay level across, and the ground in front of a door is level with it.
 
-type Level = (x: number, z: number) => number;
 const inPlot: (x: number, z: number) => boolean = (x, z) => GRADE_PLOTS.some(ring => inRing(x, z, ring));
-const X0 = -180, X1 = 322, Z0 = -450, Z1 = -20, W = X1 - X0 + 1, D = Z1 - Z0 + 1;
-const smooth = (t: number) => { const k = Math.max(0, Math.min(1, t)); return k * k * (3 - 2 * k); };
-const cell = (x: number, z: number) => Math.max(0, Math.min(D - 1, Math.round(z - Z0))) * W + Math.max(0, Math.min(W - 1, Math.round(x - X0)));
-
-/** Distance to a line and metres along it, for every lattice point within reach. */
-function beside(line: Vec2[], reach: number, then: (k: number, d: number, s: number) => void): number {
-  const near = new Map<number, [number, number]>(); let past = 0;
-  for (let i = 1; i < line.length; i++) {
-    const [a, b] = [line[i - 1], line[i]], u = b[0] - a[0], v = b[1] - a[1], len = Math.hypot(u, v); if (!len) continue;
-    const x0 = Math.max(X0, Math.ceil(Math.min(a[0], b[0]) - reach)), x1 = Math.min(X1, Math.max(a[0], b[0]) + reach), z0 = Math.max(Z0, Math.ceil(Math.min(a[1], b[1]) - reach)), z1 = Math.min(Z1, Math.max(a[1], b[1]) + reach);
-    for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) {
-      const t = Math.max(0, Math.min(1, ((x - a[0]) * u + (z - a[1]) * v) / (len * len))), d = Math.hypot(a[0] + t * u - x, a[1] + t * v - z); if (d >= reach) continue;
-      const k = (z - Z0) * W + x - X0, old = near.get(k); if (!old || d < old[0]) near.set(k, [d, past + t * len]);
-    }
-    past += len;
-  }
-  for (const [k, [d, s]] of near) then(k, d, s);
-  return past;
-}
-const lengthOf = (line: Vec2[]) => line.slice(1).reduce((sum, [x, z], i) => sum + Math.hypot(x - line[i][0], z - line[i][1]), 0);
-
-const sampled = (h: Float32Array): Level => (x, z) => {
-  const u = Math.max(0, Math.min(W - 1.001, x - X0)), v = Math.max(0, Math.min(D - 1.001, z - Z0)), i = Math.floor(u), j = Math.floor(v), k = j * W + i, s = u - i, t = v - j;
-  return (h[k] * (1 - s) + h[k + 1] * s) * (1 - t) + (h[k + W] * (1 - s) + h[k + W + 1] * s) * t;
-};
-function blurred(from: Float32Array, r: number): Float32Array {
-  const pass = (src: Float32Array, step: number, count: number, next: number, lines: number) => {
-    const to = new Float32Array(src.length);
-    for (let l = 0; l < lines; l++) for (let c = 0; c < count; c++) { let sum = 0; for (let q = -r; q <= r; q++) sum += src[l * next + Math.max(0, Math.min(count - 1, c + q)) * step]; to[l * next + c * step] = sum / (2 * r + 1); }
-    return to;
-  };
-  return pass(pass(from, 1, W, W, D), W, D, 1, W);
-}
-/** A line made level across, with a steady grade. It eases into the ground beside it and at both ends. */
-function steady(h: Float32Array, line: Vec2[], core: number, wide: number, window: number, ends = 6, first = ends): void {
-  const at = sampled(h), raw: number[] = [], total = lengthOf(line); let past = 0;
-  for (let i = 1; i < line.length; i++) {
-    const [a, b] = [line[i - 1], line[i]], len = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    for (let s = raw.length; s <= past + len; s++) { const t = (s - past) / len; raw.push(at(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t)); }
-    past += len;
-  }
-  if (raw.length < 3) return;
-  let even = raw; for (let pass = 0; pass < 2; pass++) even = even.map((_, i) => { const r = Math.min(window, i, raw.length - 1 - i); let sum = 0; for (let q = i - r; q <= i + r; q++) sum += even[q]; return sum / (2 * r + 1); });
-  beside(line, wide, (k, d, s) => {
-    const q = Math.min(even.length - 1.001, s), i = Math.floor(q), y = even[i] + (even[i + 1] - even[i]) * (q - i), end = ends ? smooth(s / first) * smooth((total - s) / ends) : 1;
-    h[k] += (y - h[k]) * smooth((wide - d) / (wide - core)) * end;
-  });
-}
+const X0 = -180, X1 = 322, Z0 = -450, Z1 = -20;
+const { W, D, cell, beside, blurred, sampled, distanceShare, steady: steadyLine } = createLattice(X0, X1, Z0, Z1);
+const steady = (h: Float32Array, line: Vec2[], core: number, wide: number, window: number, ends = 6, first = ends) =>
+  steadyLine(h, line, core, wide, window, { ends, first });
 
 /** The curved surface of second order that lies closest to the ground inside an outline. Lots are built this way: even, and drained to one side. */
 function sheet(h: Float32Array, ring: Vec2[], use: (k: number) => boolean): Level {
@@ -78,17 +34,10 @@ function sheet(h: Float32Array, ring: Vec2[], use: (k: number) => boolean): Leve
 export function a16Grades(terrain: Terrain, world: WorldData, others: GradeZone[]): GradeZone[] {
   if (terrain.isFlat) return others;
   const lift = terrain.parkingLift, before = (x: number, z: number, ground: number) => others.find(q => inRing(x, z, q.ring))?.level(x, z, ground) ?? ground;
-  const old = new Float32Array(W * D), h = new Float32Array(W * D), share = new Float32Array(W * D);
+  const old = new Float32Array(W * D), h = new Float32Array(W * D);
   for (let z = Z0; z <= Z1; z++) for (let x = X0; x <= X1; x++) old[(z - Z0) * W + x - X0] = before(x, z, terrain.heightAt(...site(x, z)));
 
-  // How far each point lies inside the area
-  const far = 40;
-  for (let z = Z0; z <= Z1; z++) for (let x = X0; x <= X1; x++) share[(z - Z0) * W + x - X0] = x > X0 && x < X1 && z > Z0 && z < Z1 && inPlot(x, z) ? far : 0;
-  for (const way of [1, -1]) for (let i = 0; i < share.length; i++) {
-    const k = way > 0 ? i : share.length - 1 - i; if (!share[k]) continue;
-    share[k] = Math.min(share[k], (share[k - way] ?? 0) + 1, (share[k - way * W] ?? 0) + 1, (share[k - way * (W + 1)] ?? 0) + 1.414, (share[k - way * (W - 1)] ?? 0) + 1.414);
-  }
-  for (let k = 0; k < share.length; k++) share[k] = smooth(share[k] / 9);
+  const share = distanceShare(inPlot);
   // Columbia Street and the buildings and lots of the neighbours keep their ground
   const keep = (line: Vec2[], half: number, over: number, ring?: Vec2[]) => {
     beside(line, half + over, (k, d) => { share[k] = Math.min(share[k], smooth((d - half) / over)); });
@@ -106,7 +55,7 @@ export function a16Grades(terrain: Terrain, world: WorldData, others: GradeZone[
     const u = Math.max(0, Math.min(rows[0].length - 1.001, (x - gx) / step)), v = Math.max(0, Math.min(rows.length - 1.001, (z - gz) / step)), i = Math.floor(u), j = Math.floor(v), s = u - i, t = v - j;
     aim[(z - Z0) * W + x - X0] = (rows[j][i] * (1 - s) + rows[j][i + 1] * s) * (1 - t) + (rows[j + 1][i] * (1 - s) + rows[j + 1][i + 1] * s) * t - lift;
   }
-  aim = blurred(blurred(aim, 2), 2) as Float32Array<ArrayBuffer>;
+  aim = blurred(blurred(aim, 2), 2);
   for (let k = 0; k < h.length; k++) h[k] = old[k] + (aim[k] - old[k]) * share[k];
 
   // Streets first, then the walks between them

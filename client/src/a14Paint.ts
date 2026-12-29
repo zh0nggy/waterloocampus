@@ -1,12 +1,12 @@
 import type { Vec2 } from "@wc/shared";
-import { site } from "./a05Site";
+import { PAINT_RAINBOW, PAINT_WARNING, PAINT_WHITE, PAINT_YELLOW, paintSheet, paintSheets, type PaintLayer } from "./paintSheet";
 
 // Paint on the campus paving of the Engineering quad (A14), in plot metres.
 
-const YELLOW = 0xe0b43c, WHITE = 0xe9e6de, EDGE = 0xc9a65f, WARNING = 0xdfa43a, DRAIN = 0x2b2d30, LAWN = 0x8fae62;
+const EDGE = 0xc9a65f, DRAIN = 0x2b2d30, LAWN = 0x8fae62;
 /** A green square and a rainbow walk in the quad south of the library. The rainbow runs from its chevron to its foot. */
 const PAD: Vec2[] = [[54.7, 238.3], [65.7, 238.3], [65.7, 248.7], [54.7, 248.7]], RAINBOW: [Vec2, Vec2] = [[81.05, 237.6], [75.5, 255.3]];
-const STRIPES = [0xc8372f, 0xe08a2e, 0xe8cf3e, 0x3f9a4c, 0x2f5fae, 0x6d3f94], CHEVRON = [0xe6c23c, 0xf0ece4, 0xe7a9bd, 0x86c5de, 0x7a5334, 0x2b2a2c];
+const CHEVRON = [0xe6c23c, 0xf0ece4, 0xe7a9bd, 0x86c5de, 0x7a5334, 0x2b2a2c];
 /** Yellow lines and rings painted on the library plaza: each run ends in a ring. */
 const PLAZA_LINES: Vec2[][] = [
   ...[0, 1.1, 2.2].map((d): Vec2[] => [[32.2, 246 + d], [34.5, 243.4 + d], [39.5, 243.4 + d], [42.3, 241 + d]]),
@@ -38,18 +38,8 @@ const STOPS: [Vec2, Vec2][] = [[[200.1, -9.4], [203.1, -9.4]], [[294.4, -25.8], 
 const DRIVE_LINE: Vec2[] = [[215, -21.7], [261, -21.9], [294, -21.7]];
 
 /** The painted shapes by colour, as quads in east and north, with their height over the paving where it is not the usual one. */
-export function a14Paint(): { quads: Vec2[][]; color: number; lift?: number }[] {
-  const sheet = (color: number) => {
-    const quads: Vec2[][] = [], quad = (...p: Vec2[]) => {
-      const [a, b, c, d] = p.map(q => site(...q)), up = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]) > 0;
-      quads.push(up ? [a, b, c, d] : [d, c, b, a]);
-    };
-    /** A bar round a middle, long along `u`. */
-    const bar = ([x, z]: Vec2, [u, v]: Vec2, long: number, wide: number) => { const l = Math.hypot(u, v), a = u / l * long / 2, c = v / l * long / 2, p = -v / l * wide / 2, q = u / l * wide / 2; quad([x - a - p, z - c - q], [x + a - p, z + c - q], [x + a + p, z + c + q], [x - a + p, z - c + q]); };
-    const line = (p: Vec2, q: Vec2, wide: number) => bar([(p[0] + q[0]) / 2, (p[1] + q[1]) / 2], [q[0] - p[0], q[1] - p[1]], Math.hypot(q[0] - p[0], q[1] - p[1]) + wide * 0.4, wide);
-    return { quads, color, quad, bar, line };
-  };
-  const yellow = sheet(YELLOW), white = sheet(WHITE), edge = sheet(EDGE), warning = sheet(WARNING), drain = sheet(DRAIN), quad = yellow.quad;
+export function a14Paint(): PaintLayer[] {
+  const yellow = paintSheet(PAINT_YELLOW), white = paintSheet(PAINT_WHITE), edge = paintSheet(EDGE), warning = paintSheet(PAINT_WARNING), drain = paintSheet(DRAIN), quad = yellow.quad;
   const hoop = ([x, z]: Vec2) => {
     const at = (i: number, r: number): Vec2 => [x + r * Math.cos(i * Math.PI / 6), z + r * Math.sin(i * Math.PI / 6)];
     for (let i = 0; i < 12; i++) quad(at(i, 0.14), at(i, 0.28), at(i + 1, 0.28), at(i + 1, 0.14));
@@ -63,25 +53,25 @@ export function a14Paint(): { quads: Vec2[][]; color: number; lift?: number }[] 
     hoop(run[0]); hoop(run[run.length - 1]);
   }
   PLAZA_RINGS.forEach(hoop);
-  LANE_EDGE.slice(1).forEach((q, i) => edge.line(LANE_EDGE[i], q, 0.28));
-  for (const [p, q] of KEEP_CLEAR) yellow.line(p, q, 0.09);
-  for (const [p, q] of STOPS) white.line(p, q, 0.3);
-  DRIVE_LINE.slice(1).forEach((q, i) => yellow.line(DRIVE_LINE[i], q, 0.1));
+  LANE_EDGE.slice(1).forEach((q, i) => edge.capLine(LANE_EDGE[i], q, 0.28));
+  for (const [p, q] of KEEP_CLEAR) yellow.capLine(p, q, 0.09);
+  for (const [p, q] of STOPS) white.capLine(p, q, 0.3);
+  DRIVE_LINE.slice(1).forEach((q, i) => yellow.capLine(DRIVE_LINE[i], q, 0.1));
   for (const [p, q, [u, v]] of TEETH) for (let i = 0; i < 4; i++) { const x = p[0] + (q[0] - p[0]) * i / 3, z = p[1] + (q[1] - p[1]) * i / 3; white.quad([x - v * 0.27 - u * 0.4, z + u * 0.27 - v * 0.4], [x + v * 0.27 - u * 0.4, z - u * 0.27 - v * 0.4], [x + v * 0.02 + u * 0.4, z - u * 0.02 + v * 0.4], [x - v * 0.02 + u * 0.4, z + u * 0.02 + v * 0.4]); }
   { const [[x0, z0], [x1, z1], count] = LAYBY_CROSSING; for (let i = 0; i < count; i++) { const t = i / (count - 1); white.bar([x0 + (x1 - x0) * t, z0 + (z1 - z0) * t], [0.965, -0.262], 2.4, 0.42); } }
   for (const [at, along, long, wide] of PLATES) warning.bar(at, along, long, wide);
   for (const at of DRAINS) drain.bar(at, [1, 0], 0.6, 0.28);
-  const pad = sheet(LAWN), rainbow: ReturnType<typeof sheet>[] = [];
+  const pad = paintSheet(LAWN), rainbow: ReturnType<typeof paintSheet>[] = [];
   for (let i = 0; i < 4; i++) { const [a, b, c, d] = PAD, at = (p: Vec2, q: Vec2, t: number): Vec2 => [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]; pad.quad(at(a, d, i / 4), at(b, c, i / 4), at(b, c, (i + 1) / 4), at(a, d, (i + 1) / 4)); }
   {
     // The chevron points down the walk, so every stripe starts at its slanted edge
     const [[x0, z0], [x1, z1]] = RAINBOW, len = Math.hypot(x1 - x0, z1 - z0), u: Vec2 = [(x1 - x0) / len, (z1 - z0) / len], half = 1, at = (s: number, w: number): Vec2 => [x0 + u[0] * s + u[1] * w, z0 + u[1] * s - u[0] * w];
     const tip = (w: number, s: number) => s + (1 - Math.abs(w) / half) * 1.1;
-    CHEVRON.forEach((color, i) => { const s = sheet(color), [from, to] = [i ? 0.35 + i * 0.22 : 0, 0.35 + (i + 1) * 0.22]; for (const [a, b] of [[-half, 0], [0, half]]) s.quad(at(i ? tip(a, from) : 0, a), at(tip(a, to), a), at(tip(b, to), b), at(i ? tip(b, from) : 0, b)); rainbow.push(s); });
-    STRIPES.forEach((color, i) => {
-      const s = sheet(color), a = half - i * half / 3, b = a - half / 3, n = 6, start = (w: number) => tip(w, 0.35 + CHEVRON.length * 0.22), on = (w: number, t: number) => start(w) + (len - start(w)) * t;
+    CHEVRON.forEach((color, i) => { const s = paintSheet(color), [from, to] = [i ? 0.35 + i * 0.22 : 0, 0.35 + (i + 1) * 0.22]; for (const [a, b] of [[-half, 0], [0, half]]) s.quad(at(i ? tip(a, from) : 0, a), at(tip(a, to), a), at(tip(b, to), b), at(i ? tip(b, from) : 0, b)); rainbow.push(s); });
+    PAINT_RAINBOW.forEach((color, i) => {
+      const s = paintSheet(color), a = half - i * half / 3, b = a - half / 3, n = 6, start = (w: number) => tip(w, 0.35 + CHEVRON.length * 0.22), on = (w: number, t: number) => start(w) + (len - start(w)) * t;
       for (let k = 0; k < n; k++) s.quad(at(on(a, k / n), a), at(on(a, (k + 1) / n), a), at(on(b, (k + 1) / n), b), at(on(b, k / n), b)); rainbow.push(s);
     });
   }
-  return [...[yellow, white, edge, warning, drain, ...rainbow].map(({ quads, color }) => ({ quads, color })), { quads: pad.quads, color: pad.color, lift: 0.006 }];
+  return [...paintSheets(yellow, white, edge, warning, drain, ...rainbow), { quads: pad.quads, color: pad.color, lift: 0.006 }];
 }

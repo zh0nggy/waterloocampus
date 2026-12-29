@@ -1,5 +1,7 @@
 import * as THREE from "three";
-import type { Vec2, WaterBody, Waterway, WorldData } from "@wc/shared";
+import type { Vec2, WaterBody, WorldData } from "@wc/shared";
+import { computeMiterVectors, distToRing, lerp2, pointInRing } from "./geom2d";
+import { GrowableMeshBuilder } from "./meshBuilder";
 import { MASK_ANY_ROAD, MASK_WALKWAY, type PavementIndex } from "./pavement";
 import type { Terrain, WaterTerrainInfo } from "./terrain";
 
@@ -9,105 +11,6 @@ const CREEK_CENTER = new THREE.Color(0x3487b0);
 const CREEK_EDGE = new THREE.Color(0x58a6c7);
 
 const WATER_UV_SCALE = 16.0; // metres per normal-map tile
-
-/** Growable non-indexed BufferGeometry accumulator with positions, normals, UVs, and vertex colors. */
-class WaterMeshBuilder {
-  private cap: number;
-  private count = 0;
-  private pos: Float32Array;
-  private norm: Float32Array;
-  private uv: Float32Array;
-  private col: Float32Array;
-
-  constructor(initialVerts = 8192) {
-    this.cap = initialVerts;
-    this.pos = new Float32Array(initialVerts * 3);
-    this.norm = new Float32Array(initialVerts * 3);
-    this.uv = new Float32Array(initialVerts * 2);
-    this.col = new Float32Array(initialVerts * 3);
-  }
-
-  private ensure(extra: number): void {
-    const needed = this.count + extra;
-    if (needed <= this.cap) return;
-    let next = this.cap;
-    while (next < needed) next *= 2;
-    const grow = (src: Float32Array, stride: number) => {
-      const dst = new Float32Array(next * stride);
-      dst.set(src.subarray(0, this.count * stride));
-      return dst;
-    };
-    this.pos = grow(this.pos, 3);
-    this.norm = grow(this.norm, 3);
-    this.uv = grow(this.uv, 2);
-    this.col = grow(this.col, 3);
-    this.cap = next;
-  }
-
-  pushTri(
-    ax: number, ay: number, az: number, ca: THREE.Color,
-    bx: number, by: number, bz: number, cb: THREE.Color,
-    cx: number, cy: number, cz: number, cc: THREE.Color,
-  ): void {
-    const abx = bx - ax, aby = by - ay, abz = bz - az;
-    const acx = cx - ax, acy = cy - ay, acz = cz - az;
-    let nx = aby * acz - abz * acy;
-    let ny = abz * acx - abx * acz;
-    let nz = abx * acy - aby * acx;
-    const lenSq = nx * nx + ny * ny + nz * nz;
-    if (lenSq < 1e-12) return;
-    const inv = 1 / Math.sqrt(lenSq);
-    nx *= inv; ny *= inv; nz *= inv;
-    // Ensure upward-facing normal (+Y)
-    if (ny < 0) {
-      nx = -nx; ny = -ny; nz = -nz;
-      this.pushTriRaw(ax, ay, az, ca, cx, cy, cz, cc, bx, by, bz, cb, nx, ny, nz);
-      return;
-    }
-    this.pushTriRaw(ax, ay, az, ca, bx, by, bz, cb, cx, cy, cz, cc, nx, ny, nz);
-  }
-
-  private pushTriRaw(
-    ax: number, ay: number, az: number, ca: THREE.Color,
-    bx: number, by: number, bz: number, cb: THREE.Color,
-    cx: number, cy: number, cz: number, cc: THREE.Color,
-    nx: number, ny: number, nz: number,
-  ): void {
-    this.ensure(3);
-    let i3 = this.count * 3;
-    let i2 = this.count * 2;
-    const pos = this.pos, norm = this.norm, uv = this.uv, col = this.col;
-
-    pos[i3] = ax; pos[i3 + 1] = ay; pos[i3 + 2] = az;
-    norm[i3] = nx; norm[i3 + 1] = ny; norm[i3 + 2] = nz;
-    col[i3] = ca.r; col[i3 + 1] = ca.g; col[i3 + 2] = ca.b;
-    uv[i2] = ax / WATER_UV_SCALE; uv[i2 + 1] = -az / WATER_UV_SCALE;
-
-    i3 += 3; i2 += 2;
-    pos[i3] = bx; pos[i3 + 1] = by; pos[i3 + 2] = bz;
-    norm[i3] = nx; norm[i3 + 1] = ny; norm[i3 + 2] = nz;
-    col[i3] = cb.r; col[i3 + 1] = cb.g; col[i3 + 2] = cb.b;
-    uv[i2] = bx / WATER_UV_SCALE; uv[i2 + 1] = -bz / WATER_UV_SCALE;
-
-    i3 += 3; i2 += 2;
-    pos[i3] = cx; pos[i3 + 1] = cy; pos[i3 + 2] = cz;
-    norm[i3] = nx; norm[i3 + 1] = ny; norm[i3 + 2] = nz;
-    col[i3] = cc.r; col[i3 + 1] = cc.g; col[i3 + 2] = cc.b;
-    uv[i2] = cx / WATER_UV_SCALE; uv[i2 + 1] = -cz / WATER_UV_SCALE;
-
-    this.count += 3;
-  }
-
-  toGeometry(): THREE.BufferGeometry | null {
-    if (this.count === 0) return null;
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute("position", new THREE.BufferAttribute(this.pos.subarray(0, this.count * 3), 3));
-    geo.setAttribute("normal", new THREE.BufferAttribute(this.norm.subarray(0, this.count * 3), 3));
-    geo.setAttribute("uv", new THREE.BufferAttribute(this.uv.subarray(0, this.count * 2), 2));
-    geo.setAttribute("color", new THREE.BufferAttribute(this.col.subarray(0, this.count * 3), 3));
-    return geo;
-  }
-}
 
 /** Generate a seamless tileable subtle water-ripple normal map on an offscreen canvas. */
 function createWaterNormalTexture(maxAnisotropy: number): THREE.DataTexture {
@@ -162,62 +65,6 @@ function createWaterNormalTexture(maxAnisotropy: number): THREE.DataTexture {
   return tex;
 }
 
-function pointInRing(x: number, y: number, ring: Vec2[]): boolean {
-  let inside = false;
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    const [xi, yi] = ring[i], [xj, yj] = ring[j];
-    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
-  }
-  return inside;
-}
-
-function distToRing(x: number, y: number, ring: Vec2[]): number {
-  let best2 = Infinity;
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    const ax = ring[j][0], ay = ring[j][1];
-    const dx = ring[i][0] - ax, dy = ring[i][1] - ay;
-    const l2 = dx * dx + dy * dy;
-    let t = l2 > 0 ? ((x - ax) * dx + (y - ay) * dy) / l2 : 0;
-    if (t < 0) t = 0; else if (t > 1) t = 1;
-    const ex = x - (ax + t * dx), ey = y - (ay + t * dy);
-    const d2 = ex * ex + ey * ey;
-    if (d2 < best2) best2 = d2;
-  }
-  return Math.sqrt(best2);
-}
-
-function lerp2(a: Vec2, b: Vec2, t: number): Vec2 {
-  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-}
-
-function computeMiterVectors(pts: Vec2[]): Vec2[] {
-  const n = pts.length;
-  const segN: Vec2[] = [];
-  for (let i = 0; i < n - 1; i++) {
-    const dx = pts[i + 1][0] - pts[i][0], dn = pts[i + 1][1] - pts[i][1];
-    const l = Math.hypot(dx, dn) || 1;
-    segN.push([-dn / l, dx / l]);
-  }
-  const miters: Vec2[] = new Array(n);
-  for (let i = 0; i < n; i++) {
-    if (i === 0) miters[i] = segN[0];
-    else if (i === n - 1) miters[i] = segN[n - 2];
-    else {
-      const a = segN[i - 1], b = segN[i];
-      let mx = a[0] + b[0], mn = a[1] + b[1];
-      const ml = Math.hypot(mx, mn);
-      if (ml < 1e-4) miters[i] = a;
-      else {
-        mx /= ml; mn /= ml;
-        const dot = Math.max(0.45, mx * a[0] + mn * a[1]);
-        const scale = Math.min(1.5, 1 / dot);
-        miters[i] = [mx * scale, mn * scale];
-      }
-    }
-  }
-  return miters;
-}
-
 /** Smooth shore-to-deep color for a point inside a lake polygon. */
 function lakeColorAt(x: number, y: number, wb: WaterBody, out: THREE.Color): THREE.Color {
   let d = distToRing(x, y, wb.footprint);
@@ -232,7 +79,7 @@ function lakeColorAt(x: number, y: number, wb: WaterBody, out: THREE.Color): THR
 
 /** Add a flat level lake triangle with subdivision for smooth shallow-to-deep shore shading. */
 function pushFlatLakeTri(
-  builder: WaterMeshBuilder,
+  builder: GrowableMeshBuilder,
   a: Vec2, b: Vec2, c: Vec2,
   waterY: number,
   wb: WaterBody,
@@ -261,12 +108,12 @@ function pushFlatLakeTri(
   const ca = lakeColorAt(a[0], a[1], wb, new THREE.Color());
   const cb = lakeColorAt(b[0], b[1], wb, new THREE.Color());
   const cc = lakeColorAt(c[0], c[1], wb, new THREE.Color());
-  builder.pushTri(a[0], waterY, -a[1], ca, b[0], waterY, -b[1], cb, c[0], waterY, -c[1], cc);
+  builder.pushUpTri(a[0], waterY, -a[1], ca, b[0], waterY, -b[1], cb, c[0], waterY, -c[1], cc, WATER_UV_SCALE);
 }
 
 /** Add a draped water triangle (for border-straddling lakes like Columbia Lake / Silver Lake) with zero terrain poke-through. */
 function pushDrapedLakeTri(
-  builder: WaterMeshBuilder,
+  builder: GrowableMeshBuilder,
   a: Vec2, b: Vec2, c: Vec2,
   terrain: Terrain,
   wb: WaterBody,
@@ -307,13 +154,13 @@ function pushDrapedLakeTri(
     const ym = Math.max(terrain.heightAt(mx, my) + lift + 0.03, (ya + yb + yc) / 3);
     if (ym > (ya + yb + yc) / 3 + 0.015) {
       const cm = lakeColorAt(mx, my, wb, new THREE.Color());
-      builder.pushTri(a[0], ya, -a[1], ca, b[0], yb, -b[1], cb, mx, ym, -my, cm);
-      builder.pushTri(b[0], yb, -b[1], cb, c[0], yc, -c[1], cc, mx, ym, -my, cm);
-      builder.pushTri(c[0], yc, -c[1], cc, a[0], ya, -a[1], ca, mx, ym, -my, cm);
+      builder.pushUpTri(a[0], ya, -a[1], ca, b[0], yb, -b[1], cb, mx, ym, -my, cm, WATER_UV_SCALE);
+      builder.pushUpTri(b[0], yb, -b[1], cb, c[0], yc, -c[1], cc, mx, ym, -my, cm, WATER_UV_SCALE);
+      builder.pushUpTri(c[0], yc, -c[1], cc, a[0], ya, -a[1], ca, mx, ym, -my, cm, WATER_UV_SCALE);
       return;
     }
   }
-  builder.pushTri(a[0], ya, -a[1], ca, b[0], yb, -b[1], cb, c[0], yc, -c[1], cc);
+  builder.pushUpTri(a[0], ya, -a[1], ca, b[0], yb, -b[1], cb, c[0], yc, -c[1], cc, WATER_UV_SCALE);
 }
 
 /** Build 3D water meshes for all campus lakes, ponds, and open creeks/streams. */
@@ -331,7 +178,7 @@ export function buildWater(
   const waterways = world.waterways ?? [];
   if (waterBodies.length === 0 && waterways.length === 0) return group;
 
-  const builder = new WaterMeshBuilder(16384);
+  const builder = new GrowableMeshBuilder(16384);
 
   // 1. Lakes and ponds (level basins inside campus DTM; smoothly draped over outer border feather).
   for (const wb of waterBodies) {
@@ -399,7 +246,7 @@ export function buildWater(
     if (pts.length < 2) continue;
 
     const hw = ww.kind === "river" ? 4.0 : 2.05;
-    const miters = computeMiterVectors(pts);
+    const miters = computeMiterVectors(pts, 0.45, 1.5);
 
     for (let i = 0; i < pts.length - 1; i++) {
       const p0 = pts[i], p1 = pts[i + 1];
@@ -436,11 +283,11 @@ export function buildWater(
         const y1 = creekYAt(bm[0], bm[1]);
 
         // Two lateral strips (left -> center -> right) for gentle shallow-bank-to-deep-center gradient
-        builder.pushTri(al[0], y0, -al[1], CREEK_EDGE, am[0], y0, -am[1], CREEK_CENTER, bm[0], y1, -bm[1], CREEK_CENTER);
-        builder.pushTri(al[0], y0, -al[1], CREEK_EDGE, bm[0], y1, -bm[1], CREEK_CENTER, bl[0], y1, -bl[1], CREEK_EDGE);
+        builder.pushUpTri(al[0], y0, -al[1], CREEK_EDGE, am[0], y0, -am[1], CREEK_CENTER, bm[0], y1, -bm[1], CREEK_CENTER, WATER_UV_SCALE);
+        builder.pushUpTri(al[0], y0, -al[1], CREEK_EDGE, bm[0], y1, -bm[1], CREEK_CENTER, bl[0], y1, -bl[1], CREEK_EDGE, WATER_UV_SCALE);
 
-        builder.pushTri(am[0], y0, -am[1], CREEK_CENTER, ar[0], y0, -ar[1], CREEK_EDGE, br[0], y1, -br[1], CREEK_EDGE);
-        builder.pushTri(am[0], y0, -am[1], CREEK_CENTER, br[0], y1, -br[1], CREEK_EDGE, bm[0], y1, -bm[1], CREEK_CENTER);
+        builder.pushUpTri(am[0], y0, -am[1], CREEK_CENTER, ar[0], y0, -ar[1], CREEK_EDGE, br[0], y1, -br[1], CREEK_EDGE, WATER_UV_SCALE);
+        builder.pushUpTri(am[0], y0, -am[1], CREEK_CENTER, br[0], y1, -br[1], CREEK_EDGE, bm[0], y1, -bm[1], CREEK_CENTER, WATER_UV_SCALE);
       }
     }
   }

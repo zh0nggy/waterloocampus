@@ -126,7 +126,7 @@ function buildECH(b: Building, buckets: EastBuckets, terrain: Terrain): void {
   }
 }
 
-export interface EastCampusResult {
+interface EastCampusResult {
   group: THREE.Group;
   handledIds: Set<string>;
   handledParkingIds: Set<string>;

@@ -3,6 +3,7 @@ import type { Vec2 } from "@wc/shared";
 import { plotPoint } from "../a04Site";
 import { color, type Side } from "./a05Shell";
 import { CONCRETE, DARK, GLASS, type Glazing, Mass, type Rect, sign, STEEL, type Wall, WHITE } from "./a04Walls";
+import { face, floors as storeys, span, spread as even, stack as rows } from "./a07Kit";
 
 // Apartment blocks, shops and the school between Lester and the Northdale
 // campus. Each function goes round the walls of one building, in metres from
@@ -10,16 +11,6 @@ import { CONCRETE, DARK, GLASS, type Glazing, Mass, type Rect, sign, STEEL, type
 
 const BRICK = color(0x8f4a3b), INK = color(0x24282c), COAL = color(0x3a3c40), SMOKE = color(0x4a5257), TEAL = color(0x587278), RAIL = color(0x7f8a90), SILVER = color(0xb9bec0), CREAM = color(0xd9d5cb), STUCCO = color(0x8f9494), STONE = color(0xb9b5aa), SLATE = color(0x474a4f), WOOD = color(0xc08a52), ROOF = color(0x8b8a85);
 const SIDES: Side[] = ["N", "E", "S", "W"];
-
-const face = (m: Mass, side: Side, [l, t, r, b]: Rect): Wall => side === "W" ? m.wall("W", l, t) : side === "E" ? m.wall("E", r, b) : side === "N" ? m.wall("N", t, r) : m.wall("S", b, l);
-const span = (side: Side, [l, t, r, b]: Rect): number => side === "W" || side === "E" ? b - t : r - l;
-const storeys = (first: number, step: number, count: number): number[] => Array.from({ length: count }, (_, i) => first + step * i);
-/** Windows of one size at several positions on several floors. */
-function rows(w: Wall, starts: number[], width: number, ys: number[], h: number, options?: Glazing): void {
-  for (const y of ys) w.repeat(starts, width, y, y + h, options);
-}
-/** Left ends of openings spread evenly between two points. */
-const even = (from: number, to: number, count: number, width: number): number[] => Array.from({ length: count }, (_, i) => from + (to - from) * (i + 0.5) / count - width / 2);
 
 /** Glass from floor to floor, with posts and a band at each floor. */
 function curtain(w: Wall, t0: number, t1: number, y0: number, y1: number, step: number, panes: number, { glass = TEAL, frame = SILVER, band = 0.12, out = 0 }: { glass?: THREE.Color; frame?: THREE.Color; band?: number; out?: number } = {}): void {
@@ -404,7 +395,8 @@ export function northdale(m: Mass): void {
     }
     return w;
   };
-  const s = wall("S", 38.5, -22.6, 35.6, [[0, 1.4]]), w = wall("W", 3.6, -39.5, 42.9, [[18, 24]]), e = wall("E", 22.2, 28.5, 68, [[0, 2], [28, 34]]);
+  wall("S", 38.5, -22.6, 35.6, [[0, 1.4]]);
+  const w = wall("W", 3.6, -39.5, 42.9, [[18, 24]]), e = wall("E", 22.2, 28.5, 68, [[0, 2], [28, 34]]);
   wall("N", -39.5, 22.2, 18.6, [[6, 12]]); wall("W", -12, 3.4, 17.6, [[6, 9]]); wall("W", -22.6, 21, 17.5, [[5, 12]]); wall("N", 3.4, 3.6, 15.6); wall("N", 21, -12, 10.6);
   for (const [f, t] of [[w, 21], [e, 31], [m.wall("N", -39.5, 22.2), 9]] as [Wall, number][]) entrance(f, t, 2, STEEL);
   m.wall("W", -22.6, 21).shutter(7, 10, Math.max(-0.8, m.wall("W", -22.6, 21).base(8.5)), 2.5, STEEL, 5);

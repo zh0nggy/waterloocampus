@@ -1,13 +1,11 @@
 import * as THREE from "three";
-import type { ParkingLot, Vec2, WorldData } from "@wc/shared";
+import type { ParkingLot, WorldData } from "@wc/shared";
 import { site, toSite } from "../a05Site";
-import { clearBays, drawBays } from "../a02Lots";
 import { A16_BUILDINGS, DATUM } from "../a16Plans";
 import { A16_LOT_IDS, A16_ROWS, inA16, onCourt } from "../a16Site";
 import type { Obstacle } from "../collision";
-import { MASK_ALL_PATHS, pointInRing, type PavementIndex } from "../pavement";
+import type { PavementIndex } from "../pavement";
 import type { Terrain } from "../terrain";
-import { color } from "./a05Shell";
 import { liftWalls } from "./a07Kit";
 import { buildMaths4 } from "./a16Building";
 import { buildDavis } from "./a16Davis";
@@ -16,10 +14,10 @@ import { buildExpansion, buildHallman, buildMatthews } from "./a16Health";
 import { North } from "./a16Kit";
 import { buildERC, buildM3 } from "./a16Maths";
 import { buildCentral, buildCommissary, buildGeneral } from "./a16Services";
-import { addCar, addDrapedStripe, addTree, buildDistrictGrass, buildEastParkingLots, buildSurveyedTrees, finalizeEastBuckets, makeEastBuckets, type SurveyedTree, type TreeKind } from "./eastShared";
-import { RING_ROAD_CORE_SAT_TREES } from "./ringRoadCoreTrees";
+import { addCoreTrees, drawMarkedBays } from "./aCoreShared";
+import { buildDistrictGrass, buildEastParkingLots, finalizeEastBuckets, makeEastBuckets, type TreeKind } from "./eastShared";
 
-export interface A16Result { group: THREE.Group; handledIds: Set<string>; handledParkingIds: Set<string>; obstacles: Obstacle[] }
+interface A16Result { group: THREE.Group; handledIds: Set<string>; handledParkingIds: Set<string>; obstacles: Obstacle[] }
 
 /** Trees with a place of their own, in plot metres: [x, z, kind, height]. */
 const PLANTED: [number, number, TreeKind, number][] = [
@@ -46,18 +44,13 @@ export function buildA16Landmarks(world: WorldData, parking: ParkingLot[], pavem
   }
   liftWalls(b);
   buildEastParkingLots(lots, b, pavement, terrain, near, 1600611, [], A16_LOT_IDS);
-  const cars = [0xd8dce0, 0x3a424c, 0x9c2e2e, 0x6b747e, 0xf0efe9, 0x2c4b6e, 0x22252b, 0xb8b2a6].map(color), white = color(0xeeeadd), blue = color(0x2f66b0);
-  drawBays(clearBays(A16_ROWS, pavement, world.buildings), (p, q, half, accessible) =>
-    addDrapedStripe(b.paint, ...p, ...q, half, terrain, terrain.parkingLift + (accessible ? 0.012 : 0.014), accessible ? blue : white, 3),
-    ([e, n], heading, seed) => addCar(b.car, e, n, terrain.heightAt(e, n) + terrain.parkingLift + 0.005, heading, cars[(seed * 3) % 8]));
+  drawMarkedBays(A16_ROWS, world, b, pavement, terrain);
 
-  const paved = (e: number, n: number, reach: number) => { const [x, z] = toSite(e, n); return pavement.inPathMask(e, n, MASK_ALL_PATHS, reach) || onCourt(x, z) || [[reach, 0], [-reach, 0], [0, reach], [0, -reach]].some(([u, v]) => onCourt(x + u, z + v)); };
-  const planted = PLANTED.map(([x, z, kind, h]) => [...site(x, z), kind, h] as [number, number, TreeKind, number]), kinds = ["pine", "spruce", "columnar", "broad", "young"] as const;
-  const wild: SurveyedTree[] = RING_ROAD_CORE_SAT_TREES.filter(([e, n]) => inA16(e, n) && !BARE.some(([x, z]) => { const [u, v] = toSite(e, n); return Math.hypot(u - x, v - z) < 6; }) && !paved(e, n, 1.6) && !planted.some(t => Math.hypot(t[0] - e, t[1] - n) < 6)).map(([e, n, k, h]) => ({ e, n, kind: kinds[k] ?? "broad", h, note: "satellite" }));
-  const trunks: Vec2[] = [];
-  buildSurveyedTrees(wild, b, pavement, terrain, near, lots, 160533, trunks);
-  planted.forEach(([e, n, kind, h], i) => { if (paved(e, n, 0.6) || lots.some(l => pointInRing(e, n, l.footprint)) || near.some(q => pointInRing(e, n, q.footprint))) return; addTree(b, e, n, terrain.heightAt(e, n), kind, h, 160911 + i * 37); trunks.push([e, n]); });
-  for (const [e, n] of trunks) obstacles.push({ footprint: [[e - 0.18, n - 0.18], [e + 0.18, n - 0.18], [e + 0.18, n + 0.18], [e - 0.18, n + 0.18]], maxY: terrain.heightAt(e, n) + 3 });
+  addCoreTrees(
+    b, pavement, terrain, near, lots, obstacles, PLANTED, onCourt,
+    (e, n, paved, planted) => inA16(e, n) && !BARE.some(([x, z]) => { const [u, v] = toSite(e, n); return Math.hypot(u - x, v - z) < 6; }) && !paved(e, n, 1.6) && !planted.some(t => Math.hypot(t[0] - e, t[1] - n) < 6),
+    160533, 160911, 0.6,
+  );
   obstacles.push(...buildA16Grounds(b, pavement, terrain));
   finalizeEastBuckets(b, group, "north-campus", maxAnisotropy);
   const grass = buildDistrictGrass("north-campus-lawn-grass", -430, 250, 40, 530, 2, 1600533, world, near, parking, pavement, terrain, (e, n) => !inA16(e, n) || isBedA16(e, n) || onCourt(...toSite(e, n)));

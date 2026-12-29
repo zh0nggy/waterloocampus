@@ -9,6 +9,7 @@ import { DARK, STEEL, WHITE } from "./a04Walls";
 import { addLeafyShrub } from "./a05Buildings";
 import { addRail } from "./a05Homes";
 import { addPrism, color } from "./a05Shell";
+import { beam as bar, turned } from "./aCoreShared";
 import { addDrapedCap, addDrapedStripe, addFlatCap, addLamppost, addRingWalls, type EastBuckets } from "./eastShared";
 
 // Fields, courts, planting and furniture in the south of Waterloo Park and
@@ -25,7 +26,6 @@ const TAPER_LINES: [Vec2, Vec2, ...TaperLine[]][] = [
 const CLAY = color(0xc9b596), TURF = color(0x5f9150), MULCH = color(0x6d5442), BARK = color(0x82664f), LAWN = color(0x7fa35a), CHALK = color(0xf0efe8), TAN = color(0xc79a6b), KEY = color(0x4a4f5c), KERB = color(0xc4c0b6), STONE = color(0xb9b1a0), FENCE = color(0x3b3532), GREENRAIL = color(0x3f6b52), TIMBER = color(0x86684c), ALUMINIUM = color(0xb9bdc0), LEAF = [0x5c8a40, 0x6d9548, 0x4c7a3b, 0x809a4c].map(color);
 
 const round = ([e, n]: Vec2, r: number, sides = 10): Vec2[] => Array.from({ length: sides }, (_, i) => [e + Math.cos(i / sides * Math.PI * 2) * r, n + Math.sin(i / sides * Math.PI * 2) * r]);
-const turned = (e: number, n: number, w: number, d: number, yaw: number): Vec2[] => [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => [e + Math.cos(yaw) * i * w / 2 - Math.sin(yaw) * j * d / 2, n + Math.sin(yaw) * i * w / 2 + Math.cos(yaw) * j * d / 2]);
 const HEAP: Vec2[] = [[620.1, -510.7], [623, -504], [627.1, -499.7], [638.4, -493.4], [644.7, -496.9], [640, -501.5], [630, -506.5]];
 const planted = [
   ...DIAMONDS.map(d => d.track), ...PICNIC_BEDS, ...BORDERS, HEAP,
@@ -33,13 +33,6 @@ const planted = [
 ].map(ringTest);
 /** Ground that is mown, planted or surfaced by hand, so no long grass or wild trees grow on it. */
 export const isPlanted = (e: number, n: number): boolean => planted.some(contains => contains(e, n));
-
-/** A straight square bar between two points in space. */
-function bar(b: EastBuckets, p: P3, q: P3, size: number, col: THREE.Color): void {
-  const d = new THREE.Vector3(q[0] - p[0], q[1] - p[1], q[2] - p[2]).normalize(), s = new THREE.Vector3().crossVectors(d, Math.abs(d.y) > 0.9 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0)).normalize().multiplyScalar(size / 2), t = new THREE.Vector3().crossVectors(s, d).normalize().multiplyScalar(size / 2);
-  const at = (o: P3, i: number, j: number): P3 => [o[0] + s.x * i + t.x * j, o[1] + s.y * i + t.y * j, o[2] + s.z * i + t.z * j];
-  for (const [i, j, k, l] of [[-1, -1, 1, -1], [1, -1, 1, 1], [1, 1, -1, 1], [-1, 1, -1, -1]]) b.trim.quad(at(p, k, l), at(p, i, j), at(q, i, j), at(q, k, l), col);
-}
 
 export function buildA12Grounds(b: EastBuckets, pavement: PavementIndex, terrain: Terrain): Obstacle[] {
   const obstacles: Obstacle[] = [], lift = terrain.parkingLift, y = (e: number, n: number) => terrain.heightAt(e, n), paved = (e: number, n: number) => y(e, n) + lift;

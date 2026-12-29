@@ -5,7 +5,7 @@ import { DARK } from "./a04Walls";
 import { addRail } from "./a05Homes";
 import { color } from "./a05Shell";
 import type { Face } from "./a14Kit";
-import { about, ALU, BLACK, BUFF, CHARCOAL, CONCRETE_WARM, covered, DEEP, glassDoors, PEARL, ribbon, skylight, SOFT, VISION, windows, type Quarter, type Span } from "./a15Kit";
+import { about, ALU, BLACK, CHARCOAL, CONCRETE_WARM, covered, DEEP, glassDoors, PEARL, ribbon, skylight, SOFT, VISION, windows, type Quarter, type Span } from "./a15Kit";
 
 // The science buildings between the garden and Needles Hall (A15): Biology 2
 // and 1 with its greenhouse, the Science Teaching Complex, Earth Sciences &

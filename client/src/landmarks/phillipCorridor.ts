@@ -32,11 +32,9 @@ import { LESTER_LOTS } from "../a05Site";
 import { A05_MARKED_LOTS, buildA05Lots } from "./a05Lots";
 import { buildRezOneTower } from "./a05Towers";
 import {
-  buildDistrictEntrances,
   buildDistrictGrass,
   buildEastParkingLots,
   buildRoadLampposts,
-  buildStyledBuilding,
   buildSurveyedTrees,
   finalizeEastBuckets,
   makeEastBuckets,
@@ -47,21 +45,19 @@ const PHILLIP_BLDG_IDS = new Set<string>([
   "w43250648", "w43250649", "w133945830", "w133945831", "w133945832", "w133945839",
   "w133945842", "w133945857", "w143670688", "w143670689", "w147349533", "w191973443", "w202840540",
   "w204014203", "w204014205", "w204014207", "w204014209", "w204014211", "w204014212",
-  "w219954661", "w219954662", "w219954666", "w219955600", "w219955601", "w219955602",
-  "w219956312", "w219956322", "w219956323", "w219956329", "w219956330", "w219956331",
-  "w219960305", "w219960306", "w219960307", "w421349146", "w461743253", "w461743254",
-  "w466403500", "w553423729", "w553423731", "w553610427", "w553610428", "w553610429",
-  "w553610430", "w553610431", "w553610432", "w553610433", "w553610434", "w553610435",
-  "w555850418", "w555850419", "w555850420", "w555850421", "w555850422", "w555850423",
-  "w555850424", "w556537849", "w565144326", "w675914969", "w718222524", "w718222610",
-  "w742358011", "w742358012", "w760268547", "w767464770", "w800167150", "w957225261",
-  "w1061535234", "w1286020911", "w1286020912",
+  "w219954661", "w219954662", "w219954666", "w219960305", "w219960306", "w219960307",
+  "w421349146", "w461743253", "w461743254", "w466403500", "w553423731", "w553610427",
+  "w553610428", "w553610429", "w553610430", "w553610431", "w553610432", "w553610433",
+  "w553610434", "w553610435", "w555850418", "w555850419", "w555850420", "w555850421",
+  "w555850422", "w555850423", "w555850424", "w675914969", "w718222524", "w718222610",
+  "w742358011", "w742358012", "w760268547", "w800167150", "w957225261", "w1061535234",
+  "w1286020911", "w1286020912",
 ]);
 
 const PHILLIP_PARKING_IDS = new Set<string>([
   "w219954673", "w267330447", "w267330457", "w267330463", "w362663477", "w362663478",
   "w362663479", "w406327161", "w406327162", "w406327163", "w421343244", "w466403499",
-  "w556551467", "w556551470", ICON_LOT, SOCIETY_LOT, "w627460656", "w627460657", "w767464773",
+  "w556551467", ICON_LOT, SOCIETY_LOT, "w627460656", "w627460657", "w767464773",
   "w1206523415", "w1282470747", "w1282470749", "w1282470750", "w1282470751", "w1282470752",
   "w1455699343", "w1455699344",
 ]);
@@ -81,9 +77,8 @@ const PC_MIN_E = 265, PC_MAX_E = 715, PC_MIN_N = 190, PC_MAX_N = 720;
 
 /** Street-View-surveyed trees along Phillip St, WCRI, Lester St, and Society 145. */
 const PHILLIP_TREES: SurveyedTree[] = [
-  // Society 145 Columbia St front young street trees (pano W4Pj748hY7LlwHgkzUhH6w 2025-05)
+  // Society 145 Columbia St front young street tree (pano W4Pj748hY7LlwHgkzUhH6w 2025-05)
   { e: 360.0, n: 716.0, kind: "young", h: 5.5, note: "W4Pj748hY7LlwHgkzUhH6w 2025-05" },
-  { e: 374.0, n: 718.0, kind: "young", h: 5.5, note: "W4Pj748hY7LlwHgkzUhH6w 2025-05" },
   // WCRI Phillip St frontage & central courtyard trees (matching Hanzpo Image 13 & May 2025 Street View)
   { e: 374.0, n: 468.0, kind: "spruce", h: 12.0, note: "tsXAp4fR5bYCZcwZWHLaWg 2025-05" },
   { e: 392.0, n: 444.0, kind: "broad", h: 9.2, note: "tsXAp4fR5bYCZcwZWHLaWg 2025-05" },
@@ -93,12 +88,9 @@ const PHILLIP_TREES: SurveyedTree[] = [
   { e: 430.6, n: 420.4, kind: "broad", h: 10.4, note: "WCRI court, Hanzpo residence planting" },
   { e: 439.8, n: 412.6, kind: "broad", h: 7, note: "WCRI court, Hanzpo residence planting" },
   { e: 455.0, n: 432.1, kind: "spruce", h: 8, note: "WCRI court, Hanzpo residence planting" },
-  { e: 473.4, n: 441.1, kind: "broad", h: 9.6, note: "WCRI court, Hanzpo residence planting" },
   { e: 492.6, n: 448.7, kind: "broad", h: 6.6, note: "WCRI court, Hanzpo residence planting" },
   { e: 504.1, n: 455.9, kind: "broad", h: 9.8, note: "WCRI court, Hanzpo residence planting" },
   { e: 504.7, n: 446.7, kind: "spruce", h: 7.8, note: "WCRI court, Hanzpo residence planting" },
-  { e: 467.2, n: 426.7, kind: "broad", h: 7.6, note: "WCRI court, Hanzpo residence planting" },
-  { e: 480.8, n: 433.5, kind: "spruce", h: 7.8, note: "WCRI court, Hanzpo residence planting" },
   { e: 498.8, n: 453.5, kind: "spruce", h: 7.8, note: "WCRI court, Hanzpo residence planting" },
   // A3/A4 Phillip St frontage (pano Xq5N6JsLc8isdIOyKH1QuA 2017-07)
   { e: 348.0, n: 536.0, kind: "pine", h: 10.2, note: "Xq5N6JsLc8isdIOyKH1QuA 2017-07" },
@@ -116,11 +108,9 @@ const PHILLIP_TREES: SurveyedTree[] = [
   { e: 598.0, n: 418.0, kind: "broad", h: 10.5, note: "oUPATFyAtcrXN-J2umPjMg 2025-05" },
   { e: 597.5, n: 474.5, kind: "broad", h: 10.0, note: "Lester St 295 front tree" },
   { e: 584.0, n: 499.0, kind: "broad", h: 9.6, note: "Lester St 301 front tree" },
-  { e: 582.0, n: 540.0, kind: "young", h: 6.2, note: "SQAaa8bKpKPFu0u158hpsw 2025-05" },
-  { e: 575.0, n: 562.0, kind: "young", h: 6.2, note: "SQAaa8bKpKPFu0u158hpsw 2025-05" },
 ];
 
-export interface PhillipCorridorResult {
+interface PhillipCorridorResult {
   obstacles: Obstacle[];
   group: THREE.Group;
   handledIds: Set<string>;
@@ -144,7 +134,6 @@ export function buildPhillipCorridorLandmarks(
   const nearBuildings = world.buildings.filter((b) =>
     b.footprint.some(([e, n]) => e >= PC_MIN_E - 20 && e <= PC_MAX_E + 20 && n >= PC_MIN_N - 20 && n <= PC_MAX_N + 20),
   );
-  const neighborRings = nearBuildings.map((b) => b.footprint);
   const districtBuildings: Building[] = [];
   const obstacles: Obstacle[] = [];
 
@@ -164,24 +153,6 @@ export function buildPhillipCorridorLandmarks(
       continue;
     }
 
-    if (b.id === "w553423729") {
-      // Sage 5 — 8-storey dark charcoal brick + silver retail fascia + recessed balconies
-      buildStyledBuilding(b.footprint, b.holes ?? [], {
-        wallBucket: "brick",
-        wallColor: 0x46484b,
-        accentColor: 0xd0d3d6,
-        trimColor: 0xc8cccf,
-        glassColor: 0x354654,
-        roofColor: 0x64686e,
-        floors: 8,
-        height: 29.5,
-        windowStyle: "retail",
-        balconies: true,
-        penthouse: true,
-      }, buckets, terrain);
-      continue;
-    }
-
     if (b.id === "w143670688") continue; // the fuel canopy, built with its yard
 
     if (WCRI_STUCCO_BLOCKS.has(b.id)) {
@@ -193,54 +164,6 @@ export function buildPhillipCorridorLandmarks(
 
     if (isLesterHome(b.id)) {
       buildLesterHome(b, buckets, terrain);
-      continue;
-    }
-
-    // Remaining Phillip/Lester corridor buildings (high-rises, 5-storey Lester student apartments, houses)
-    const h = b.height ?? 10.0;
-    if (h >= 40) {
-      buildStyledBuilding(b.footprint, b.holes ?? [], {
-        wallBucket: "panel",
-        wallColor: 0xc4c6c4,
-        accentColor: 0x444a52,
-        trimColor: 0x52565c,
-        glassColor: 0x384e60,
-        roofColor: 0x666a70,
-        floors: Math.max(12, Math.round(h / 3.2)),
-        height: h,
-        windowStyle: "punched",
-        balconies: true,
-        penthouse: true,
-      }, buckets, terrain);
-    } else if (h >= 16) {
-      // 5-6 storey Lester St student apartments (red brick base + tan stucco upper, seen in fergus_lester pano)
-      buildStyledBuilding(b.footprint, b.holes ?? [], {
-        wallBucket: "panel",
-        wallColor: 0xc2b8a4,
-        accentColor: 0xa25e44,
-        trimColor: 0x5c5852,
-        glassColor: 0x364450,
-        roofColor: 0x6c6864,
-        floors: Math.max(5, Math.round(h / 3.3)),
-        height: h,
-        windowStyle: "punched",
-        balconies: true,
-      }, buckets, terrain);
-    } else {
-      // 2-3 storey residential student houses & low-rise apartments
-      const isBrick = (b.id.charCodeAt(b.id.length - 1) % 2) === 0;
-      buildStyledBuilding(b.footprint, b.holes ?? [], {
-        wallBucket: isBrick ? "brick" : "siding",
-        wallColor: isBrick ? 0x98644c : 0xc8c2b4,
-        accentColor: 0xdad4c6,
-        trimColor: 0x58524c,
-        glassColor: 0x384652,
-        roofColor: 0x625a54,
-        floors: Math.max(2, Math.min(3, Math.round(h / 3.4))),
-        height: Math.min(10.2, Math.max(6.8, h)),
-        windowStyle: "residential",
-        pitchedRoof: true,
-      }, buckets, terrain);
     }
   }
 
@@ -257,11 +180,6 @@ export function buildPhillipCorridorLandmarks(
   buildA05Streetscape(buckets, pavement, terrain);
   buildA05Streets(buckets, world, terrain);
   obstacles.push(...buildA05Forecourt(buckets, terrain), ...buildRearLane(buckets, terrain));
-
-  // Verified OSM entrances & walkway-terminating doorways (skip the open fuel canopy)
-  buildDistrictEntrances(districtBuildings.filter(b =>
-    b.id !== "w143670688" && !isLesterHome(b.id) && !REZONE_TOWERS.has(b.id) &&
-    !WCRI_STUCCO_BLOCKS.has(b.id) && !PLAZA_UNITS.has(b.id)), world, buckets, terrain, neighborRings);
 
   // Reserve the full width of the new approaches in the parking rows.
   const pcLots = parking.filter((l) => handledParkingIds.has(l.id));

@@ -6,16 +6,15 @@ import { A14_BUILDINGS, A14_DATUM, A14_PLANS, BURIED } from "./a14Plans";
 import { a14Flights, A14_LOTS, A14_YARD, COURTS, DUG, ENTRIES, EVEN_ROUTES, GRADED, GRADE_PLOT, LANDING_EAST, LAUREL_TRAIL, LEVELS, outward, POOLS, quadLevel, RETAINING, SPOTS, STAIR_SLOPES, CURB_NORTH, TRAIL_NORTH, TRAIL_SEAM, type Court } from "./a14Site";
 import type { Terrain } from "./terrain";
 import { pointInRing as inRing } from "./pavement";
+import { closed, createLattice, crosses, smooth, type LatticeBox as Box, type LatticeLevel as Level } from "./siteLattice";
 
 // Finished ground from the library to Ring Road (A14). The heights follow the
 // survey, averaged so that no court or lawn ripples. Walks keep a steady grade
 // and stay level across. The ground in front of every door is level with it, and
 // where steps join two levels both landings are level too.
 
-type Level = (x: number, z: number) => number;
-type Box = [number, number, number, number];
-const X0 = -10, X1 = 410, Z0 = -32, Z1 = 324, W = X1 - X0 + 1, D = Z1 - Z0 + 1;
-const smooth = (t: number) => { const k = Math.max(0, Math.min(1, t)); return k * k * (3 - 2 * k); };
+const X0 = -10, X1 = 410, Z0 = -32, Z1 = 324;
+const { W, D, blurred } = createLattice(X0, X1, Z0, Z1);
 /** Whether a point lies beyond either end of a line. */
 const beyond = (x: number, z: number, line: Vec2[], by = 1.2): boolean => ([[line[0], line[1]], [line[line.length - 1], line[line.length - 2]]]).some(([a, b]) => { const u = a[0] - b[0], v = a[1] - b[1]; return ((x - a[0]) * u + (z - a[1]) * v) / Math.hypot(u, v) > by; });
 /** Distance to a line and metres along it. */
@@ -28,14 +27,8 @@ function onLine(x: number, z: number, line: Vec2[]): { d: number; s: number } {
   }
   return best;
 }
-const closed = (ring: Vec2[]): Vec2[] => [...ring, ring[0]];
 /** Bounds of a ring on the lattice. */
 const boxOf = (ring: Vec2[], r: number): Box => [Math.max(X0, Math.min(...ring.map(p => p[0])) - r), Math.max(Z0, Math.min(...ring.map(p => p[1])) - r), Math.min(X1, Math.max(...ring.map(p => p[0])) + r), Math.min(Z1, Math.max(...ring.map(p => p[1])) + r)];
-const within = ([a, b, c, d]: Box, x: number, z: number) => x >= a && x <= c && z >= b && z <= d;
-const crosses = ([a, b]: [Vec2, Vec2], x: number, z: number, u: number, v: number): boolean => {
-  const side = (p: Vec2, q: Vec2, r: Vec2) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
-  return side(a, b, [x, z]) * side(a, b, [u, v]) < 0 && side([x, z], [u, v], a) * side([x, z], [u, v], b) < 0;
-};
 /** Fill the lattice points a ring covers. */
 const each = (ring: Vec2[], reach: number, then: (k: number, x: number, z: number) => void) => {
   const [a, b, c, d] = boxOf(ring, reach).map(Math.round), edge = closed(ring);
@@ -68,12 +61,7 @@ function settled(terrain: Terrain, world: WorldData, share: Float32Array): Float
   for (let j = 0; j < D; j++) for (let i = 0; i < W; i++) raw[j * W + i] = terrain.surveyAt(...site(X0 + i, Z0 + j)) - lift;
   const apart = (x: number, z: number, u: number, v: number) => RETAINING.some(w => crosses(w, x + 0.01, z + 0.01, u + 0.01, v + 0.01));
   let sum = raw.map((h, k) => built[k] ? h * 0.02 : h), weight = Float32Array.from(built, b => b ? 0.02 : 1);
-  const blur = (from: Float32Array, step: number, count: number, next: number, lines: number): Float32Array<ArrayBuffer> => {
-    const to = new Float32Array(from.length), r = 2;
-    for (let l = 0; l < lines; l++) for (let c = 0; c < count; c++) { let s = 0; for (let q = -r; q <= r; q++) s += from[l * next + Math.max(0, Math.min(count - 1, c + q)) * step]; to[l * next + c * step] = s / (2 * r + 1); }
-    return to;
-  };
-  for (let pass = 0; pass < 3; pass++) { sum = blur(blur(sum, 1, W, W, D), W, D, 1, W); weight = blur(blur(weight, 1, W, W, D), W, D, 1, W); }
+  for (let pass = 0; pass < 3; pass++) { sum = blurred(sum, 2); weight = blurred(weight, 2); }
   for (let k = 0; k < aim.length; k++) aim[k] = sum[k] / weight[k];
 
   for (const [[a, b, c, d], y] of DUG) for (let z = b - 6; z <= d + 6; z++) for (let x = a - 6; x <= c + 6; x++) { const k = (z - Z0) * W + x - X0 | 0; if (aim[k] > y - lift) aim[k] += (y - lift - aim[k]) * (1 - smooth(Math.hypot(Math.max(0, a - x, x - c), Math.max(0, b - z, z - d)) / 6)); }

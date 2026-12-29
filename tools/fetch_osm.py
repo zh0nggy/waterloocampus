@@ -675,11 +675,9 @@ def build_world(data: dict[str, Any]) -> dict[str, Any]:
                 if tags.get("name"):
                     path_obj["name"] = tags["name"]
                 if kind == "footway":
-                    # Street-View-verified unpaved woodland trails in Waterloo Park West lacking OSM surface tags
-                    wp_dirt_ids = {806141251, 806141253, 1380125492, 1528925596}
                     if surf_raw in ("compacted", "gravel", "fine_gravel", "pebblestone"):
                         path_obj["surface"] = "gravel"
-                    elif surf_raw in ("dirt", "ground", "unpaved", "earth", "woodchips", "sand") or el["id"] in wp_dirt_ids:
+                    elif surf_raw in ("dirt", "ground", "unpaved", "earth", "woodchips", "sand"):
                         path_obj["surface"] = "dirt"
                     elif surf_raw == "asphalt":
                         path_obj["surface"] = "asphalt"

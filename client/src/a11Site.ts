@@ -247,16 +247,6 @@ export function withA11Access(world: WorldData): WorldData {
 
 /** The area drawn here, clockwise and convex. The south side is the edge of the map. */
 export const A11_RING: Vec2[] = [[212, -478], [495, -482], [495, -861], [72, -861], [122, -692]];
-/** Convex pieces beside the area whose paving joins on to it: the southbound side of University with its walk, the
- *  approaches to the junction with Westmount, and the corner where the Laurel Trail crosses University. */
-export const A11_SEAMS: Vec2[][] = [
-  [[186, -466], [212, -478], [122, -692], [96, -681]],
-  [[41.5, -643], [124, -684], [104, -745], [41.5, -692]],
-  [[380, 38], [396, 38], [396, 24], [380, 24]],
-  // Two joints of paths beside A09, so that both paths of each are joined
-  [[314.5, -80.1], [316, -80.1], [316, -81.6], [314.5, -81.6]],
-  [[576.2, -305.5], [577.7, -305.5], [577.7, -307], [576.2, -307]],
-];
 /** Westmount west of here, where its curbs run on beyond the joined paving. */
 export const A11_CONTINUATIONS: Vec2[][] = [
   [[37.15, -670.27], [43.4, -656.8], [35, -652.6], [28.7, -666]],

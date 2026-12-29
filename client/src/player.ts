@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import type { MapBounds } from "./bounds";
 import type { FootprintCollider } from "./collision";
-import { Character, type Look } from "./character";
+import { Character } from "./character";
 import type { TerrainSurface } from "./runtimeTerrain";
 
 const WALK_SPEED = 1.85, RUN_SPEED = 5.35, RIDE_SPEED = 7.2;
@@ -47,9 +47,8 @@ export class Player {
     private terrain: TerrainSurface,
     scene: THREE.Scene,
     private bounds?: MapBounds,
-    outfit?: Look,
   ) {
-    this.character = new Character(outfit);
+    this.character = new Character();
     scene.add(this.character.root);
   }
 
@@ -204,10 +203,5 @@ export class Player {
     const ground = (x: number, north: number) => Math.max(p.y, this.terrain.surfaceHeightAt(x, north, p.y));
     if (!this.collider.hit(e, -p.z, radius, ground(e, -p.z))) p.x = e;
     if (!this.collider.hit(p.x, n, radius, ground(p.x, n))) p.z = -n;
-  }
-
-  getState(): { x: number; y: number; z: number; yaw: number } {
-    const p = this.position;
-    return { x: p.x, y: p.y, z: p.z, yaw: this.facing };
   }
 }

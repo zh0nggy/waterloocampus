@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import type { Building, Vec2 } from "@wc/shared";
-import { campusDoors, ec2Point, ec4Point, ec5Point, eastPlans } from "../a03Access";
+import { campusDoors, ec4Point, eastPlans } from "../a03Access";
 import type { Terrain } from "../terrain";
 import { addFlatCap, addRingWalls, addRoofCoping, addWallBand, addWallBox, ensureCCW, ringTerrainRange, type EastBuckets } from "./eastShared";
 

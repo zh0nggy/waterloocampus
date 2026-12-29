@@ -76,7 +76,6 @@ export async function loadProceduralScene(
     bounds,
     obstacles,
     buildingDatums: undefined as Float32Array | undefined,
-    bakedWalkways: undefined,
     stream: undefined,
   };
 }

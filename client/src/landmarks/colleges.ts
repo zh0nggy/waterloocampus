@@ -225,7 +225,7 @@ const LAUREL_PICNIC_TABLES: { e: number; n: number; yaw: number; note: string }[
 
 // ---------- Local Helpers ----------
 
-function distPointToSeg2(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
+export function distPointToSeg2(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
   const dx = bx - ax, dy = by - ay;
   const l2 = dx * dx + dy * dy;
   let t = l2 > 1e-6 ? ((px - ax) * dx + (py - ay) * dy) / l2 : 0;
@@ -375,7 +375,7 @@ function addEdgeWindows(
 /** Add a flat-topped stepped building mass over an arbitrary ring with per-edge callback for styling. */
 function buildCustomMass(
   ring: Vec2[],
-  baseY: number,
+  _baseY: number,
   foundY: number,
   roofY: number,
   wallAcc: Accum,
@@ -433,7 +433,7 @@ function buildRenison(b: Building, buckets: EastBuckets, terrain: Terrain): void
       const floors = 3;
       const floorH = 3.65;
       const roofY = baseY + floors * floorH;
-      buildCustomMass(ring, baseY, minY - 2.4, roofY, buckets.brick, limestoneLight, roofMid, silverTrim, buckets, (a, b2, nx, ny, len) => {
+      buildCustomMass(ring, baseY, minY - 2.4, roofY, buckets.brick, limestoneLight, roofMid, silverTrim, buckets, (a, b2, nx, _ny, len) => {
         if (len < 2.2) return;
         // West wall facing UW Campus Ln has smooth pale cream precast on its north half (ZP4wV5Q4AW9L41iL8-M7vg)
         if (nx < -0.65 && (a[1] + b2[1]) * 0.5 > -130) {
@@ -463,7 +463,7 @@ function buildRenison(b: Building, buckets: EastBuckets, terrain: Terrain): void
       const floors = 3;
       const floorH = 3.35;
       const roofY = Math.max(maxY + 7.4, baseY + floors * floorH);
-      buildCustomMass(ring, baseY, minY - 2.6, roofY, buckets.brick, stoneWarm, roofLight, whiteTrim, buckets, (a, b2, nx, ny, len) => {
+      buildCustomMass(ring, baseY, minY - 2.6, roofY, buckets.brick, stoneWarm, roofLight, whiteTrim, buckets, (a, b2, _nx, ny, len) => {
         if (len < 2.6) return;
         const midN = (a[1] + b2[1]) * 0.5;
         const locY = Math.max(terrain.heightAt(a[0], a[1]), terrain.heightAt(b2[0], b2[1])) + 0.1;
@@ -763,7 +763,7 @@ function buildUnitedCollege(
         // 2-storey central Alumni Hall / Watson Hall + NE silver-panel & glass atrium
         const baseY = medY + 0.7;
         const roofY = Math.max(maxY + 6.8, baseY + 8.4);
-        buildCustomMass(ring, baseY, minY - 2.6, roofY, buckets.brick, chocBrick, roofDark, whiteTrim, buckets, (a, b2, nx, ny, len) => {
+        buildCustomMass(ring, baseY, minY - 2.6, roofY, buckets.brick, chocBrick, roofDark, whiteTrim, buckets, (a, b2, _nx, ny, len) => {
           if (len < 2.6) return;
           const midE = (a[0] + b2[0]) * 0.5, midN = (a[1] + b2[1]) * 0.5;
           const locY = Math.max(terrain.heightAt(a[0], a[1]), terrain.heightAt(b2[0], b2[1])) + 0.1;
@@ -822,7 +822,7 @@ function buildUnitedCollege(
       const roofY = baseY + floors * floorH;
       const wallAcc = isWhiteBay ? buckets.panel : buckets.brick;
       const wallCol = isWhiteBay ? offWhite : warmBrick;
-      buildCustomMass(bayRing, baseY, minY - 2.8, roofY, wallAcc, wallCol, roofLight, whiteTrim, buckets, (a, b2, nx, ny, len) => {
+      buildCustomMass(bayRing, baseY, minY - 2.8, roofY, wallAcc, wallCol, roofLight, whiteTrim, buckets, (a, b2, _nx, ny, len) => {
         if (Math.abs(ny) < 0.5 || len < 5.0) return; // skip shared internal E-W party walls
         // Uphill west bay has brown brick ground storey underneath the white upper panels (xwq4KbDaNGVLrnEN4B57SA)
         if (bi === 0) {

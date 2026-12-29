@@ -8,7 +8,19 @@ import * as THREE from "three";
 import type { Building, ParkingLot, Path, Vec2, WorldData } from "@wc/shared";
 import { isAnyRoad, MASK_ALL_PATHS, type PavementIndex } from "../pavement";
 import { Terrain } from "../terrain";
-import { hue2rgb } from "./eastShared";
+import { OutwardAccum as Accum } from "./accumBase";
+import {
+  addWallBand,
+  addWallBox,
+  distSqToRing,
+  ensureCCW,
+  hue2rgb,
+  offsetRing,
+  pointInRing,
+  ringArea,
+  ringCentroid,
+  rng,
+} from "./eastShared";
 
 // Engineering East District OSM building IDs (E5, E7 Pearl Sullivan, E6 + E5–E3 Overpass part)
 const ENG_IDS = {
@@ -61,136 +73,6 @@ const OVERPASS_PIERS: Vec2[] = [
   [225.4, 177.2], // ION LRT / Laurel Trail median pier
   [241.0, 189.9], // E5 south embankment pier
 ];
-
-/** Deterministic PRNG (Mulberry32). */
-function rng(seed: number): () => number {
-  let s = seed >>> 0;
-  return () => {
-    s = (s + 0x6d2b79f5) >>> 0;
-    let t = Math.imul(s ^ (s >>> 15), 1 | s);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-class Accum {
-  pos: number[] = [];
-  norm: number[] = [];
-  uv: number[] = [];
-  col: number[] = [];
-  yOffset = 0;
-
-  v(
-    x: number, y: number, z: number,
-    nx: number, ny: number, nz: number,
-    u: number, v: number,
-    r: number, g: number, b: number,
-  ): void {
-    this.pos.push(x, y + this.yOffset, z);
-    this.norm.push(nx, ny, nz);
-    this.uv.push(u, v);
-    this.col.push(r, g, b);
-  }
-
-  tri(
-    a: [number, number, number],
-    b: [number, number, number],
-    c: [number, number, number],
-    col: THREE.Color,
-    ua: [number, number] = [0, 0],
-    ub: [number, number] = [1, 0],
-    uc: [number, number] = [0, 1],
-  ): void {
-    const abx = b[0] - a[0], aby = b[1] - a[1], abz = b[2] - a[2];
-    const acx = c[0] - a[0], acy = c[1] - a[1], acz = c[2] - a[2];
-    let nx = aby * acz - abz * acy;
-    let ny = abz * acx - abx * acz;
-    let nz = abx * acy - aby * acx;
-    const len = Math.hypot(nx, ny, nz);
-    if (len < 1e-6) return;
-    nx /= len; ny /= len; nz /= len;
-    this.v(a[0], a[1], a[2], nx, ny, nz, ua[0], ua[1], col.r, col.g, col.b);
-    this.v(b[0], b[1], b[2], nx, ny, nz, ub[0], ub[1], col.r, col.g, col.b);
-    this.v(c[0], c[1], c[2], nx, ny, nz, uc[0], uc[1], col.r, col.g, col.b);
-  }
-
-  quad(
-    a: [number, number, number],
-    b: [number, number, number],
-    c: [number, number, number],
-    d: [number, number, number],
-    col: THREE.Color,
-    uSpan = 1,
-    vSpan = 1,
-    uOff = 0,
-    vOff = 0,
-  ): void {
-    this.tri(a, b, c, col, [uOff, vOff], [uOff + uSpan, vOff], [uOff + uSpan, vOff + vSpan]);
-    this.tri(a, c, d, col, [uOff, vOff], [uOff + uSpan, vOff + vSpan], [uOff, vOff + vSpan]);
-  }
-
-  box(
-    cx: number, cy: number, cz: number,
-    sx: number, sy: number, sz: number,
-    yaw: number,
-    col: THREE.Color,
-    uScale = 1,
-    vScale = 1,
-  ): void {
-    const hx = sx * 0.5, hy = sy * 0.5, hz = sz * 0.5;
-    const c = Math.cos(yaw), s = Math.sin(yaw);
-    const pt = (lx: number, ly: number, lz: number): [number, number, number] => [
-      cx + lx * c + lz * s,
-      cy + ly,
-      cz - lx * s + lz * c,
-    ];
-    const p000 = pt(-hx, -hy, -hz), p100 = pt(hx, -hy, -hz);
-    const p110 = pt(hx, hy, -hz), p010 = pt(-hx, hy, -hz);
-    const p001 = pt(-hx, -hy, hz), p101 = pt(hx, -hy, hz);
-    const p111 = pt(hx, hy, hz), p011 = pt(-hx, hy, hz);
-    this.quad(p001, p101, p111, p011, col, sx / uScale, sy / vScale);
-    this.quad(p100, p000, p010, p110, col, sx / uScale, sy / vScale);
-    this.quad(p101, p100, p110, p111, col, sz / uScale, sy / vScale);
-    this.quad(p000, p001, p011, p010, col, sz / uScale, sy / vScale);
-    this.quad(p011, p111, p110, p010, col, sx / uScale, sz / vScale);
-    this.quad(p000, p100, p101, p001, col, sx / uScale, sz / vScale);
-  }
-
-  prism(
-    e: number, n: number,
-    y0: number, y1: number,
-    r0: number, r1: number,
-    sides: number,
-    col: THREE.Color,
-    capTop = true,
-  ): void {
-    const z = -n;
-    for (let i = 0; i < sides; i++) {
-      const a0 = (i / sides) * Math.PI * 2;
-      const a1 = ((i + 1) / sides) * Math.PI * 2;
-      const c0 = Math.cos(a0), s0 = Math.sin(a0);
-      const c1 = Math.cos(a1), s1 = Math.sin(a1);
-      const b0: [number, number, number] = [e + c0 * r0, y0, z + s0 * r0];
-      const b1: [number, number, number] = [e + c1 * r0, y0, z + s1 * r0];
-      const t1: [number, number, number] = [e + c1 * r1, y1, z + s1 * r1];
-      const t0: [number, number, number] = [e + c0 * r1, y1, z + s0 * r1];
-      this.quad(b1, b0, t0, t1, col);
-      if (capTop && r1 > 0.005) {
-        this.tri(t1, t0, [e, y1, z], col);
-      }
-    }
-  }
-
-  toGeometry(): THREE.BufferGeometry | null {
-    if (this.pos.length === 0) return null;
-    const g = new THREE.BufferGeometry();
-    g.setAttribute("position", new THREE.Float32BufferAttribute(this.pos, 3));
-    g.setAttribute("normal", new THREE.Float32BufferAttribute(this.norm, 3));
-    g.setAttribute("uv", new THREE.Float32BufferAttribute(this.uv, 2));
-    g.setAttribute("color", new THREE.Float32BufferAttribute(this.col, 3));
-    return g;
-  }
-}
 
 interface Buckets {
   chevron: Accum;   // E5 & E7 iconic silver-white diamond/chevron facade
@@ -506,83 +388,10 @@ function makeAsphaltTexture(maxAnisotropy: number): THREE.CanvasTexture | null {
 
 // ---------- Polygon & Geometry Helpers ----------
 
-function ringArea(ring: Vec2[]): number {
-  let a = 0;
-  for (let i = 0; i < ring.length; i++) {
-    const [x0, y0] = ring[i];
-    const [x1, y1] = ring[(i + 1) % ring.length];
-    a += x0 * y1 - x1 * y0;
-  }
-  return a * 0.5;
-}
-
-function ensureCCW(ring: Vec2[]): Vec2[] {
-  return ringArea(ring) < 0 ? [...ring].reverse() : ring;
-}
-
-function pointInRing(x: number, y: number, ring: Vec2[]): boolean {
-  let inside = false;
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    const [xi, yi] = ring[i], [xj, yj] = ring[j];
-    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
-  }
-  return inside;
-}
-
-function distSqToRing(x: number, y: number, ring: Vec2[]): number {
-  let best = Infinity;
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    const a = ring[j], b = ring[i];
-    const dx = b[0] - a[0], dy = b[1] - a[1];
-    const l2 = dx * dx + dy * dy;
-    let t = l2 > 0 ? ((x - a[0]) * dx + (y - a[1]) * dy) / l2 : 0;
-    if (t < 0) t = 0; else if (t > 1) t = 1;
-    const ex = x - (a[0] + t * dx), ey = y - (a[1] + t * dy);
-    const d2 = ex * ex + ey * ey;
-    if (d2 < best) best = d2;
-  }
-  return best;
-}
-
-function ringCentroid(ring: Vec2[]): Vec2 {
-  let sx = 0, sy = 0;
-  for (const [x, y] of ring) { sx += x; sy += y; }
-  return [sx / ring.length, sy / ring.length];
-}
-
 /** Robust median terrain elevation around a ring (preserves E5's true Level-1 base below its Level-2 west entrance landing). */
 function ringMedianTerrainY(ring: Vec2[], terrain: Terrain): number {
   const ys = ring.map(([e, n]) => terrain.heightAt(e, n)).sort((a, b) => a - b);
   return ys[Math.floor(ys.length * 0.5)] ?? 0;
-}
-
-/** Offset a CCW ring outward (>0) or inward (<0) with miter clamping. */
-function offsetRing(ring: Vec2[], dist: number): Vec2[] {
-  const r = ensureCCW(ring);
-  const n = r.length;
-  const out: Vec2[] = [];
-  for (let i = 0; i < n; i++) {
-    const prev = r[(i - 1 + n) % n];
-    const curr = r[i];
-    const next = r[(i + 1) % n];
-    const dx0 = curr[0] - prev[0], dy0 = curr[1] - prev[1];
-    const l0 = Math.hypot(dx0, dy0) || 1;
-    const nx0 = dy0 / l0, ny0 = -dx0 / l0; // outward normal for CCW
-    const dx1 = next[0] - curr[0], dy1 = next[1] - curr[1];
-    const l1 = Math.hypot(dx1, dy1) || 1;
-    const nx1 = dy1 / l1, ny1 = -dx1 / l1;
-    let bx = nx0 + nx1, by = ny0 + ny1;
-    const bl = Math.hypot(bx, by);
-    if (bl < 1e-4) {
-      out.push([curr[0] + nx0 * dist, curr[1] + ny0 * dist]);
-    } else {
-      bx /= bl; by /= bl;
-      const dot = Math.max(0.35, bx * nx0 + by * ny0);
-      const scale = Math.min(2.2, 1 / dot) * dist;
-      out.push([curr[0] + bx * scale, curr[1] + by * scale]);
-    }
-  }
-  return out;
 }
 
 /** Add a flat horizontal polygon cap (CCW ring -> upward facing if up=true, downward if up=false). */
@@ -666,58 +475,6 @@ function addRoofCoping(
       col,
     );
   }
-}
-
-/** Add a wall-aligned architectural feature (panel, window band, recess, door, canopy) on segment a->b. */
-function addWallBand(
-  acc: Accum,
-  a: Vec2,
-  b: Vec2,
-  t0: number,
-  t1: number,
-  y0: number,
-  y1: number,
-  outOff: number,
-  col: THREE.Color,
-  uTile = 6,
-  vTile = 4,
-): void {
-  const dx = b[0] - a[0], dy = b[1] - a[1];
-  const len = Math.hypot(dx, dy);
-  if (len < 0.05) return;
-  const nx = dy / len, ny = -dx / len;
-  const ax = a[0] + dx * t0 + nx * outOff;
-  const ay = a[1] + dy * t0 + ny * outOff;
-  const bx = a[0] + dx * t1 + nx * outOff;
-  const by = a[1] + dy * t1 + ny * outOff;
-  const segLen = len * (t1 - t0);
-  acc.quad(
-    [ax, y0, -ay],
-    [bx, y0, -by],
-    [bx, y1, -by],
-    [ax, y1, -ay],
-    col,
-    segLen / uTile,
-    (y1 - y0) / vTile,
-  );
-}
-
-/** Add a 3D wall-aligned box centered at (e, n) with outward normal (nx, ny). */
-function addWallBox(
-  acc: Accum,
-  e: number,
-  n: number,
-  nx: number,
-  ny: number,
-  y0: number,
-  y1: number,
-  width: number,
-  depth: number,
-  col: THREE.Color,
-): void {
-  // Local +x along tangent (-ny, nx), local +z along outward Three.js normal (nx, -ny)
-  const yaw = Math.atan2(nx, -ny);
-  acc.box(e, (y0 + y1) * 0.5, -n, width, y1 - y0, depth, yaw, col, 4, 4);
 }
 
 function addDrapedStripe(
@@ -1543,7 +1300,7 @@ function buildEngGrass(
 
 // ---------- Entry Point ----------
 
-export interface EngineeringLandmarkResult {
+interface EngineeringLandmarkResult {
   group: THREE.Group;
   handledIds: Set<string>;
   handledPartKeys: Set<string>;

@@ -11,18 +11,9 @@ import { clipWorldToBounds, computeMapBounds } from "../client/src/bounds";
 import { FootprintCollider, type Obstacle } from "../client/src/collision";
 import { MASK_ALL_PATHS, MASK_ANY_ROAD, PavementIndex, pointInRing } from "../client/src/pavement";
 import type { Terrain } from "../client/src/terrain";
+import { assertAreaFaults, checkMappedRoutes, checkRowBays, checkWorldLots, say, trace } from "./area_check_helpers";
 
-const say = (p: Vec2) => p.map(v => v.toFixed(1)).join(",");
 const SOUTH = -855;
-/** Points along a line, with its direction and distance to the nearer end. */
-function* trace(points: Vec2[], step = 0.5): Generator<{ p: Vec2; u: Vec2; end: number }> {
-  const spans = points.slice(1).map((b, i) => Math.hypot(b[0] - points[i][0], b[1] - points[i][1])), total = spans.reduce((a, l) => a + l, 0);
-  let past = 0;
-  for (let i = 0; i < spans.length; past += spans[i++]) {
-    const [a, b] = [points[i], points[i + 1]], u: Vec2 = [(b[0] - a[0]) / spans[i], (b[1] - a[1]) / spans[i]];
-    for (let s = 0; s < spans[i]; s += step) yield { p: [a[0] + u[0] * s, a[1] + u[1] * s], u, end: Math.min(past + s, total - past - s) };
-  }
-}
 
 /** Every A12 fault as [kind, text]. */
 export function parkBauerFaults(scene: THREE.Object3D, world: WorldData, terrain: Terrain, obstacles: Obstacle[]): { faults: [string, string][]; summary: string } {
@@ -33,15 +24,14 @@ export function parkBauerFaults(scene: THREE.Object3D, world: WorldData, terrain
 
   // Lots are even planes, the pull-off by the picnic shelter among them. The yard's edge climbs with the park lane.
   const lane = A12_ROADS.filter(r => r.ease).flatMap(r => [...trace(r.line, 1)].map(({ p }) => p));
-  let spots = 0;
   const pullOff = world.parking?.find(l => l.id === "w87329207")?.footprint;
   assert(pullOff, "Missing the pull-off lot");
-  for (const [id, ring] of [...Object.entries(A12_LOTS).filter(([id]) => !A12_ROAD_LOTS.has(id)), ["w87329207", pullOff] as [string, Vec2[]]]) for (let e = Math.min(...ring.map(p => p[0])); e < Math.max(...ring.map(p => p[0])); e += 2) for (let n = Math.max(SOUTH, Math.min(...ring.map(p => p[1]))); n < Math.max(...ring.map(p => p[1])); n += 2) {
-    if (![[0, 0], [1.5, 0], [-1.5, 0], [0, 1.5], [0, -1.5]].every(([u, v]) => pointInRing(e + u, n + v, ring) && !BEDS[id]?.some(b => pointInRing(e + u, n + v, b.ring)))) continue;
-    const tilt = Math.hypot(ground(e + 1, n) - ground(e - 1, n), ground(e, n + 1) - ground(e, n - 1)) / 2, bend = Math.max(Math.abs(ground(e + 1, n) + ground(e - 1, n) - 2 * ground(e, n)), Math.abs(ground(e, n + 1) + ground(e, n - 1) - 2 * ground(e, n)));
-    expect(tilt < (id === "w34732728" && lane.some(p => Math.hypot(p[0] - e, p[1] - n) < 9) ? 0.135 : 0.08) && bend < 0.08, "lot", `${id} tilts ${(100 * tilt).toFixed(1)}% and bends ${(100 * bend).toFixed(1)} cm at ${say([e, n])}`);
-    spots++;
-  }
+  const spots = checkWorldLots([...Object.entries(A12_LOTS).filter(([id]) => !A12_ROAD_LOTS.has(id)), ["w87329207", pullOff]], ground, expect, {
+    minN: SOUTH,
+    maxTilt: (id, e, n) => (id === "w34732728" && lane.some(p => Math.hypot(p[0] - e, p[1] - n) < 9) ? 0.135 : 0.08),
+    maxBend: 0.08,
+    inside: (id, e, n, ring) => pointInRing(e, n, ring) && !BEDS[id]?.some(b => pointInRing(e, n, b.ring)),
+  });
   // The interior grid above misses every outside corner. Check the exact
   // vertices and curb runs, including the far side against the map border.
   let curbPoints = 0;
@@ -61,20 +51,14 @@ export function parkBauerFaults(scene: THREE.Object3D, world: WorldData, terrain
     expect(bend < (street ? 0.05 : firm ? 0.2 : 0.17), `${name} bend`, `${(100 * bend).toFixed(1)} cm at ${say([e, n])}`);
   }
   // Every mapped route is open, level across and even.
-  let mapped = 0;
-  for (const path of world.paths) {
-    const drive = ["arterial", "road", "service"].includes(path.kind);
-    for (const { p: [e, n], u, end } of trace(path.points)) {
-      if (!inA12(e, n) || n < SOUTH || path.bridge) continue;
-      mapped++;
-      const r = Math.min((path.width ?? 2) * 0.45, 3), open = [0, 0.7, -0.7].some(s => !collider.hit(e - u[1] * s * r, n + u[0] * s * r, drive ? 0.9 : 0.35, ground(e, n) + 0.2));
-      if (end > (drive ? 3 : 0.8)) expect(open, "blocked", `${path.kind} at ${say([e, n])}`);
-      if (path.kind === "crossing" || end < 2) continue;
-      const lean = Math.abs(ground(e - u[1] * r, n + u[0] * r) - ground(e + u[1] * r, n - u[0] * r)) / (2 * r), climb = Math.abs(ground(e + u[0], n + u[1]) - ground(e - u[0], n - u[1])) / 2;
-      expect(lean < (path.surface ? 0.15 : 0.11), "lean", `${path.name ?? path.kind} ${(100 * lean).toFixed(1)}% at ${say([e, n])}`);
-      expect(climb < (path.surface ? 0.23 : 0.13), "climb", `${path.name ?? path.kind} ${(100 * climb).toFixed(1)}% at ${say([e, n])}`);
-    }
-  }
+  const mapped = checkMappedRoutes(world, inA12, ground, ground, collider, expect, {
+    surfaceOffset: 0.2, useGroundForBlock: true,
+    skipPoint: (_p, [, n]) => n < SOUTH,
+    maxLean: p => (p.surface ? 0.15 : 0.11),
+    maxClimb: p => (p.surface ? 0.23 : 0.13),
+    pathName: (p, k) => (k === "blocked" ? p.kind : p.name ?? p.kind),
+    formatPoint: say,
+  });
   // Follow both links from the residence aisle into the Pavilion lot.
   // The finished footprint catches grass gaps hidden by round path masks.
   const aisle: Vec2 = [734.53, -769.5], junction: Vec2 = [735.06, -768.92];
@@ -131,7 +115,7 @@ export function parkBauerFaults(scene: THREE.Object3D, world: WorldData, terrain
   }
   // Bays are drawn in every planned row.
   const bays = clearBays(A12_ROWS, pavement, world.buildings);
-  A12_ROWS.forEach((row, i) => { const drawn = bays.filter(b => b.row === i).length; expect(drawn >= row.bays * 0.5, "bays", `row ${i} keeps ${drawn} of ${row.bays}`); });
+  checkRowBays(A12_ROWS, bays, 0.5, expect);
 
   // Each building stands once, is solid and is closed on top.
   const built = scene.getObjectByName("waterloo-park-bauer-landmarks"), down = new THREE.Raycaster();
@@ -251,7 +235,5 @@ export function parkBauerFaults(scene: THREE.Object3D, world: WorldData, terrain
 }
 
 export function checkParkBauer(scene: THREE.Object3D, world: WorldData, terrain: Terrain, obstacles: Obstacle[]): void {
-  const { faults, summary } = parkBauerFaults(scene, world, terrain, obstacles);
-  assert(!faults.length, `${faults.length} A12 faults:\n${faults.slice(0, 60).map(f => f.join(": ")).join("\n")}`);
-  console.log(`A12: ${summary} passed.`);
+  assertAreaFaults("A12", parkBauerFaults(scene, world, terrain, obstacles));
 }

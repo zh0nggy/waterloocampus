@@ -8,6 +8,7 @@ import { DECK, FRONT, garden, LOBBY, RAMP, stepLevel, TERRACE } from "../client/
 import { FootprintCollider, type Obstacle } from "../client/src/collision";
 import { adjustParkingLotsForSidewalks, connectParkingLotsToRoads, pathHalfWidth, pointInRing } from "../client/src/pavement";
 import type { Terrain } from "../client/src/terrain";
+import { say } from "./area_check_helpers";
 
 const WALKS = new Set(["footway", "pedestrian", "path", "steps"]);
 const distToPolyline = (x: number, y: number, points: Vec2[]) => Math.min(...points.slice(1).map((b, i) => {
@@ -16,7 +17,6 @@ const distToPolyline = (x: number, y: number, points: Vec2[]) => Math.min(...poi
   return Math.hypot(x - a[0] - t * u, y - a[1] - t * v);
 }));
 const distToRing = (x: number, y: number, ring: Vec2[]) => distToPolyline(x, y, [...ring, ring[0]]);
-const say = (p: Vec2) => p.map(v => v.toFixed(1)).join(",");
 
 /** Millar's steps, ramp, side wall and garden terrace, walked the way a player does. */
 function checkMillar(terrain: Terrain, collider: FootprintCollider): void {

@@ -105,15 +105,6 @@ const signText = new Set<string>();
   };
 };
 
-function ptInPoly(x: number, y: number, ring: Vec2[]): boolean {
-  let ins = false;
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    const [xi, yi] = ring[i], [xj, yj] = ring[j];
-    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) ins = !ins;
-  }
-  return ins;
-}
-
 function distToRing(x: number, y: number, ring: Vec2[]): number {
   let best = Infinity;
   for (let i = 0; i < ring.length; i++) {
@@ -548,12 +539,12 @@ function districtProbes(world: WorldData, terrain: Terrain) {
         for (const d of [-offset, 0, offset]) {
           const e = x + (u - x) * t - (v - y) * d / length;
           const n = y + (v - y) * t + (u - x) * d / length;
-          const a02 = ptInPoly(e, n, A02_POLY);
-          const a03 = ptInPoly(e, n, A03_POLY);
-          const a05 = ptInPoly(e, n, A05_POLY);
-          if (!a02 && !a03 && !a05 && !ptInPoly(e, n, A01_POLY)) continue;
+          const a02 = pointInRing(e, n, A02_POLY);
+          const a03 = pointInRing(e, n, A03_POLY);
+          const a05 = pointInRing(e, n, A05_POLY);
+          if (!a02 && !a03 && !a05 && !pointInRing(e, n, A01_POLY)) continue;
           // Refuge islands are built with the street furniture and tested below.
-          if (a05Refuges.some(r => r.rings.some(ring => ptInPoly(e, n, ring)))) continue;
+          if (a05Refuges.some(r => r.rings.some(ring => pointInRing(e, n, ring)))) continue;
           const k = key(Math.floor(e), Math.floor(n));
           if (!buckets.has(k)) buckets.set(k, []);
           // The receiving court and its sidewalks are flush. A height-only
@@ -1053,8 +1044,8 @@ async function main() {
       if (obj.name === "paths-surfaces" && ny < Math.cos((35 * Math.PI) / 180)) {
         steepPathTris++;
         const at: Vec2 = [(vA.x + vB.x + vC.x) / 3, -(vA.z + vB.z + vC.z) / 3];
-        if (ptInPoly(...at, A05_POLY)) steepA05.push(at);
-        if (ptInPoly(...at, A01_GUARD)) { steepA01++; steepA01Area += len / 2; }
+        if (pointInRing(...at, A05_POLY)) steepA05.push(at);
+        if (pointInRing(...at, A01_GUARD)) { steepA01++; steepA01Area += len / 2; }
         const deg = (Math.acos(Math.min(1, ny)) * 180) / Math.PI;
         if (deg > worstPathSlopeDeg) {
           worstPathSlopeDeg = deg;
@@ -1115,8 +1106,8 @@ async function main() {
     }
     for (let e = minE + 2; e < maxE; e += 4) {
       for (let n = minN + 2; n < maxN; n += 4) {
-        if (!ptInPoly(e, n, fp)) continue;
-        if (holes.some((h) => ptInPoly(e, n, h))) continue;
+        if (!pointInRing(e, n, fp)) continue;
+        if (holes.some((h) => pointInRing(e, n, h))) continue;
         samples.push([e, n, lotSurface.heightAt(e, n)]);
       }
     }
@@ -1124,14 +1115,14 @@ async function main() {
     samples.splice(0, samples.length, ...samples.filter(([e, n]) => !onPlazaRamp(e, n) && !(lot.id === "w133945881" && onCourtRamp(e, n))));
     let resid = samples.map((q) => q[2]);
     let where = fp[0];
-    if (A05_SLOPED_LOTS.has(lot.id) || A06_SLOPED_LOTS.has(lot.id) || A04_LOT_IDS.has(lot.id) || A07_LOT_IDS.has(lot.id) || A08_LOT_IDS.has(lot.id) || A09_LOT_IDS.has(lot.id) || A10_LOT_IDS.has(lot.id) || A11_LOT_IDS.has(lot.id) || A12_LOT_IDS.has(lot.id) || A14_LOT_IDS.has(lot.id) || A13_LOT_IDS.has(lot.id) || A15_LOT_IDS.has(lot.id) || A16_LOT_IDS.has(lot.id) || lot.id === A14_YARD || lot.id === "w87329207" || fp.some(([x, y]) => ptInPoly(x, y, A01_GUARD))) {
+    if (A05_SLOPED_LOTS.has(lot.id) || A06_SLOPED_LOTS.has(lot.id) || A04_LOT_IDS.has(lot.id) || A07_LOT_IDS.has(lot.id) || A08_LOT_IDS.has(lot.id) || A09_LOT_IDS.has(lot.id) || A10_LOT_IDS.has(lot.id) || A11_LOT_IDS.has(lot.id) || A12_LOT_IDS.has(lot.id) || A14_LOT_IDS.has(lot.id) || A13_LOT_IDS.has(lot.id) || A15_LOT_IDS.has(lot.id) || A16_LOT_IDS.has(lot.id) || lot.id === A14_YARD || lot.id === "w87329207" || fp.some(([x, y]) => pointInRing(x, y, A01_GUARD))) {
       // A01 lots and the two WCRI drives have their own fitted surface: check they are smooth,
       // i.e. no 4 m step deviates from a straight line by more than 5 mm per metre of local curvature budget.
       let worstBump = 0;
       for (let e = minE + 2; e < maxE - 4; e += 2) for (let n = minN + 2; n < maxN - 4; n += 2) {
         const pts3 = [[e, n], [e + 2, n], [e + 4, n], [e, n + 2], [e, n + 4]] as Vec2[];
         // Interior only: lot edges may meet a retaining wall or bank (Phillip St lot, 2025-05 Street View).
-        if (!pts3.every(([x, y]) => ptInPoly(x, y, fp) && distToRing(x, y, fp) >= 2.0)) continue;
+        if (!pts3.every(([x, y]) => pointInRing(x, y, fp) && distToRing(x, y, fp) >= 2.0)) continue;
         const h = pts3.map(([x, y]) => lotSurface.heightAt(x, y));
         const bump = Math.max(Math.abs(h[0] - 2 * h[1] + h[2]), Math.abs(h[0] - 2 * h[3] + h[4]));
         if (bump > worstBump) { worstBump = bump; where = [e, n]; }
@@ -1183,10 +1174,10 @@ async function main() {
       }
     }
     if (bestLift > 1.5 && bestPt) {
-      if (ptInPoly(...bestPt, A01_POLY)) a01Elevated.push(b.name ?? b.id);
-      if (ptInPoly(...bestPt, A03_POLY)) console.log(`A03: ${b.name ?? b.id} +${bestLift.toFixed(2)}m at ${bestPt}`);
-      if (ptInPoly(...bestPt, A02_POLY)) console.log(`A02: ${b.name ?? b.id} +${bestLift.toFixed(2)}m at ${bestPt}`);
-      if (ptInPoly(...bestPt, A05_POLY)) console.log(`A05: ${b.name ?? b.id} +${bestLift.toFixed(2)}m at ${bestPt}`);
+      if (pointInRing(...bestPt, A01_POLY)) a01Elevated.push(b.name ?? b.id);
+      if (pointInRing(...bestPt, A03_POLY)) console.log(`A03: ${b.name ?? b.id} +${bestLift.toFixed(2)}m at ${bestPt}`);
+      if (pointInRing(...bestPt, A02_POLY)) console.log(`A02: ${b.name ?? b.id} +${bestLift.toFixed(2)}m at ${bestPt}`);
+      if (pointInRing(...bestPt, A05_POLY)) console.log(`A05: ${b.name ?? b.id} +${bestLift.toFixed(2)}m at ${bestPt}`);
       splitLevelAdvisories.push(
         `${b.id} (${b.name ?? "unnamed"}) entrance +${bestLift.toFixed(2)}m above minY at E=${bestPt[0].toFixed(1)},N=${bestPt[1].toFixed(1)}`,
       );

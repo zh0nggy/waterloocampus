@@ -9,9 +9,9 @@
 }
 html, body { margin: 0; height: 100%; overflow: hidden; background: #bdd8ec; }
 body, canvas, button { -webkit-user-select: none; user-select: none; }
-button, select, input { font: inherit; color: inherit; cursor: pointer; touch-action: manipulation; }
+button, select { font: inherit; color: inherit; cursor: pointer; touch-action: manipulation; }
 button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 0; border: 0; background: none; }
-button:focus-visible, select:focus-visible, input:focus-visible { outline: 3px solid #1789c1; outline-offset: 3px; }
+button:focus-visible, select:focus-visible { outline: 3px solid #1789c1; outline-offset: 3px; }
 button:disabled { cursor: default; opacity: .45; }
 button:not(:disabled):active { transform: translateY(1px); }
 svg { display: block; flex: 0 0 auto; width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.85; stroke-linecap: round; stroke-linejoin: round; }
@@ -93,10 +93,8 @@ dialog {
   max-width: calc(100% - 24px); max-height: calc(100% - 24px); box-shadow: 0 24px 65px #06112050;
 }
 dialog::backdrop { background: #0a132457; backdrop-filter: blur(6px); }
-header, footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 15px; }
 h2 { font-size: 21px; letter-spacing: -.035em; margin: 0; }
-header { margin-bottom: 15px; }
-footer { margin-top: 18px; }
 .close { width: 32px; height: 32px; border-radius: 50%; background: #edf0f2; font-size: 23px; }
 .btn, select { height: 40px; padding: 0 15px; border-radius: 11px; border: 1px solid #1e22362b; background: white; font-weight: 630; font-size: 14px; }
 .btn:hover:enabled, .close:hover { background-color: #e6e9ef; }

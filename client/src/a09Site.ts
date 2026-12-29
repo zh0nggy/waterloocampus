@@ -33,17 +33,6 @@ export const A09_PLAN: Vec2[] = [
   [253, 379], [250, 391], [238, 396], [224, 387], [208, 377], [188, 369], [140, 353], [112, 347], [96, 362], [84, 380], [68, 380], [50, 356], [50, 330], [60, 312], [66, 290], [66, 268], [40, 267], [-30, 266], [-44, 260], [-58, 266], [-69, 262], [-74, 246], [-95, 226], [-118, 198], [-134, 174], [-134, 98],
 ];
 export const A09_RING: Vec2[] = placed(A09_PLAN);
-/** Where the ground starts from its survey and walkers stand on this area's paving. It stays 4 m inside the pieces
- *  below, since both reach further out, and short of the light rail crossing that A01 levels. */
-export const A09_POLY: Vec2[] = placed([
-  [-122, 58], [70, 58], [70, 0], [118, 0], [118, 58], [312, 58], [312, 145], [296, 184], [271, 258], [262, 288], [238, 334], [212, 350], [186, 365], [140, 353], [110, 344], [97, 338], [84, 332], [70, 326], [70, 258], [-122, 258],
-]);
-/** Convex clockwise pieces of the same ground, with the roads along its edges. */
-export const A09_PIECES: Vec2[][] = ([
-  [[316, 54], [316, 148], [300, 186], [274, 262], [-126, 262], [-126, 54]],
-  [[274, 262], [250, 340], [244, 388], [224, 388], [66, 342], [66, 262]],
-  [[119, 4], [119, 60], [66, 60], [66, -4]],
-] as Vec2[][]).map(placed);
 export const inA09 = ringTest(A09_RING);
 
 /** Lamps and stops of its own: the streetscape lights only the outer curbs of University here. */

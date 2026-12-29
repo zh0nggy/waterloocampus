@@ -63,9 +63,6 @@ export function portal(f: Face, at: number, y: number, width: number, { h = 2.5,
   if (over > 0.3) f.glaze(at - half + 0.14, at + half - 0.14, y + h + 0.06, y + h + over - 0.08, { frame, rim: 0, out: 0.05 });
   if (deep) f.box(b.trim, at - half - 0.12, at + half + 0.12, y + h + over, y + h + over + 0.14, deep, frame);
 }
-/** Cross bracing between two uprights, seen from both sides: [x, height, z] of the corners. */
-export function brace(m: North, a: [number, number, number], b: [number, number, number], col = RED, r = 0.035): void { m.tube([a, b], r, col, 4); }
-export const ringOf = ([a, b, c, d]: [number, number, number, number]): Vec2[] => [[a, d], [c, d], [c, b], [a, b]];
 /** A wall at any angle, from its left to its right end as seen from outside. Positions run from 0 at the left. */
 export function edge(m: North, left: Vec2, right: Vec2): Face {
   const dx = right[0] - left[0], dz = right[1] - left[1];

@@ -7,17 +7,7 @@ import { A06_BAY_ROWS, A06_DRIVES, A06_LOTS, A06_JOINED_LOTS, A06_WALKS, a06Flig
 import { FootprintCollider, type Obstacle } from "../client/src/collision";
 import { pointInRing } from "../client/src/pavement";
 import type { Terrain } from "../client/src/terrain";
-
-const say = (p: Vec2) => p.map(v => v.toFixed(1)).join(",");
-/** Points every half metre along a line, with its direction and distance to the nearer end. */
-function* trace(points: Vec2[], step = 0.5): Generator<{ p: Vec2; u: Vec2; end: number }> {
-  const spans = points.slice(1).map((b, i) => Math.hypot(b[0] - points[i][0], b[1] - points[i][1])), total = spans.reduce((a, l) => a + l, 0);
-  let past = 0;
-  for (let i = 0; i < spans.length; past += spans[i++]) {
-    const [a, b] = [points[i], points[i + 1]], u: Vec2 = [(b[0] - a[0]) / spans[i], (b[1] - a[1]) / spans[i]];
-    for (let s = 0; s < spans[i]; s += step) yield { p: [a[0] + u[0] * s, a[1] + u[1] * s], u, end: Math.min(past + s, total - past - s) };
-  }
-}
+import { checkSiteFlights, say, trace } from "./area_check_helpers";
 
 /** Drives, walks, stairs and custom buildings between Phillip, Columbia and Lester. */
 export function checkWcri(scene: THREE.Object3D, world: WorldData, terrain: Terrain, obstacles: Obstacle[]): void {
@@ -42,17 +32,7 @@ export function checkWcri(scene: THREE.Object3D, world: WorldData, terrain: Terr
     if (end > 1.2) assert(!collider.hit(...site(...p), 0.3, h(...p)), `A06 walk blocked at ${say(p)}`);
   }
   // Each flight climbs in even steps with room for a person.
-  for (const f of a06Flights) {
-    const length = Math.hypot(f.dx, f.dz), u: Vec2 = [f.dx / length, f.dz / length];
-    let last: number | undefined;
-    for (let s = 5; s >= -Math.min(0.3, f.landing - 0.5); s -= 0.05) {
-      const p: Vec2 = [f.x + u[0] * s, f.z + u[1] * s], y = h(...p);
-      if (s < 4) assert(!collider.hit(...site(...p), 0.3, y), `A06 stair blocked at ${say(p)}`);
-      if (last !== undefined) assert(Math.abs(y - last) < 0.25, `A06 stair rises ${(y - last).toFixed(2)} m at ${say(p)}`);
-      last = y;
-    }
-    assert(Math.abs(last! - f.top) < 0.03, `A06 landing is ${last!.toFixed(2)} m at ${say([f.x, f.z])}`);
-  }
+  checkSiteFlights(a06Flights, h, collider, (ok, _k, text) => assert(ok, text), { area: "A06", startS: () => 5, blockBelow: 4, maxStep: 0.25, includeExpectedTop: false });
   // The Fenwick garden is one level court.
   for (let x = 662; x < 713; x += 2) for (let z = -222; z < -173; z += 2) {
     if (pointInRing(x, z, GARDEN_RING)) assert(Math.abs(h(x, z) - GARDEN) < 0.03, `Garden is ${h(x, z).toFixed(2)} m at ${say([x, z])}`);

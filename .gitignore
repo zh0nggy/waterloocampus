@@ -1,10 +1,12 @@
 node_modules/
 dist/
 .vite/
+.bake-*/
+__pycache__/
+*.pyc
 *.log
 .env
 tools/.osm_cache.json
-tools/.dtm_cache.tif
 tools/.dtm_cache.npz
 tools/.streetview_cache/
 tools/.streetview_usage.json

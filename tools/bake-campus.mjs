@@ -4,12 +4,12 @@ import { build } from "esbuild";
 import { createCanvas, ImageData } from "@napi-rs/canvas";
 import { existsSync, mkdirSync, readFileSync, writeFileSync, mkdtempSync, rmSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { createHash } from "node:crypto";
 import { cpus } from "node:os";
 import { Worker } from "node:worker_threads";
-import { readGradeCache, readPavingPlanCache, writeGradeCache, writePavingPlanCache } from "./dev-cache-codec.mjs";
+import { pruneDevCache, readGradeCache, readPavingPlanCache, writeGradeCache, writePavingPlanCache } from "./dev-cache-codec.mjs";
 
 const snapshotDir = process.env.CAMPUS_SNAPSHOT_DIR || "";
 const client = snapshotDir ? join(snapshotDir, "client") : fileURLToPath(new URL("../client/", import.meta.url));
@@ -49,8 +49,7 @@ async function run() {
             export { loadWorld, buildScene } from "./src/world";
             export { Terrain, districtGradePolys } from "./src/terrain";
             export { computeMapBounds, clipWorldToBounds } from "./src/bounds";
-            export { FootprintCollider } from "./src/collision";
-            export { Walkways, destinations, serializeWalkways } from "./src/walkways";
+            export { destinations } from "./src/walkways";
             export { snapshotSteps } from "./src/stepSnapshot";
           `,
           resolveDir: client,
@@ -69,7 +68,7 @@ async function run() {
     ]);
     const {
       Scene, Matrix4, loadWorld, Terrain, districtGradePolys, computeMapBounds, clipWorldToBounds,
-      buildScene, FootprintCollider, Walkways, destinations, serializeWalkways, snapshotSteps,
+      buildScene, destinations, snapshotSteps,
     } = mod;
     const { BlockWriter } = codec;
 
@@ -93,24 +92,31 @@ async function run() {
     const obstacles = buildScene(scene, world, terrain, 8, {
       capture: data => { paving = data; },
       cachedGrade,
-      onGradeComputed: gradeCacheFile ? (g) => { try { writeGradeCache(gradeCacheFile, g); } catch {} } : undefined,
+      onGradeComputed: gradeCacheFile ? (g) => {
+        try {
+          writeGradeCache(gradeCacheFile, g);
+          pruneDevCache(dirname(gradeCacheFile), "grade-v3-", basename(gradeCacheFile), 1);
+        } catch {}
+      } : undefined,
       loadCachedPaving: cachedPaving
         ? (padsJson) => (cachedPaving.pads === padsJson ? cachedPaving.plan : undefined)
         : undefined,
       onPavingComputed: pavingCacheFile
-        ? (padsJson, plan) => { try { writePavingPlanCache(pavingCacheFile, padsJson, plan); } catch {} }
+        ? (padsJson, plan) => {
+          try {
+            writePavingPlanCache(pavingCacheFile, padsJson, plan);
+            pruneDevCache(dirname(pavingCacheFile), "paving-v3-", basename(pavingCacheFile), 1);
+          } catch {}
+        }
         : undefined,
     });
     scene.updateMatrixWorld(true);
 
-    // Precompute building datums & walkways graph once so the client starts in milliseconds.
+    // Precompute building datums once so the client starts in milliseconds.
     const buildingDatums = new Float32Array(world.buildings.length);
     for (let i = 0; i < world.buildings.length; i++) {
       buildingDatums[i] = terrain.buildingStats(world.buildings[i], world.entrances).datumY;
     }
-    const collider = new FootprintCollider(world.buildings, terrain, world.entrances, 50, buildingDatums);
-    collider.addObstacles(obstacles);
-    const bakedWalkways = serializeWalkways(new Walkways(world.paths, terrain, collider));
     const allSteps = snapshotSteps(terrain);
     const districtZones = districtGradePolys();
     const grade = terrain.snapshotGrade();
@@ -457,16 +463,8 @@ async function run() {
         turfLift: paving.turf.lift,
         heights: campusWriter.grid2d(grade.heights, grade.cols, grade.rows, 2000),
         walkwayDiff: campusWriter.grid2d(walkwayDiff, grade.cols, grade.rows, 2000),
-        tracks: grade.tracks,
-        railProfile: grade.railProfile,
         roadBridges: grade.roadBridges,
         districtZones,
-      },
-      walkways: {
-        xs: campusWriter.deltaFloats(bakedWalkways.xs, 1000),
-        ns: campusWriter.deltaFloats(bakedWalkways.ns, 1000),
-        edgesA: campusWriter.deltaUints(bakedWalkways.edgesA),
-        edgesB: campusWriter.deltaUints(bakedWalkways.edgesB),
       },
       materials,
       textures,

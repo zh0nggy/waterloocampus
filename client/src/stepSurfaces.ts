@@ -1,5 +1,5 @@
 import type { Vec2 } from "@wc/shared";
-import { pointInRing } from "./pavement";
+import { pointInRing } from "./geom2d";
 
 /**
  * Universal, zone-agnostic step/ramp/platform height primitives baked per tile.
@@ -46,7 +46,7 @@ export function stepBox(ring: Vec2[]): [number, number, number, number] {
   return [minE, maxE, minN, maxN];
 }
 
-export function evalStepSurface(
+function evalStepSurface(
   s: StepSurface,
   e: number,
   n: number,

@@ -9,7 +9,7 @@ import { ALU, BLACK, boxOf, CONCRETE_WARM, DEEP, glassDoors, ribbon, SOFT, VISIO
 // Needles Hall: the older wing of long brick bands round its court, and the
 // newer wing turned towards Ring Road, joined by a glass link (A15).
 
-const BRICK = color(0x9a5f45), NEW_BRICK = color(0x8a5238), BACKPAN = color(0x34504e), CLADDING = color(0xc3c3bd), TAR = color(0x6f6d68), GARAGE = color(0xb9b7ab), STRIPE = color(0xd6c9b6), CANOPY = color(0x9dbfb0), TIMBER = color(0x6e4f38);
+const BRICK = color(0x9a5f45), NEW_BRICK = color(0x8a5238), BACKPAN = color(0x34504e), CLADDING = color(0xc3c3bd), TAR = color(0x6f6d68), STRIPE = color(0xd6c9b6), CANOPY = color(0x9dbfb0), TIMBER = color(0x6e4f38);
 const ROWS: [number, number][] = [[2.7, 4.1], [6.6, 8], [10.5, 11.7]];
 
 export function buildNeedles(q: Quarter): void {

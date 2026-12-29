@@ -2,13 +2,13 @@ import type { Side } from "./a05Shell";
 
 export type Tone = "brick" | "clay" | "coral" | "buff" | "pale" | "cream" | "sand" | "stone" | "sandy" | "tan" | "rear" |
   "graphite" | "garage" | "white" | "grid" | "arch" | "green";
-export interface HomeFace {
+interface HomeFace {
   width: number;
   /** [tone, left, right, bottom, top] */
   walls: [Tone, number, number, number, number][];
   windows: { at: number[]; w: number; rows: number[]; h: number; c?: Tone }[];
 }
-export interface HomeSpec {
+interface HomeSpec {
   eave: number; ridge: number;
   roof: "gable" | "hip" | "flat";
   roofCol?: Tone;

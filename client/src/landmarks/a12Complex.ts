@@ -2,7 +2,7 @@ import type * as THREE from "three";
 import type { Vec2 } from "@wc/shared";
 import { ccw } from "../a11Plans";
 import { complex, COMPLEX_FLOOR, LOBBY_CURVE, PAVILION_FLOOR } from "../a12Plans";
-import { DARK, type Wall, WHITE } from "./a04Walls";
+import { type Wall, WHITE } from "./a04Walls";
 import { addSoffit, color } from "./a05Shell";
 import type { A11Builder } from "./a11Buildings";
 import { addFlatCap, addRoofCoping, type Accum } from "./eastShared";

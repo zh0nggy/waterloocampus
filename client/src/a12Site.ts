@@ -17,8 +17,6 @@ const near = (a: Vec2, b: Vec2, reach = 0.6) => Math.hypot(a[0] - b[0], a[1] - b
 export const inA12 = (e: number, n: number): boolean => e >= 495 && n < -455 && n > -861 && e < 970 && !inA10(e, n) || inNorthField(e, n);
 /** The north ball diamond, which reaches across the boundary of the area. */
 const inNorthField = (e: number, n: number): boolean => e > 664 && e < 759 && n < -379 && n > -462;
-/** The same ground for the paving, clockwise and convex. */
-export const A12_RING: Vec2[] = [[495, -455], [969.4, -455], [969.4, -861], [495, -861]];
 
 // Father David Bauer Drive has one lane and a bike lane each way. It is wider
 // at both ends, where a turning lane or a painted strip lies along the middle.

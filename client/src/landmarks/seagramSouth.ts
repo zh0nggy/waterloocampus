@@ -22,8 +22,6 @@ import {
 const SS_BLDG_IDS = new Set<string>([
   "w102752691", // WCRI Hammar
   "w102752973", // 12-storey apartment tower
-  "w193324865", // The Beckett School
-  "w193324874", // Waterloo College Hall
   "w204016364", // 11-storey tan/terracotta tower
   "w421343149", // 18-storey light cream vertical precast tower
   "w638265179", // Low-rise annex
@@ -33,25 +31,19 @@ const SS_BLDG_IDS = new Set<string>([
 const SS_PARKING_IDS = new Set<string>([
   "w102752688", "w145078994", "w145078996", "w145079001", "w145079002", "w145079003",
   "w145079005", "w145079008", "w145079010", "w145079014",
-  "w255730901", "w421343147", "w1283507518", "w1332946411",
-  "w1533352028", "w1585218833", "r5697038",
+  "w255730901", "w1283507518", "w1332946411", "w1585218833", "r5697038",
 ]);
 
 const SS_MIN_E = 455, SS_MAX_E = 935, SS_MIN_N = -305, SS_MAX_N = 195;
 
-/** Street-View-surveyed trees along University Ave W south side, Albert St, and Seagram Dr. */
+/** Street-View-surveyed trees along University Ave W south side and Albert St. */
 const SS_TREES: SurveyedTree[] = [
   // WCRI Hammar University Ave W front lawn (pano jQVZb3II5wy4WUaNtLbNzQ 2025-05)
   { e: 626.0, n: 184.0, kind: "broad", h: 10.6, note: "jQVZb3II5wy4WUaNtLbNzQ 2025-05" },
   { e: 636.0, n: 187.0, kind: "broad", h: 11.2, note: "jQVZb3II5wy4WUaNtLbNzQ 2025-05" },
   { e: 608.0, n: 172.0, kind: "pine", h: 11.5, note: "jQVZb3II5wy4WUaNtLbNzQ 2025-05" },
-  // 200 Univ Ave / Albert St street trees (pano Jo5bl4qFoS_A3b4Bl7g_vg 2025-05)
+  // 200 Univ Ave / Albert St street tree (pano Jo5bl4qFoS_A3b4Bl7g_vg 2025-05)
   { e: 786.0, n: 162.0, kind: "broad", h: 9.8, note: "Jo5bl4qFoS_A3b4Bl7g_vg 2025-05" },
-  { e: 814.0, n: 165.0, kind: "broad", h: 9.2, note: "Jo5bl4qFoS_A3b4Bl7g_vg 2025-05" },
-  // Beckett School front lawn pines & broadleaf (pano uaqy1R7SqHD7h7s8drSK2w 2025-05)
-  { e: 868.0, n: 182.0, kind: "pine", h: 12.2, note: "uaqy1R7SqHD7h7s8drSK2w 2025-05" },
-  { e: 878.0, n: 176.0, kind: "pine", h: 11.4, note: "uaqy1R7SqHD7h7s8drSK2w 2025-05" },
-  { e: 846.0, n: 175.0, kind: "broad", h: 8.8, note: "uaqy1R7SqHD7h7s8drSK2w 2025-05" },
 ];
 
 /** WCRI Hammar — 4-storey warm mustard-ochre precast main building (part[1]) + cantilevered dark teal glazed upper bay (part[0]). */
@@ -75,7 +67,7 @@ function buildWcriHammar(b: Building, buckets: EastBuckets, terrain: Terrain): v
   }
 }
 
-export interface SeagramSouthResult {
+interface SeagramSouthResult {
   group: THREE.Group;
   handledIds: Set<string>;
   handledParkingIds: Set<string>;
@@ -106,39 +98,6 @@ export function buildSeagramSouthLandmarks(
 
     if (b.id === "w102752691") {
       buildWcriHammar(b, buckets, terrain);
-      continue;
-    }
-
-    if (b.id === "w193324865") {
-      // The Beckett School — 3-storey warm brown brick
-      buildStyledBuilding(b.footprint, b.holes ?? [], {
-        wallBucket: "brick",
-        wallColor: 0x86634b,
-        accentColor: 0x4e4a46,
-        trimColor: 0x4a4642,
-        glassColor: 0x364450,
-        roofColor: 0x64666a,
-        floors: 3,
-        height: 11.4,
-        windowStyle: "punched",
-        balconies: true,
-      }, buckets, terrain);
-      continue;
-    }
-
-    if (b.id === "w193324874") {
-      // Waterloo College Hall — 5-storey red-brick & limestone residence hall
-      buildStyledBuilding(b.footprint, b.holes ?? [], {
-        wallBucket: "brick",
-        wallColor: 0x9c5844,
-        accentColor: 0xd6cfc0,
-        trimColor: 0xd0c8b8,
-        glassColor: 0x384a58,
-        roofColor: 0x686a6e,
-        floors: 5,
-        height: 19.5,
-        windowStyle: "punched",
-      }, buckets, terrain);
       continue;
     }
 
@@ -180,8 +139,8 @@ export function buildSeagramSouthLandmarks(
 
   // Lampposts along Seagram Dr & Albert St south of University Ave W
   const lampSpots: Vec2[] = [
-    [665, -95], [720, -68], [775, -40], [830, -12], [885, 16],
-    [820, 145], [842, 85], [864, 25],
+    [665, -95], [720, -68], [775, -40],
+    [820, 145], [842, 85],
   ];
   buildRoadLampposts(lampSpots.filter(p => !inA07(...p) && !inA10(...p)), buckets, world.paths, pavement, terrain, nearBuildings, SS_MIN_E, SS_MAX_E, SS_MIN_N, SS_MAX_N);
 

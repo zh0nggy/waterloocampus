@@ -28,11 +28,6 @@ export const GRADE_PLOTS: Vec2[][] = [
   [[14, 260], [21, 270], [31, 273], [62, 273], [84, 262], [88, 246], [108, 246], [112, 274], [250, 306], [262, 306], [262, 336], [214, 388], [14, 546]],
 ];
 export const A13_PIECES: Vec2[][] = A13_PLOTS.map(S);
-/** The rest of the quarter in convex parts: the creek trails west of Ring Road, and the car parks and lawns up to University Avenue. Its ways join up like those on campus. */
-export const A13_OUTER: Vec2[][] = [
-  [[10, 534], [250, 336], [325.4, 323.7], [22.7, 611.6]], [[-60, 545], [10, 534], [22.7, 611.6], [-154.7, 762.6]],
-  [[-176.1, 285.9], [-60, 545], [-154.7, 762.6], [-284.1, 558.7]], [[-176.1, 285.9], [-109.4, 152.4], [-100, 199], [-166, 370]],
-].map(ring => S(ring as Vec2[]));
 export const inPlotA13 = (x: number, z: number): boolean => A13_PLOTS.some(ring => inside(x, z, ring));
 export const inA13 = (e: number, n: number): boolean => !inA14(e, n) && inPlotA13(...toSite(e, n));
 

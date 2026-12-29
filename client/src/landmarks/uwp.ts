@@ -12,7 +12,8 @@ import type { Building, Entrance, ParkingLot, Path, Vec2, WorldData } from "@wc/
 import { isAnyRoad, isWalkway, pathHalfWidth, MASK_ALL_PATHS, type PavementIndex } from "../pavement";
 import { Terrain } from "../terrain";
 import { forEachConformalTriLeaf } from "../conformal";
-import { hue2rgb } from "./eastShared";
+import { addFlatCapUV as addFlatCap, addSolidWalls, distToPolyline, offsetRingClamped as offsetRing, WallAccum } from "./accumBase";
+import { distSqToRing, hue2rgb, pointInRing, ringCentroid as centroid, rng } from "./eastShared";
 
 // University of Waterloo Place (UWP) OSM building IDs
 const UWP_IDS = {
@@ -25,13 +26,6 @@ const UWP_IDS = {
   waterloo: "w145078448",
   woolwich: "w145078454",
 } as const;
-
-const COURT_IDS = new Set<string>([
-  UWP_IDS.wilmot,
-  UWP_IDS.wellesley,
-  UWP_IDS.waterloo,
-  UWP_IDS.woolwich,
-]);
 
 const COURT_LOBBIES: Record<string, ResidenceFrontage[]> = {
   [UWP_IDS.wilmot]: [residences.wilmotNorth, residences.wilmotSouth],
@@ -67,7 +61,7 @@ export const CMH_SIDE: Vec2[] = [
   driveSide(-3, 3.4), driveSide(8, 5), driveSide(17, 6.6), [534.3, -1.6],
 ];
 
-export function inUwpServiceCourt(e: number, n: number): boolean {
+function inUwpServiceCourt(e: number, n: number): boolean {
   return e >= 491 && e <= 689 && n >= -70 && n <= 126 &&
     SERVICE_APRONS.some(ring => pointInRing(e, n, ring));
 }
@@ -196,59 +190,7 @@ const UWP_TREES: { e: number; n: number; kind: TreeKind; h: number; src: "sv" | 
 // Bounding box of UWP dorms + parking lots (local campus metres)
 const UWP_MIN_E = 430, UWP_MAX_E = 850, UWP_MIN_N = -125, UWP_MAX_N = 180;
 
-/** Deterministic PRNG (Mulberry32). */
-function rng(seed: number): () => number {
-  let s = seed >>> 0;
-  return () => {
-    s = (s + 0x6d2b79f5) >>> 0;
-    let t = Math.imul(s ^ (s >>> 15), 1 | s);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-class Accum {
-  pos: number[] = [];
-  norm: number[] = [];
-  uv: number[] = [];
-  col: number[] = [];
-  /** Optional vertical datum offset added to every emitted vertex (used to anchor whole buildings cleanly). */
-  yOffset = 0;
-
-  v(
-    x: number, y: number, z: number,
-    nx: number, ny: number, nz: number,
-    u: number, v: number,
-    r: number, g: number, b: number,
-  ): void {
-    this.pos.push(x, y + this.yOffset, z);
-    this.norm.push(nx, ny, nz);
-    this.uv.push(u, v);
-    this.col.push(r, g, b);
-  }
-
-  tri(
-    a: [number, number, number],
-    b: [number, number, number],
-    c: [number, number, number],
-    col: THREE.Color,
-    ua: [number, number] = [0, 0],
-    ub: [number, number] = [1, 0],
-    uc: [number, number] = [0, 1],
-  ): void {
-    const abx = b[0] - a[0], aby = b[1] - a[1], abz = b[2] - a[2];
-    const acx = c[0] - a[0], acy = c[1] - a[1], acz = c[2] - a[2];
-    let nx = aby * acz - abz * acy;
-    let ny = abz * acx - abx * acz;
-    let nz = abx * acy - aby * acx;
-    const len = Math.hypot(nx, ny, nz);
-    if (len < 1e-6) return;
-    nx /= len; ny /= len; nz /= len;
-    this.v(a[0], a[1], a[2], nx, ny, nz, ua[0], ua[1], col.r, col.g, col.b);
-    this.v(b[0], b[1], b[2], nx, ny, nz, ub[0], ub[1], col.r, col.g, col.b);
-    this.v(c[0], c[1], c[2], nx, ny, nz, uc[0], uc[1], col.r, col.g, col.b);
-  }
-
+class Accum extends WallAccum {
   smoothTri(
     a: [number, number, number],
     b: [number, number, number],
@@ -267,147 +209,6 @@ class Accum {
     this.v(a[0], a[1], a[2], na[0], na[1], na[2], ua[0], ua[1], col.r, col.g, col.b);
     this.v(b[0], b[1], b[2], nb[0], nb[1], nb[2], ub[0], ub[1], col.r, col.g, col.b);
     this.v(c[0], c[1], c[2], nc[0], nc[1], nc[2], uc[0], uc[1], col.r, col.g, col.b);
-  }
-
-  quad(
-    a: [number, number, number],
-    b: [number, number, number],
-    c: [number, number, number],
-    d: [number, number, number],
-    col: THREE.Color,
-    uSpan = 1,
-    vSpan = 1,
-  ): void {
-    this.tri(a, b, c, col, [0, 0], [uSpan, 0], [uSpan, vSpan]);
-    this.tri(a, c, d, col, [0, 0], [uSpan, vSpan], [0, vSpan]);
-  }
-
-  /**
-   * Push a 3D box aligned to a horizontal tangent `(tE, tN)` and outward normal `(nE, nN) = (tN, -tE)`.
-   * Extends `[-halfW, +halfW]` along tangent, `[y0, y1]` vertically, `[d0, d1]` along outward normal.
-   */
-  wallBox(
-    midE: number, midN: number,
-    tE: number, tN: number,
-    y0: number, y1: number,
-    halfW: number,
-    d0: number, d1: number,
-    col: THREE.Color,
-    topCol: THREE.Color = col,
-    gradeS = 0, gradeD = 0,
-  ): void {
-    const nE = tN, nN = -tE;
-    const pt = (s: number, d: number, y: number): [number, number, number] => [
-      midE + s * tE + d * nE,
-      y + s * gradeS + d * gradeD,
-      -(midN + s * tN + d * nN),
-    ];
-    const f0 = pt(-halfW, d1, y0), f1 = pt(halfW, d1, y0), f2 = pt(halfW, d1, y1), f3 = pt(-halfW, d1, y1);
-    const b0 = pt(-halfW, d0, y0), b1 = pt(halfW, d0, y0), b2 = pt(halfW, d0, y1), b3 = pt(-halfW, d0, y1);
-    const w = halfW * 2, h = y1 - y0, depth = d1 - d0;
-
-    this.quad(f0, f1, f2, f3, col, w / 4, h / 4);
-    this.quad(b1, b0, b3, b2, col, w / 4, h / 4);
-    this.quad(f1, b1, b2, f2, col, depth / 4, h / 4);
-    this.quad(b0, f0, f3, b3, col, depth / 4, h / 4);
-    this.quad(f3, f2, b2, b3, topCol, w / 4, depth / 4);
-    this.quad(b0, b1, f1, f0, col, w / 4, depth / 4);
-  }
-
-  /** Same as `wallBox` but omits the hidden back face (`d0`) flush against a solid wall. */
-  wallRelief(
-    midE: number, midN: number,
-    tE: number, tN: number,
-    y0: number, y1: number,
-    halfW: number,
-    d0: number, d1: number,
-    col: THREE.Color,
-    topCol: THREE.Color = col,
-  ): void {
-    const nE = tN, nN = -tE;
-    const pt = (s: number, d: number, y: number): [number, number, number] => [
-      midE + s * tE + d * nE,
-      y,
-      -(midN + s * tN + d * nN),
-    ];
-    const f0 = pt(-halfW, d1, y0), f1 = pt(halfW, d1, y0), f2 = pt(halfW, d1, y1), f3 = pt(-halfW, d1, y1);
-    const b0 = pt(-halfW, d0, y0), b1 = pt(halfW, d0, y0), b2 = pt(halfW, d0, y1), b3 = pt(-halfW, d0, y1);
-    const w = halfW * 2, h = y1 - y0, depth = d1 - d0;
-
-    this.quad(f0, f1, f2, f3, col, w / 4, h / 4);
-    this.quad(f1, b1, b2, f2, col, depth / 4, h / 4);
-    this.quad(b0, f0, f3, b3, col, depth / 4, h / 4);
-    this.quad(f3, f2, b2, b3, topCol, w / 4, depth / 4);
-    this.quad(b0, b1, f1, f0, col, w / 4, depth / 4);
-  }
-
-  /** Vertical tapered prism/cylinder centered at `(e, y0..y1, -n)`. */
-  prism(
-    e: number, n: number, y0: number, y1: number,
-    rBot: number, rTop: number, segs: number,
-    col: THREE.Color,
-    capTop = true,
-  ): void {
-    const topCol = col.clone().multiplyScalar(1.08);
-    for (let i = 0; i < segs; i++) {
-      const a0 = (i / segs) * Math.PI * 2;
-      const a1 = ((i + 1) / segs) * Math.PI * 2;
-      const c0 = Math.cos(a0), s0 = Math.sin(a0);
-      const c1 = Math.cos(a1), s1 = Math.sin(a1);
-      const p0: [number, number, number] = [e + c0 * rBot, y0, -(n + s0 * rBot)];
-      const p1: [number, number, number] = [e + c1 * rBot, y0, -(n + s1 * rBot)];
-      const p2: [number, number, number] = [e + c1 * rTop, y1, -(n + s1 * rTop)];
-      const p3: [number, number, number] = [e + c0 * rTop, y1, -(n + s0 * rTop)];
-      this.quad(p0, p1, p2, p3, col);
-      if (capTop && rTop > 0.01) this.tri(p3, p2, [e, y1, -n], topCol);
-    }
-  }
-
-  /** Stylized faceted low-poly foliage blob. */
-  canopyBlob(e: number, y: number, n: number, rx: number, ry: number, rz: number, col: THREE.Color): void {
-    const segs = 7;
-    const rings = [
-      { yf: -0.95, rf: 0.25 },
-      { yf: -0.35, rf: 0.96 },
-      { yf: 0.35, rf: 0.88 },
-      { yf: 0.98, rf: 0.2 },
-    ];
-    const ringPts = rings.map((r, ri) => {
-      const pts: [number, number, number][] = [];
-      const phase = ri * 0.45;
-      for (let i = 0; i < segs; i++) {
-        const a = (i / segs) * Math.PI * 2 + phase;
-        pts.push([e + Math.cos(a) * rx * r.rf, y + r.yf * ry, -(n + Math.sin(a) * rz * r.rf)]);
-      }
-      return pts;
-    });
-
-    for (let r = 0; r < rings.length - 1; r++) {
-      const rc = col.clone().multiplyScalar(0.86 + (r / (rings.length - 1)) * 0.22);
-      for (let i = 0; i < segs; i++) {
-        const j = (i + 1) % segs;
-        this.quad(ringPts[r][i], ringPts[r][j], ringPts[r + 1][j], ringPts[r + 1][i], rc);
-      }
-    }
-    const topC = col.clone().multiplyScalar(1.1);
-    const botC = col.clone().multiplyScalar(0.75);
-    const topApex: [number, number, number] = [e, y + ry * 1.06, -n];
-    const botApex: [number, number, number] = [e, y - ry * 1.04, -n];
-    for (let i = 0; i < segs; i++) {
-      const j = (i + 1) % segs;
-      this.tri(ringPts[rings.length - 1][i], ringPts[rings.length - 1][j], topApex, topC);
-      this.tri(ringPts[0][j], ringPts[0][i], botApex, botC);
-    }
-  }
-
-  toGeometry(): THREE.BufferGeometry | null {
-    if (this.pos.length === 0) return null;
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute("position", new THREE.Float32BufferAttribute(this.pos, 3));
-    geo.setAttribute("normal", new THREE.Float32BufferAttribute(this.norm, 3));
-    geo.setAttribute("uv", new THREE.Float32BufferAttribute(this.uv, 2));
-    geo.setAttribute("color", new THREE.Float32BufferAttribute(this.col, 3));
-    return geo;
   }
 }
 
@@ -443,32 +244,6 @@ function setBucketsYOffset(buckets: UWPBuckets, yOffset: number): void {
 
 // ---------- Geometric utilities ----------
 
-function offsetRing(ring: Vec2[], dist: number): Vec2[] {
-  const n = ring.length;
-  const out: Vec2[] = new Array(n);
-  for (let i = 0; i < n; i++) {
-    const prev = ring[(i - 1 + n) % n];
-    const curr = ring[i];
-    const next = ring[(i + 1) % n];
-    const d1x = curr[0] - prev[0], d1y = curr[1] - prev[1];
-    const d2x = next[0] - curr[0], d2y = next[1] - curr[1];
-    const l1 = Math.hypot(d1x, d1y), l2 = Math.hypot(d2x, d2y);
-    if (l1 < 1e-4 || l2 < 1e-4) { out[i] = [curr[0], curr[1]]; continue; }
-    const n1x = d1y / l1, n1y = -d1x / l1;
-    const n2x = d2y / l2, n2y = -d2x / l2;
-    let mx = n1x + n2x, my = n1y + n2y;
-    const mLen = Math.hypot(mx, my);
-    if (mLen < 1e-4) out[i] = [curr[0] + n1x * dist, curr[1] + n1y * dist];
-    else {
-      mx /= mLen; my /= mLen;
-      const dot = Math.max(0.55, mx * n1x + my * n1y);
-      const s = Math.min(1.55, 1 / dot) * dist;
-      out[i] = [curr[0] + mx * s, curr[1] + my * s];
-    }
-  }
-  return out;
-}
-
 function orientedBounds(ring: Vec2[]) {
   let bestLen = 0, ux = 1, uy = 0;
   for (let i = 0; i < ring.length; i++) {
@@ -486,49 +261,8 @@ function orientedBounds(ring: Vec2[]) {
   return { ux, uy, vx, vy, uMin, uMax, vMin, vMax, uSpan: uMax - uMin, vSpan: vMax - vMin };
 }
 
-function pointInRing(x: number, y: number, ring: Vec2[]): boolean {
-  let inside = false;
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    const [xi, yi] = ring[i], [xj, yj] = ring[j];
-    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
-  }
-  return inside;
-}
-
-function distSqToRing(x: number, y: number, ring: Vec2[]): number {
-  let best = Infinity;
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    const a = ring[j], b = ring[i];
-    const ax = a[0], ay = a[1];
-    const dx = b[0] - ax, dy = b[1] - ay, len2 = dx * dx + dy * dy;
-    let t = len2 > 0 ? ((x - ax) * dx + (y - ay) * dy) / len2 : 0;
-    if (t < 0) t = 0; else if (t > 1) t = 1;
-    const ex = x - (ax + t * dx), ey = y - (ay + t * dy);
-    const d2 = ex * ex + ey * ey;
-    if (d2 < best) best = d2;
-  }
-  return best;
-}
-
 function distToRing(x: number, y: number, ring: Vec2[]): number {
   return Math.sqrt(distSqToRing(x, y, ring));
-}
-
-function distToPolyline(x: number, y: number, pts: Vec2[]): number {
-  let best = Infinity;
-  for (let i = 0; i < pts.length - 1; i++) {
-    const [ax, ay] = pts[i], [bx, by] = pts[i + 1];
-    const dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy;
-    const t = len2 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / len2)) : 0;
-    best = Math.min(best, Math.hypot(x - (ax + t * dx), y - (ay + t * dy)));
-  }
-  return best;
-}
-
-function centroid(ring: Vec2[]): Vec2 {
-  let cx = 0, cy = 0;
-  for (const [x, y] of ring) { cx += x; cy += y; }
-  return [cx / ring.length, cy / ring.length];
 }
 
 interface WallHit {
@@ -556,54 +290,6 @@ function projectOntoRing(px: number, py: number, ring: Vec2[]): WallHit {
     }
   }
   return best;
-}
-
-function addSolidWalls(
-  acc: Accum,
-  ring: Vec2[],
-  y0: number,
-  y1: number,
-  col: THREE.Color,
-  tileSize = 4.0,
-  groundAO = true,
-): void {
-  const botAO = groundAO ? 0.87 : 0.96;
-  const n = ring.length;
-  for (let i = 0; i < n; i++) {
-    const [x1, y1n] = ring[i], [x2, y2n] = ring[(i + 1) % n];
-    const dx = x2 - x1, dy = y2n - y1n;
-    const len = Math.hypot(dx, dy);
-    if (len < 0.05) continue;
-    const nx = dy / len, nz = dx / len;
-    const u1 = len / tileSize, v1 = (y1 - y0) / tileSize;
-    const br = col.r * botAO, bg = col.g * botAO, bb = col.b * botAO;
-    acc.v(x1, y0, -y1n, nx, 0, nz, 0, 0, br, bg, bb);
-    acc.v(x2, y0, -y2n, nx, 0, nz, u1, 0, br, bg, bb);
-    acc.v(x2, y1, -y2n, nx, 0, nz, u1, v1, col.r, col.g, col.b);
-    acc.v(x1, y0, -y1n, nx, 0, nz, 0, 0, br, bg, bb);
-    acc.v(x2, y1, -y2n, nx, 0, nz, u1, v1, col.r, col.g, col.b);
-    acc.v(x1, y1, -y1n, nx, 0, nz, 0, v1, col.r, col.g, col.b);
-  }
-}
-
-function addFlatCap(acc: Accum, ring: Vec2[], y: number, col: THREE.Color, holes: Vec2[][] = []): void {
-  const contour = ring.map(([x, ny]) => new THREE.Vector2(x, ny));
-  const holeVecs = holes.map((h) => h.map(([x, ny]) => new THREE.Vector2(x, ny)));
-  const faces = THREE.ShapeUtils.triangulateShape(contour, holeVecs);
-  const pts: Vec2[] = [...ring];
-  for (const h of holes) pts.push(...h);
-  for (const [ia, ib, ic] of faces) {
-    const a = pts[ia], b = pts[ib], c = pts[ic];
-    acc.tri(
-      [a[0], y, -a[1]],
-      [b[0], y, -b[1]],
-      [c[0], y, -c[1]],
-      col,
-      [a[0] / 8, a[1] / 8],
-      [b[0] / 8, b[1] / 8],
-      [c[0] / 8, c[1] / 8],
-    );
-  }
 }
 
 const _uwpNA = new THREE.Vector3();
@@ -1171,7 +857,6 @@ function buildCMH(
     const tE = dx / len, tN = dy / len;
     const outE = tN, outN = -tE;
     const midE = (x1 + x2) * 0.5, midN = (y1 + y2) * 0.5;
-    const localG = terrain.isFlat ? 0 : terrain.heightAt(midE + outE * 0.6, midN + outN * 0.6) - datumY;
 
     // The drive side and the garden wall are built in a01Millar.
     if ((outE < -0.45 && outN > 0.55) || Math.hypot(midE - 608.7, midN + 20.5) < 3) continue;

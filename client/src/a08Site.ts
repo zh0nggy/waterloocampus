@@ -1,4 +1,4 @@
-import type { Building, BuildingPart, ParkingLot, Path, Vec2, WorldData } from "@wc/shared";
+import type { Building, BuildingPart, Path, Vec2, WorldData } from "@wc/shared";
 import type { BayRow } from "./a02Lots";
 import { plotPoint, type Volume } from "./a04Site";
 import { joinSidewalk } from "./a05Access";

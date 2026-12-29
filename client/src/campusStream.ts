@@ -110,7 +110,6 @@ export async function loadCampus(
     terrain,
     bounds: data.bounds,
     buildingDatums: data.buildingDatums,
-    bakedWalkways: data.walkways,
     obstacles: [] as TileObstacle[],
     stream,
   };

@@ -1,6 +1,8 @@
 import * as THREE from "three";
 import { clipPolylineToBounds, computeMapBounds } from "./bounds";
 import type { Railway, Vec2, WorldData } from "@wc/shared";
+import { computeMiterVectors, lerp2 } from "./geom2d";
+import { GrowableMeshBuilder } from "./meshBuilder";
 import { MASK_ANY_ROAD, MASK_MAIN_ROAD, MASK_WALKWAY, type PavementIndex } from "./pavement";
 import type { Terrain } from "./terrain";
 
@@ -9,105 +11,6 @@ const BALLAST_TOP_HALF = 1.45;
 const BALLAST_BOT_HALF = 2.25;
 const TIE_SPACING = 0.68;
 const MAST_SPACING = 44.0;
-
-/** Compact growable flat-shaded triangle accumulator with optional UVs. */
-class RailMeshBuilder {
-  private cap: number;
-  private count = 0;
-  private pos: Float32Array;
-  private norm: Float32Array;
-  private uv: Float32Array;
-  private col: Float32Array;
-
-  constructor(initialVerts = 8192) {
-    this.cap = initialVerts;
-    this.pos = new Float32Array(initialVerts * 3);
-    this.norm = new Float32Array(initialVerts * 3);
-    this.uv = new Float32Array(initialVerts * 2);
-    this.col = new Float32Array(initialVerts * 3);
-  }
-
-  private ensure(extra: number): void {
-    const needed = this.count + extra;
-    if (needed <= this.cap) return;
-    let next = this.cap;
-    while (next < needed) next *= 2;
-    const grow = (src: Float32Array, stride: number) => {
-      const dst = new Float32Array(next * stride);
-      dst.set(src.subarray(0, this.count * stride));
-      return dst;
-    };
-    this.pos = grow(this.pos, 3);
-    this.norm = grow(this.norm, 3);
-    this.uv = grow(this.uv, 2);
-    this.col = grow(this.col, 3);
-    this.cap = next;
-  }
-
-  pushTri(
-    ax: number, ay: number, az: number,
-    bx: number, by: number, bz: number,
-    cx: number, cy: number, cz: number,
-    col: THREE.Color,
-    uvScale = 4.0,
-  ): void {
-    const abx = bx - ax, aby = by - ay, abz = bz - az;
-    const acx = cx - ax, acy = cy - ay, acz = cz - az;
-    let nx = aby * acz - abz * acy;
-    let ny = abz * acx - abx * acz;
-    let nz = abx * acy - aby * acx;
-    const lenSq = nx * nx + ny * ny + nz * nz;
-    if (lenSq < 1e-12) return;
-    const inv = 1 / Math.sqrt(lenSq);
-    nx *= inv; ny *= inv; nz *= inv;
-
-    this.ensure(3);
-    let i3 = this.count * 3;
-    let i2 = this.count * 2;
-    const pos = this.pos, norm = this.norm, uv = this.uv, c = this.col;
-
-    pos[i3] = ax; pos[i3 + 1] = ay; pos[i3 + 2] = az;
-    norm[i3] = nx; norm[i3 + 1] = ny; norm[i3 + 2] = nz;
-    c[i3] = col.r; c[i3 + 1] = col.g; c[i3 + 2] = col.b;
-    uv[i2] = ax / uvScale; uv[i2 + 1] = -az / uvScale;
-
-    i3 += 3; i2 += 2;
-    pos[i3] = bx; pos[i3 + 1] = by; pos[i3 + 2] = bz;
-    norm[i3] = nx; norm[i3 + 1] = ny; norm[i3 + 2] = nz;
-    c[i3] = col.r; c[i3 + 1] = col.g; c[i3 + 2] = col.b;
-    uv[i2] = bx / uvScale; uv[i2 + 1] = -bz / uvScale;
-
-    i3 += 3; i2 += 2;
-    pos[i3] = cx; pos[i3 + 1] = cy; pos[i3 + 2] = cz;
-    norm[i3] = nx; norm[i3 + 1] = ny; norm[i3 + 2] = nz;
-    c[i3] = col.r; c[i3 + 1] = col.g; c[i3 + 2] = col.b;
-    uv[i2] = cx / uvScale; uv[i2 + 1] = -cz / uvScale;
-
-    this.count += 3;
-  }
-
-  pushQuad(
-    ax: number, ay: number, az: number,
-    bx: number, by: number, bz: number,
-    cx: number, cy: number, cz: number,
-    dx: number, dy: number, dz: number,
-    col: THREE.Color,
-    uvScale = 4.0,
-  ): void {
-    this.pushTri(ax, ay, az, bx, by, bz, cx, cy, cz, col, uvScale);
-    this.pushTri(ax, ay, az, cx, cy, cz, dx, dy, dz, col, uvScale);
-  }
-
-  toGeometry(): THREE.BufferGeometry | null {
-    if (this.count === 0) return null;
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute("position", new THREE.BufferAttribute(this.pos.subarray(0, this.count * 3), 3));
-    geo.setAttribute("normal", new THREE.BufferAttribute(this.norm.subarray(0, this.count * 3), 3));
-    geo.setAttribute("uv", new THREE.BufferAttribute(this.uv.subarray(0, this.count * 2), 2));
-    geo.setAttribute("color", new THREE.BufferAttribute(this.col.subarray(0, this.count * 3), 3));
-    return geo;
-  }
-}
 
 /** Procedural tileable crushed-granite gravel ballast texture. */
 function createBallastTexture(maxAnisotropy: number): THREE.CanvasTexture {
@@ -141,38 +44,6 @@ function createBallastTexture(maxAnisotropy: number): THREE.CanvasTexture {
   tex.anisotropy = Math.min(8, maxAnisotropy);
   tex.needsUpdate = true;
   return tex;
-}
-
-function lerp2(a: Vec2, b: Vec2, t: number): Vec2 {
-  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-}
-
-function computeMiterVectors(pts: Vec2[]): Vec2[] {
-  const n = pts.length;
-  const segN: Vec2[] = [];
-  for (let i = 0; i < n - 1; i++) {
-    const dx = pts[i + 1][0] - pts[i][0], dn = pts[i + 1][1] - pts[i][1];
-    const l = Math.hypot(dx, dn) || 1;
-    segN.push([-dn / l, dx / l]);
-  }
-  const miters: Vec2[] = new Array(n);
-  for (let i = 0; i < n; i++) {
-    if (i === 0) miters[i] = segN[0];
-    else if (i === n - 1) miters[i] = segN[n - 2];
-    else {
-      const a = segN[i - 1], b = segN[i];
-      let mx = a[0] + b[0], mn = a[1] + b[1];
-      const ml = Math.hypot(mx, mn);
-      if (ml < 1e-4) miters[i] = a;
-      else {
-        mx /= ml; mn /= ml;
-        const dot = Math.max(0.5, mx * a[0] + mn * a[1]);
-        const scale = Math.min(1.4, 1 / dot);
-        miters[i] = [mx * scale, mn * scale];
-      }
-    }
-  }
-  return miters;
 }
 
 interface TrackSeg {
@@ -407,10 +278,10 @@ export function buildRailways(
     }
   }
 
-  const ballastAcc = new RailMeshBuilder(16384);
-  const railSideAcc = new RailMeshBuilder(32768);
-  const railTopAcc = new RailMeshBuilder(16384);
-  const wireAcc = new RailMeshBuilder(8192);
+  const ballastAcc = new GrowableMeshBuilder(16384);
+  const railSideAcc = new GrowableMeshBuilder(32768);
+  const railTopAcc = new GrowableMeshBuilder(16384);
+  const wireAcc = new GrowableMeshBuilder(8192);
 
   const ballastTopCol = new THREE.Color(0x9a9da1);
   const ballastSlopeCol = new THREE.Color(0x74777b);
@@ -517,7 +388,7 @@ export function buildRailways(
 
   for (let ci = 0; ci < clippedTracks.length; ci++) {
     const { rw, pts } = clippedTracks[ci];
-    const miters = computeMiterVectors(pts);
+    const miters = computeMiterVectors(pts, 0.5, 1.4);
     const isBridge = !!rw.bridge;
     const isLightRailOnly = rw.kind === "light_rail";
 
@@ -539,7 +410,6 @@ export function buildRailways(
       for (let k = 0; k < chunkSteps; k++) {
         const t0 = k / chunkSteps;
         const t1 = (k + 1) / chunkSteps;
-        const tm = (t0 + t1) * 0.5;
         const a = lerp2(p0, p1, t0);
         const b = lerp2(p0, p1, t1);
         const mx = (a[0] + b[0]) * 0.5;

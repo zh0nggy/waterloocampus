@@ -8,25 +8,17 @@ import type { Terrain } from "../terrain";
 import { addPrism, color } from "./a05Shell";
 import { addRail } from "./a05Homes";
 import { addBoardFence } from "./a05Lots";
+import { beam, turned } from "./aCoreShared";
 import { addDrapedCap, addFlatCap, addLamppost, addRingWalls, buildGasStationCanopy, ensureCCW, type EastBuckets, type SurveyedTree } from "./eastShared";
 
 // Grounds of Westmount and Bauer (A11): the forecourt of the gas station,
 // fences, garden beds and street lights, and the fields and shelter in the
 // west of Waterloo Park. In local metres [east, north].
 
-const TIMBER = color(0x8a6749), DARK_TIMBER = color(0x5f4736), WHITE = color(0xeceae4), STEEL = color(0x6b7175), CONCRETE = color(0xc6c3bc), SEAT = color(0x9da3a8);
+const TIMBER = color(0x8a6749), WHITE = color(0xeceae4), STEEL = color(0x6b7175), CONCRETE = color(0xc6c3bc), SEAT = color(0x9da3a8);
 type P3 = [number, number, number];
 
-/** A square bar between two points in the scene. */
-function beam(b: EastBuckets, p: P3, q: P3, size: number, col: THREE.Color): void {
-  const d = new THREE.Vector3(q[0] - p[0], q[1] - p[1], q[2] - p[2]).normalize();
-  const s = new THREE.Vector3().crossVectors(d, Math.abs(d.y) > 0.9 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0)).normalize().multiplyScalar(size / 2), t = new THREE.Vector3().crossVectors(s, d).normalize().multiplyScalar(size / 2);
-  const at = (o: P3, i: number, j: number): P3 => [o[0] + s.x * i + t.x * j, o[1] + s.y * i + t.y * j, o[2] + s.z * i + t.z * j];
-  for (const [i, j, k, l] of [[-1, -1, 1, -1], [1, -1, 1, 1], [1, 1, -1, 1], [-1, 1, -1, -1]]) b.trim.quad(at(p, k, l), at(p, i, j), at(q, i, j), at(q, k, l), col);
-}
-
 const round = (e: number, n: number, r: number, sides = 8): Vec2[] => Array.from({ length: sides }, (_, i) => [e + Math.cos(i / sides * Math.PI * 2) * r, n + Math.sin(i / sides * Math.PI * 2) * r]);
-const turned = (e: number, n: number, w: number, d: number, yaw: number): Vec2[] => [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => [e + Math.cos(yaw) * i * w / 2 - Math.sin(yaw) * j * d / 2, n + Math.sin(yaw) * i * w / 2 + Math.cos(yaw) * j * d / 2]);
 
 /** Street lights on Westmount, Bauer and University. */
 export const A11_LAMPS: Vec2[] = [[168.4, -696.3], [199.5, -715.8], [230.1, -739.1], [258.6, -767.5], [280.8, -790.5], [300.4, -817.1], [316.3, -845.3], [330.6, -848.5], [356.1, -827.7], [389.7, -800.8], [420.4, -773.6], [445.1, -741.6], [472.4, -708.6], [104.2, -739], [93.8, -771.3], [98.6, -806], [92.4, -838], [353.2, -784]];

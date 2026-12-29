@@ -8,8 +8,9 @@ import { GROUND } from "./a15Levels";
 import { A15_BUILDINGS, A15_DATUM, hall } from "./a15Plans";
 import { a16Flights, COURTS as NORTH_COURTS } from "./a16Site";
 import { ZONES } from "./zones";
-import { A15_PLOT, a15Flights, BANKS, BEDS, COURTS, CREEK_WAYS, DOCK, doorAt, ENTRIES, EVEN, GRADE_CORE, GRADE_PLOT, GRADED, LEVEL_DOORS, LEVELS, MOUND, RETAINING, RING_SOUTH, SHALLOW, SLOPES } from "./a15Site";
+import { A15_PLOT, a15Flights, BANKS, BEDS, COURTS, CREEK_WAYS, doorAt, ENTRIES, EVEN, GRADE_CORE, GRADE_PLOT, GRADED, LEVEL_DOORS, LEVELS, MOUND, RETAINING, RING_SOUTH, SHALLOW, SLOPES } from "./a15Site";
 import { pointInRing as inRing, ringTest } from "./pavement";
+import { closed, createLattice, crossesSign as crosses, lengthOf, smooth, type LatticeLevel as Level } from "./siteLattice";
 import type { Terrain } from "./terrain";
 import { walkGrade } from "./walkGrade";
 
@@ -18,37 +19,8 @@ import { walkGrade } from "./walkGrade";
 // slope round the Physical Activities Complex and the banks follow the measured
 // tables. All of it eases into the ground of the neighbours round its rim.
 
-type Level = (x: number, z: number) => number;
-const X0 = -220, X1 = 176, Z0 = -302, Z1 = 292, W = X1 - X0 + 1, D = Z1 - Z0 + 1;
-const smooth = (t: number) => { const k = Math.max(0, Math.min(1, t)); return k * k * (3 - 2 * k); };
-const cell = (x: number, z: number) => Math.max(0, Math.min(D - 1, Math.round(z - Z0))) * W + Math.max(0, Math.min(W - 1, Math.round(x - X0)));
-const lengthOf = (line: Vec2[]) => line.slice(1).reduce((sum, [x, z], i) => sum + Math.hypot(x - line[i][0], z - line[i][1]), 0);
-const range = (points: Vec2[], reach = 0): [number, number, number, number] => {
-  const xs = points.map(p => p[0]), zs = points.map(p => p[1]);
-  return [Math.max(X0, Math.ceil(Math.min(...xs) - reach)), Math.max(Z0, Math.ceil(Math.min(...zs) - reach)), Math.min(X1, Math.floor(Math.max(...xs) + reach)), Math.min(Z1, Math.floor(Math.max(...zs) + reach))];
-};
-const each = (points: Vec2[], reach: number, then: (k: number, x: number, z: number) => void) => { const [a, b, c, d] = range(points, reach); for (let z = b; z <= d; z++) for (let x = a; x <= c; x++) then((z - Z0) * W + x - X0, x, z); };
-const within = (ring: Vec2[], then: (k: number, x: number, z: number) => void) => { const has = ringTest(ring); each(ring, 0, (k, x, z) => { if (has(x, z)) then(k, x, z); }); };
-
-/** Distance to a line and metres along it, for every lattice point within reach. */
-function beside(line: Vec2[], reach: number, then: (k: number, d: number, s: number) => void): number {
-  const near = new Map<number, [number, number]>(); let past = 0;
-  for (let i = 1; i < line.length; i++) {
-    const [a, b] = [line[i - 1], line[i]], u = b[0] - a[0], v = b[1] - a[1], len = Math.hypot(u, v); if (!len) continue;
-    each([a, b], reach, (k, x, z) => {
-      const t = Math.max(0, Math.min(1, ((x - a[0]) * u + (z - a[1]) * v) / (len * len))), d = Math.hypot(a[0] + t * u - x, a[1] + t * v - z), old = near.get(k);
-      if (d < reach && (!old || d < old[0])) near.set(k, [d, past + t * len]);
-    });
-    past += len;
-  }
-  for (const [k, [d, s]] of near) then(k, d, s);
-  return past;
-}
-const closed = (ring: Vec2[]) => [...ring, ring[0]];
-const crosses = ([a, b]: [Vec2, Vec2], x: number, z: number, u: number, v: number) => {
-  const side = (p: Vec2, q: Vec2, x: number, z: number) => (q[0] - p[0]) * (z - p[1]) - (q[1] - p[1]) * (x - p[0]);
-  return side(a, b, x, z) > 0 !== side(a, b, u, v) > 0 && side([x, z], [u, v], ...a) > 0 !== side([x, z], [u, v], ...b) > 0;
-};
+const X0 = -220, X1 = 176, Z0 = -302, Z1 = 292;
+const { W, D, cell, range, each, within, beside, blurred, steady: steadyLine } = createLattice(X0, X1, Z0, Z1);
 
 /** The value between lattice points, taken only from the near side of a wall. */
 const sampled = (h: Float32Array, walls: [Vec2, Vec2][] = []): Level => {
@@ -70,29 +42,8 @@ const sampled = (h: Float32Array, walls: [Vec2, Vec2][] = []): Level => {
     return weight ? sum / weight : h[cell(x, z)];
   };
 };
-function blurred(from: Float32Array, r: number): Float32Array {
-  const pass = (src: Float32Array, step: number, count: number, next: number, lines: number) => {
-    const to = new Float32Array(src.length);
-    for (let l = 0; l < lines; l++) for (let c = 0; c < count; c++) { let sum = 0; for (let q = -r; q <= r; q++) sum += src[l * next + Math.max(0, Math.min(count - 1, c + q)) * step]; to[l * next + c * step] = sum / (2 * r + 1); }
-    return to;
-  };
-  return pass(pass(from, 1, W, W, D), W, D, 1, W);
-}
-/** A walk made level across, with a steady grade. It eases into the ground beside it and at both ends. */
-function steady(h: Float32Array, line: Vec2[], core: number, wide: number, window: number, ends = 4): void {
-  const at = sampled(h), raw: number[] = [], total = lengthOf(line); let past = 0;
-  for (let i = 1; i < line.length; i++) {
-    const [a, b] = [line[i - 1], line[i]], len = Math.hypot(b[0] - a[0], b[1] - a[1]); if (len < 0.01) continue;
-    for (let s = raw.length; s <= past + len; s++) { const t = (s - past) / len; raw.push(at(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t)); }
-    past += len;
-  }
-  if (raw.length < 3 || Math.max(...raw) - Math.min(...raw) < 0.05) return;
-  let even = raw; for (let pass = 0; pass < 2; pass++) even = even.map((_, i) => { const r = Math.min(window, i, raw.length - 1 - i); let sum = 0; for (let q = i - r; q <= i + r; q++) sum += even[q]; return sum / (2 * r + 1); });
-  beside(line, wide, (k, d, s) => {
-    const q = Math.min(even.length - 1.001, s), i = Math.floor(q), y = even[i] + (even[i + 1] - even[i]) * (q - i);
-    h[k] += (y - h[k]) * smooth((wide - d) / (wide - core)) * smooth(s / ends) * smooth((total - s) / ends);
-  });
-}
+const steady = (h: Float32Array, line: Vec2[], core: number, wide: number, window: number, ends = 4) =>
+  steadyLine(h, line, core, wide, window, { ends, minSpread: 0.05, skipShort: true });
 /** A band of the given half width along a line. */
 const band = (line: Vec2[], half: number): Vec2[] => {
   const side = (off: number): Vec2[] => line.map((p, i) => { const a = line[Math.max(0, i - 1)], b = line[Math.min(line.length - 1, i + 1)], len = Math.hypot(b[0] - a[0], b[1] - a[1]); return [p[0] - (b[1] - a[1]) / len * off, p[1] + (b[0] - a[0]) / len * off]; });
@@ -135,7 +86,7 @@ export function a15Grades(terrain: Terrain, world: WorldData, others: GradeZone[
   for (const bank of BANKS) within(bank[0], (k, x, z) => { aim[k] = fall(bank, x, z) - A15_DATUM; });
   // The mound stands on the bank beside the garden
   { const has = ringTest(MOUND), edge = closed(MOUND); each(MOUND, 0, (k, x, z) => { if (has(x, z)) aim[k] += (Math.max(aim[k], 0.02) - aim[k]) * smooth(off(edge, x, z) / 5); }); }
-  aim = blurred(aim, 1) as Float32Array<ArrayBuffer>;
+  aim = blurred(aim, 1);
   for (let k = 0; k < aim.length; k++) aim[k] += datum;
   for (const { kind, court, bridge, width = 2.4, points } of world.paths) {
     if (court || bridge || kind !== "footway" && kind !== "sidewalk") continue;

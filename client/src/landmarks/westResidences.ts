@@ -2,7 +2,7 @@ import * as THREE from "three";
 import type { Building, ParkingLot, Vec2, WorldData } from "@wc/shared";
 import type { PavementIndex } from "../pavement";
 import { Terrain } from "../terrain";
-import { isInColleges } from "./colleges";
+import { distPointToSeg2, isInColleges } from "./colleges";
 import { WEST_RES_SAT_TREES } from "./westResidencesTrees";
 import {
   addDrapedCap,
@@ -332,16 +332,6 @@ const COL_YELLOW_BOLLARD = new THREE.Color(0xe5b822);
 const COL_ASPHALT_APRON = new THREE.Color(0xd2d5d9);
 
 // ---------- Local Geometry Helpers ----------
-
-function distPointToSeg2(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
-  const dx = bx - ax, dy = by - ay;
-  const l2 = dx * dx + dy * dy;
-  let t = l2 > 1e-6 ? ((px - ax) * dx + (py - ay) * dy) / l2 : 0;
-  if (t < 0) t = 0;
-  else if (t > 1) t = 1;
-  const ex = px - (ax + t * dx), ey = py - (ay + t * dy);
-  return ex * ex + ey * ey;
-}
 
 /** Sample median terrain height around a polygon perimeter (avoids single corner outliers). */
 function ringMedianTerrainY(ring: Vec2[], terrain: Terrain): number {

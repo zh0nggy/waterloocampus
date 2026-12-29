@@ -1,6 +1,5 @@
 import * as THREE from "three";
 import type { ParkingLot, Vec2, WorldData } from "@wc/shared";
-import { clearBays, drawBays } from "../a02Lots";
 import { A04_BUILDINGS, A04_LOT_IDS, A04_ROWS, inA04, PHILLIP_TAPER } from "../a04Site";
 import { site } from "../a05Site";
 import type { Obstacle } from "../collision";
@@ -11,9 +10,10 @@ import { buildA04Grounds } from "./a04Grounds";
 import { buildA04Homes } from "./a04Homes";
 import { buildA04West } from "./a04West";
 import { color } from "./a05Shell";
-import { addCar, addDrapedStripe, buildDistrictGrass, buildEastParkingLots, finalizeEastBuckets, makeEastBuckets } from "./eastShared";
+import { drawMarkedBays, LOT_WHITE } from "./aCoreShared";
+import { addDrapedStripe, buildDistrictGrass, buildEastParkingLots, finalizeEastBuckets, makeEastBuckets } from "./eastShared";
 
-export interface A04Result { group: THREE.Group; handledIds: Set<string>; handledParkingIds: Set<string>; obstacles: Obstacle[] }
+interface A04Result { group: THREE.Group; handledIds: Set<string>; handledParkingIds: Set<string>; obstacles: Obstacle[] }
 
 /** North side of Columbia from the railway to Batavia. */
 export function buildA04Landmarks(world: WorldData, parking: ParkingLot[], pavement: PavementIndex, terrain: Terrain, maxAnisotropy = 8): A04Result {
@@ -22,15 +22,13 @@ export function buildA04Landmarks(world: WorldData, parking: ParkingLot[], pavem
   buildA04West(b, group, terrain);
   buildA04East(b, group, terrain);
   buildA04Homes(b, group, terrain);
-  const obstacles = buildA04Grounds(b, group, pavement, terrain);
+  const obstacles = buildA04Grounds(b, pavement, terrain);
 
   const near = world.buildings.filter(({ footprint }) => footprint.some(([e, n]) => inA04(e, n)));
   const lots = parking.filter(l => A04_LOT_IDS.has(l.id));
   buildEastParkingLots(lots, b, pavement, terrain, near, 740411, [], A04_LOT_IDS);
-  const cars = [0xd8dce0, 0x3a424c, 0x9c2e2e, 0x6b747e, 0xf0efe9, 0x2c4b6e, 0x22252b, 0xb8b2a6].map(color), white = color(0xeeeadd), blue = color(0x2f66b0), yellow = color(0xe3b93f);
-  drawBays(clearBays(A04_ROWS, pavement, world.buildings), (p, q, half, accessible) =>
-    addDrapedStripe(b.paint, ...p, ...q, half, terrain, terrain.parkingLift + (accessible ? 0.012 : 0.014), accessible ? blue : white, 3),
-    ([e, n], heading, seed) => addCar(b.car, e, n, terrain.heightAt(e, n) + terrain.parkingLift + 0.005, heading, cars[(seed * 3) % 8]));
+  drawMarkedBays(A04_ROWS, world, b, pavement, terrain);
+  const white = LOT_WHITE, yellow = color(0xe3b93f);
 
   // Crossing bars at the mouths of the lots, with yellow tactile strips by the Hub.
   const bar = (p: Vec2, q: Vec2, half: number, col = white) => addDrapedStripe(b.paint, ...site(...p), ...site(...q), half, terrain, terrain.parkingLift + 0.016, col, 2);

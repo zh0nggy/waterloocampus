@@ -5,12 +5,12 @@ import { PATIO, PATIO_WALLS } from "../a14Site";
 import { DARK, GLASS, STEEL } from "./a04Walls";
 import { color } from "./a05Shell";
 import { Block, BRONZE, BRONZE_GLASS, foldedHall, IRON, PALE, pitch, ROOF, SILVER, SKY, steel, type Face } from "./a14Kit";
+import { boxRing as ring } from "./aCoreShared";
 
 // Engineering 2 and 3, Douglas Wright Engineering and Carl A. Pollock Hall, with
 // the bridges between them. Heights are above the shared datum.
 
 const ORANGE = color(0xd9906c), SPANDREL = color(0xc46645), COPING = color(0xd5d2ca), PLINTH = color(0xa79c8b), GREY = color(0x8b9194), SOFFIT = color(0xf4efe4);
-const ring = ([a, b, c, d]: Box): Vec2[] => [[a, d], [c, d], [c, b], [a, b]];
 
 /** A sloping or level glazed bridge between two buildings, open at both ends. */
 function bridge(m: Block, x: [number, number], z: [number, number], along: "x" | "z", at: (t: number) => [low: number, high: number], bays: number, { sill = 0.9, head = 0.75, col = PALE, glass = GLASS, levels = 1, blind = [] as number[] } = {}): void {

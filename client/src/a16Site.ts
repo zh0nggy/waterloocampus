@@ -27,13 +27,11 @@ export const A16_PIECES: Vec2[][] = A16_PLOTS.map(S);
 export const GATE_JUNCTION: Vec2[] = S([[-10.6, -459.6], [40.8, -459.6], [40.8, -451.4], [-10.6, -451.4]]);
 /** Laurel Trail beside this area and the next one, from Columbia Street down to the quad. It has one unbroken line. */
 export const onLaurel = (e: number, n: number): boolean => { const [x, z] = toSite(e, n); return x > 280 && x < 320 && z > -443 && z < -31; };
-/** The westbound half of Columbia Street beside the gate, so that both halves are paved as one with the crossing over them. */
-export const A16_SEAMS: Vec2[][] = [S([[-141, -466], [135, -466], [135, -458], [-141, -458]])];
 export const inPlot = (x: number, z: number): boolean => A16_PLOTS.some(ring => inside(x, z, ring));
 export const inA16 = (e: number, n: number): boolean => !inA14(e, n) && inPlot(...toSite(e, n));
 
 // ---- Courts ----
-const SLABS = CAMPUS_PAVING.slabs, TARMAC = CAMPUS_PAVING.tarmac;
+const SLABS = CAMPUS_PAVING.slabs;
 export const DIRT = 0x7d5a3e, BIKE = 0x5d666c;
 /** `street` is laid in the asphalt of Ring Road, other roads in that of the service drives. */
 export interface NorthCourt extends Court { street?: true }

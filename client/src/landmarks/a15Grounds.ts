@@ -8,7 +8,8 @@ import type { Terrain } from "../terrain";
 import { addLeafyShrub } from "./a05Buildings";
 import { addRail } from "./a05Homes";
 import { addPrism, color } from "./a05Shell";
-import { addDrapedCap, addDrapedStripe, addFlatCap, addLamppost, addRingWalls, type EastBuckets, type TreeKind } from "./eastShared";
+import { makeGroundsCtx } from "./aCoreShared";
+import { addDrapedCap, addFlatCap, addLamppost, addRingWalls, type EastBuckets, type TreeKind } from "./eastShared";
 import { DetailFrame } from "./ringRoadDetails";
 import { bench, bikeRack, picnicTable } from "./ringRoadFurniture";
 
@@ -61,10 +62,8 @@ const BINS: [number, number][] = [[119, -47.2], [119.9, -47.2], [120.8, -47.2], 
 export const isBedA15 = (x: number, z: number): boolean => [...BEDS, QNC_STRIP, ...CLAY, MOUND].some(ring => inside(x, z, ring)) || STONES.some(([a, c, w]) => Math.hypot(a - x, c - z) < w * 0.6);
 
 export function buildA15Grounds(b: EastBuckets, pavement: PavementIndex, terrain: Terrain): Obstacle[] {
-  const obstacles: Obstacle[] = [], ground = (x: number, z: number) => { const p = site(x, z); return terrain.heightAt(...p) + (pavement.inPathMask(...p, MASK_ALL_PATHS, 0) || onCourt(x, z) ? terrain.parkingLift : 0); };
-  const ring = (...p: Vec2[]): Vec2[] => p.map(q => site(...q)), square = (x: number, z: number, r: number) => ring([x - r, z - r], [x + r, z - r], [x + r, z + r], [x - r, z + r]);
-  const strip = (p: Vec2, q: Vec2, half: number): Vec2[] => { const len = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1, d: Vec2 = [-(q[1] - p[1]) / len * half, (q[0] - p[0]) / len * half]; return ring([p[0] + d[0], p[1] + d[1]], [q[0] + d[0], q[1] + d[1]], [q[0] - d[0], q[1] - d[1]], [p[0] - d[0], p[1] - d[1]]); };
-  const wall = (p: Vec2, q: Vec2, half: number, y0: number, y1: number, col = CONCRETE, solid = true, acc = b.panel) => { const r = strip(p, q, half); addRingWalls(acc, r, y0, y1, col); addFlatCap(acc, r, y1, col); if (solid) obstacles.push({ footprint: r, maxY: y1 }); };
+  const { obstacles, ground, ring, strip, wall } = makeGroundsCtx(b, pavement, terrain, onCourt, CONCRETE);
+  const square = (x: number, z: number, r: number) => ring([x - r, z - r], [x + r, z - r], [x + r, z + r], [x - r, z + r]);
   /** A straight wall whose top runs from one height to another. */
   const sloped = (p: Vec2, q: Vec2, half: number, y0: number, y1: number, y2: number) => {
     const r = strip(p, q, half), tops = [y1, y2, y2, y1], area = r.reduce((s, [e, n], i) => { const [u, v] = r[(i + 1) % 4]; return s + e * v - u * n; }, 0), order = area > 0 ? [0, 1, 2, 3] : [3, 2, 1, 0];

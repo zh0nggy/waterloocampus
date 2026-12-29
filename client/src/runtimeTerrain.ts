@@ -1,15 +1,4 @@
-import type { Building, Entrance, Path, Railway, TerrainMeta, Vec2, WorldData } from "@wc/shared";
-import {
-  MASK_ANY_ROAD,
-  MASK_ASPHALT_WALK,
-  MASK_CONCRETE_WALK,
-  MASK_WALKWAY,
-  PATH_KIND_BIT,
-  PavementIndex,
-  adjustParkingLotsForSidewalks,
-  connectParkingLotsToRoads,
-  pointInRing,
-} from "./pavement";
+import type { Building, Entrance, TerrainMeta, Vec2, WorldData } from "@wc/shared";
 import { StepIndex, type StepSurface } from "./stepSurfaces";
 import { turfRise } from "./turfEdge";
 
@@ -29,11 +18,6 @@ export interface RoadBridgeSpan {
   halfW: number;
   y0: number;
   y1: number;
-}
-
-export interface DistrictZonePoly {
-  ring: Vec2[];
-  pad: number;
 }
 
 /** Shared runtime contract satisfied by both full procedural `Terrain` and lightweight `RuntimeTerrain`. */
@@ -78,15 +62,10 @@ export interface RuntimeGradeInit {
   cols: number;
   rows: number;
   heights: Float32Array;
-  walkway: Float32Array;
   parkingLift: number;
-  lifts: Record<Path["kind"] | "asphalt", number>;
   curbRise: number;
   turfLift: number;
-  tracks: Railway[];
-  railProfile?: { start: number; step: number; profile: number[] };
   roadBridges: RoadBridgeSpan[];
-  districtZones: DistrictZonePoly[];
   tileCells: number;
   tileWidth: number;
   tileHeight: number;
@@ -115,32 +94,6 @@ interface MountedTileNav {
   raised?: CompiledFootprint;
   turf?: (e: number, n: number) => number;
   steps?: StepIndex;
-}
-
-interface CompiledZone {
-  ring: Vec2[];
-  pad: number;
-  pad2: number;
-  minX: number;
-  maxX: number;
-  minY: number;
-  maxY: number;
-}
-
-function distSqToRing(x: number, y: number, ring: Vec2[]): number {
-  let best = Infinity;
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    const a = ring[j], b = ring[i];
-    const ax = a[0], ay = a[1];
-    const dx = b[0] - ax, dy = b[1] - ay;
-    const len2 = dx * dx + dy * dy;
-    let t = len2 > 0 ? ((x - ax) * dx + (y - ay) * dy) / len2 : 0;
-    if (t < 0) t = 0; else if (t > 1) t = 1;
-    const ex = x - (ax + t * dx), ey = y - (ay + t * dy);
-    const d2 = ex * ex + ey * ey;
-    if (d2 < best) best = d2;
-  }
-  return best;
 }
 
 function compileFootprint(fp: TileFootprintRows | undefined): CompiledFootprint | undefined {
@@ -203,24 +156,18 @@ export class RuntimeTerrain implements TerrainSurface {
   readonly parkingLift: number;
 
   private readonly heights: Float32Array;
-  private readonly walkway: Float32Array;
   private readonly invSpanE: number;
   private readonly invSpanN: number;
-  private readonly lifts: Record<Path["kind"] | "asphalt", number>;
   private readonly curbRise: number;
   private readonly turfLift: number;
   private readonly roadBridges: RoadBridgeSpan[];
-  private readonly zones: CompiledZone[];
   private readonly tileCells: number;
   private readonly tileWidth: number;
   private readonly tileHeight: number;
-  private readonly world?: WorldData;
   private readonly buildingDatums = new WeakMap<Building, number>();
 
   private refinedGrid: (RefinedPatch | undefined)[] | null = null;
-  private walkRefinedGrid: (RefinedPatch | undefined)[] | null = null;
   private tileNav = new Map<number, MountedTileNav>();
-  private lazyPavement?: PavementIndex;
 
   constructor(init?: RuntimeGradeInit) {
     if (!init) {
@@ -236,13 +183,10 @@ export class RuntimeTerrain implements TerrainSurface {
       this.invSpanE = 1 / 2000;
       this.invSpanN = 1 / 2000;
       this.heights = new Float32Array(4);
-      this.walkway = new Float32Array(4);
       this.parkingLift = 0.055;
-      this.lifts = { arterial: 0.152, road: 0.146, service: 0.134, cycleway: 0.156, crossing: 0.16, sidewalk: 0.178, footway: 0.174, asphalt: 0.184 };
       this.curbRise = 0.075;
       this.turfLift = 0.055;
       this.roadBridges = [];
-      this.zones = [];
       this.tileCells = 24;
       this.tileWidth = 1;
       this.tileHeight = 1;
@@ -254,16 +198,13 @@ export class RuntimeTerrain implements TerrainSurface {
     this.cols = init.cols;
     this.rows = init.rows;
     this.heights = init.heights;
-    this.walkway = init.walkway;
     this.parkingLift = init.parkingLift;
-    this.lifts = init.lifts;
     this.curbRise = init.curbRise;
     this.turfLift = init.turfLift;
     this.roadBridges = init.roadBridges;
     this.tileCells = init.tileCells;
     this.tileWidth = init.tileWidth;
     this.tileHeight = init.tileHeight;
-    this.world = init.world;
 
     const spanE = Math.max(init.meta.maxE - init.meta.minE, 1e-6);
     const spanN = Math.max(init.meta.maxN - init.meta.minN, 1e-6);
@@ -271,18 +212,6 @@ export class RuntimeTerrain implements TerrainSurface {
     this.stepN = spanN / Math.max(init.rows - 1, 1);
     this.invSpanE = (init.cols - 1) / spanE;
     this.invSpanN = (init.rows - 1) / spanN;
-
-    this.zones = init.districtZones.map(({ ring, pad }) => {
-      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-      for (let i = 0; i < ring.length; i++) {
-        const x = ring[i][0], y = ring[i][1];
-        if (x < minX) minX = x;
-        if (x > maxX) maxX = x;
-        if (y < minY) minY = y;
-        if (y > maxY) maxY = y;
-      }
-      return { ring, pad, pad2: pad * pad, minX, maxX, minY, maxY };
-    });
 
     for (let i = 0; i < init.world.buildings.length && i < init.buildingDatums.length; i++) {
       this.buildingDatums.set(init.world.buildings[i], init.buildingDatums[i]);
@@ -304,7 +233,6 @@ export class RuntimeTerrain implements TerrainSurface {
     const refinedKeys: number[] = [];
     if (nav.refinedCells && nav.refinedSamples && nav.refinedCells.length > 0) {
       if (!this.refinedGrid) this.refinedGrid = new Array(this.cols * this.rows);
-      if (!this.walkRefinedGrid) this.walkRefinedGrid = new Array(this.cols * this.rows);
       const cells = nav.refinedCells;
       const samples = nav.refinedSamples;
       let offset = 0;
@@ -317,7 +245,7 @@ export class RuntimeTerrain implements TerrainSurface {
         const invSpanE = (size - 1) / this.stepE;
         const invSpanN = (size - 1) / this.stepN;
         const count = size * size;
-        const patch: RefinedPatch = {
+        this.refinedGrid[key] = {
           cols: size,
           minE,
           minN,
@@ -326,20 +254,7 @@ export class RuntimeTerrain implements TerrainSurface {
           heights: samples.subarray(offset, offset + count),
         };
         offset += count;
-        this.refinedGrid[key] = patch;
-        if (rawSize > 0) {
-          this.walkRefinedGrid[key] = patch;
-        } else {
-          this.walkRefinedGrid[key] = {
-            cols: size,
-            minE,
-            minN,
-            invSpanE,
-            invSpanN,
-            heights: samples.subarray(offset, offset + count),
-          };
-          offset += count;
-        }
+        if (rawSize <= 0) offset += count;
         refinedKeys.push(key);
       }
     }
@@ -357,11 +272,9 @@ export class RuntimeTerrain implements TerrainSurface {
   unmountTile(tileId: number): void {
     const mounted = this.tileNav.get(tileId);
     if (!mounted) return;
-    if (this.refinedGrid && this.walkRefinedGrid) {
+    if (this.refinedGrid) {
       for (let i = 0; i < mounted.refinedKeys.length; i++) {
-        const key = mounted.refinedKeys[i];
-        this.refinedGrid[key] = undefined;
-        this.walkRefinedGrid[key] = undefined;
+        this.refinedGrid[mounted.refinedKeys[i]] = undefined;
       }
     }
     this.tileNav.delete(tileId);
@@ -397,28 +310,6 @@ export class RuntimeTerrain implements TerrainSurface {
     return this.meta.baseElevationM + this.heightAt(east, north);
   }
 
-  private inDistrictGrade(e: number, n: number): boolean {
-    for (let i = 0; i < this.zones.length; i++) {
-      const z = this.zones[i];
-      if (e < z.minX - z.pad || e > z.maxX + z.pad || n < z.minY - z.pad || n > z.maxY + z.pad) continue;
-      if (pointInRing(e, n, z.ring)) return true;
-      if (z.pad > 0 && distSqToRing(e, n, z.ring) <= z.pad2) return true;
-    }
-    return false;
-  }
-
-  /** Lazily build the legacy OSM PavementIndex only if the player walks into an unverified area. */
-  private ensurePavement(): PavementIndex | undefined {
-    if (!this.lazyPavement && this.world) {
-      const parking = connectParkingLotsToRoads(
-        adjustParkingLotsForSidewalks(this.world.parking ?? [], this.world.paths),
-        this.world.paths,
-      );
-      this.lazyPavement = new PavementIndex(this.world.paths, parking);
-    }
-    return this.lazyPavement;
-  }
-
   surfaceHeightAt(east: number, north: number, from = Infinity): number {
     if (this.isFlat) return 0;
     let y = this.heightAt(east, north);
@@ -426,30 +317,7 @@ export class RuntimeTerrain implements TerrainSurface {
     const rise = tile
       ? (containsCompiled(tile.paved, east, north) ? 0 : containsCompiled(tile.raised, east, north) ? this.curbRise : undefined)
       : undefined;
-
-    if (rise !== undefined || (this.zones.length > 0 && this.inDistrictGrade(east, north))) {
-      y += rise !== undefined ? this.parkingLift + rise : (tile?.turf?.(east, north) ?? 0);
-    } else {
-      const pavement = this.ensurePavement();
-      if (pavement) {
-        const lotId = pavement.parkingIdAt(east, north);
-        if (lotId) {
-          y += this.parkingLift;
-        } else if (pavement.inPathMask(east, north, MASK_ANY_ROAD)) {
-          y += pavement.inPathMask(east, north, PATH_KIND_BIT.arterial) ? this.lifts.arterial
-            : pavement.inPathMask(east, north, PATH_KIND_BIT.road) ? this.lifts.road : this.lifts.service;
-        } else if (pavement.inPathMask(east, north, MASK_ASPHALT_WALK)) {
-          y = this.sampleGrid(this.walkway, this.walkRefinedGrid, east, north) + this.lifts.asphalt;
-        } else if (pavement.inPathMask(east, north, MASK_CONCRETE_WALK)) {
-          y = this.sampleGrid(this.walkway, this.walkRefinedGrid, east, north) +
-            (pavement.inPathMask(east, north, PATH_KIND_BIT.sidewalk) ? this.lifts.sidewalk : this.lifts.footway);
-        } else if (pavement.inPathMask(east, north, PATH_KIND_BIT.cycleway)) {
-          y = this.sampleGrid(this.walkway, this.walkRefinedGrid, east, north) + this.lifts.cycleway;
-        } else if (pavement.inPathMask(east, north, MASK_WALKWAY)) {
-          y += this.lifts.cycleway;
-        }
-      }
-    }
+    y += rise !== undefined ? this.parkingLift + rise : (tile?.turf?.(east, north) ?? 0);
 
     for (let i = 0; i < this.roadBridges.length; i++) {
       const br = this.roadBridges[i];

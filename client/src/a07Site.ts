@@ -130,7 +130,7 @@ const HOME_WALKS: Record<string, Vec2[]> = {
   w204014210: [[850.7, 164]], w219955621: [[902.7, 165.8]], w760622228: [[914, 193], [913.8, 188]], w760622229: [[892.8, 198.6], [892.8, 187.9]], w760622230: [[873.4, 187.9]], w760622231: [[852.9, 188.2]],
   "a07-195": [[1035.6, 272.6]], "a07-84": [[960.8, 417.2], [966, 416.4]],
 };
-const STEP = 0.166, TREAD = 0.3, LANDING = 1.15;
+const TREAD = 0.3, LANDING = 1.15;
 /** Rough rise at a door, for the length of the stairs. The stairs themselves measure the ground. */
 const TWIN: [string, number, Vec2] = ["w760622230", 11.07, [863.9, 187.9]]; // the second front door of the double house on University
 const homeFlights: FlightSpec[] = [...Object.values(A07_HOMES).filter(h => h.entry), { ...A07_HOMES[TWIN[0]], entry: [TWIN[1], 1.7] as [number, number] }].map(home => {
@@ -187,7 +187,6 @@ const blockFlights: FlightSpec[] = [
   ...[at("w729397108", [-4.6, -27.85], [11.3, -27.85])].map(([a, c]): FlightSpec => ({ x: a[0], z: a[1], dx: (a[0] - c[0]) / 15.9, dz: (a[1] - c[1]) / 15.9, width: 2.4, landing: 15.9, top: 8.65, tread: 0.32 })),
 ];
 export const a07Flights: FlightSpec[] = [...blockFlights, ...homeFlights];
-export const A07_HOME_FLIGHTS = homeFlights.length, A07_BLOCK_FLIGHTS = blockFlights.length;
 
 const near = (a: Vec2, b: Vec2, reach: number) => Math.hypot(a[0] - b[0], a[1] - b[1]) < reach;
 /** Mapped lanes and paths that the layout above replaces. */

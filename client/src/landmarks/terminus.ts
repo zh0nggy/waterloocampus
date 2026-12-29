@@ -4,10 +4,11 @@ import { CANOPY_IDS, enToTpr, tprToEN, platformBays, platformEdge, parkedBuses, 
 import { addLotSurface } from "./lotSurface";
 import type { Obstacle } from "../collision";
 import * as THREE from "three";
-import type { Building, ParkingLot, Path, Railway, Vec2, WorldData } from "@wc/shared";
+import type { Building, ParkingLot, Railway, Vec2, WorldData } from "@wc/shared";
 import { MASK_ALL_PATHS, MASK_ANY_ROAD, type PavementIndex } from "../pavement";
 import { Terrain } from "../terrain";
-import { hue2rgb } from "./eastShared";
+import { OutwardAccum } from "./accumBase";
+import { distSqToRing, hue2rgb, pointInRing, rng } from "./eastShared";
 
 const AVRIL_ID = "w731803685"; // Autonomous Vehicle Research and Intelligence Lab
 
@@ -92,99 +93,7 @@ const PLAZA_LAMP_UVS: { u: number; v: number }[] = [
   { u: 241.5, v: -5.5 },
 ];
 
-/** Deterministic PRNG (Mulberry32). */
-function rng(seed: number): () => number {
-  let s = seed >>> 0;
-  return () => {
-    s = (s + 0x6d2b79f5) >>> 0;
-    let t = Math.imul(s ^ (s >>> 15), 1 | s);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-class Accum {
-  pos: number[] = [];
-  norm: number[] = [];
-  uv: number[] = [];
-  col: number[] = [];
-
-  v(
-    x: number, y: number, z: number,
-    nx: number, ny: number, nz: number,
-    u: number, v: number,
-    r: number, g: number, b: number,
-  ): void {
-    this.pos.push(x, y, z);
-    this.norm.push(nx, ny, nz);
-    this.uv.push(u, v);
-    this.col.push(r, g, b);
-  }
-
-  tri(
-    a: [number, number, number],
-    b: [number, number, number],
-    c: [number, number, number],
-    col: THREE.Color,
-    ua: [number, number] = [0, 0],
-    ub: [number, number] = [1, 0],
-    uc: [number, number] = [0, 1],
-  ): void {
-    const abx = b[0] - a[0], aby = b[1] - a[1], abz = b[2] - a[2];
-    const acx = c[0] - a[0], acy = c[1] - a[1], acz = c[2] - a[2];
-    let nx = aby * acz - abz * acy;
-    let ny = abz * acx - abx * acz;
-    let nz = abx * acy - aby * acx;
-    const len = Math.hypot(nx, ny, nz);
-    if (len < 1e-6) return;
-    nx /= len; ny /= len; nz /= len;
-    this.v(a[0], a[1], a[2], nx, ny, nz, ua[0], ua[1], col.r, col.g, col.b);
-    this.v(b[0], b[1], b[2], nx, ny, nz, ub[0], ub[1], col.r, col.g, col.b);
-    this.v(c[0], c[1], c[2], nx, ny, nz, uc[0], uc[1], col.r, col.g, col.b);
-  }
-
-  quad(
-    a: [number, number, number],
-    b: [number, number, number],
-    c: [number, number, number],
-    d: [number, number, number],
-    col: THREE.Color,
-    uSpan = 1,
-    vSpan = 1,
-    uOff = 0,
-    vOff = 0,
-  ): void {
-    this.tri(a, b, c, col, [uOff, vOff], [uOff + uSpan, vOff], [uOff + uSpan, vOff + vSpan]);
-    this.tri(a, c, d, col, [uOff, vOff], [uOff + uSpan, vOff + vSpan], [uOff, vOff + vSpan]);
-  }
-
-  box(
-    cx: number, cy: number, cz: number,
-    sx: number, sy: number, sz: number,
-    yaw: number,
-    col: THREE.Color,
-    uScale = 1,
-    vScale = 1,
-  ): void {
-    const hx = sx * 0.5, hy = sy * 0.5, hz = sz * 0.5;
-    const c = Math.cos(yaw), s = Math.sin(yaw);
-    const pt = (lx: number, ly: number, lz: number): [number, number, number] => [
-      cx + lx * c + lz * s,
-      cy + ly,
-      cz - lx * s + lz * c,
-    ];
-    const p000 = pt(-hx, -hy, -hz), p100 = pt(hx, -hy, -hz);
-    const p110 = pt(hx, hy, -hz), p010 = pt(-hx, hy, -hz);
-    const p001 = pt(-hx, -hy, hz), p101 = pt(hx, -hy, hz);
-    const p111 = pt(hx, hy, hz), p011 = pt(-hx, hy, hz);
-    this.quad(p001, p101, p111, p011, col, sx / uScale, sy / vScale);
-    this.quad(p100, p000, p010, p110, col, sx / uScale, sy / vScale);
-    this.quad(p101, p100, p110, p111, col, sz / uScale, sy / vScale);
-    this.quad(p000, p001, p011, p010, col, sz / uScale, sy / vScale);
-    this.quad(p011, p111, p110, p010, col, sx / uScale, sz / vScale);
-    this.quad(p000, p100, p101, p001, col, sx / uScale, sz / vScale);
-  }
-
+class Accum extends OutwardAccum {
   /** Tilted beam connecting two 3D points with square cross-section `thick`. */
   strut(
     a: [number, number, number],
@@ -218,31 +127,6 @@ class Accum {
     }
   }
 
-  prism(
-    e: number, n: number,
-    y0: number, y1: number,
-    r0: number, r1: number,
-    sides: number,
-    col: THREE.Color,
-    capTop = true,
-  ): void {
-    const z = -n;
-    for (let i = 0; i < sides; i++) {
-      const a0 = (i / sides) * Math.PI * 2;
-      const a1 = ((i + 1) / sides) * Math.PI * 2;
-      const c0 = Math.cos(a0), s0 = Math.sin(a0);
-      const c1 = Math.cos(a1), s1 = Math.sin(a1);
-      const b0: [number, number, number] = [e + c0 * r0, y0, z + s0 * r0];
-      const b1: [number, number, number] = [e + c1 * r0, y0, z + s1 * r0];
-      const t1: [number, number, number] = [e + c1 * r1, y1, z + s1 * r1];
-      const t0: [number, number, number] = [e + c0 * r1, y1, z + s0 * r1];
-      this.quad(b1, b0, t0, t1, col);
-      if (capTop && r1 > 0.005) {
-        this.tri(t1, t0, [e, y1, z], col);
-      }
-    }
-  }
-
   canopyBlob(
     e: number, cy: number, n: number,
     rx: number, ry: number, rz: number,
@@ -270,16 +154,6 @@ class Accum {
         this.quad(p00, p10, p11, p01, col);
       }
     }
-  }
-
-  toGeometry(): THREE.BufferGeometry | null {
-    if (this.pos.length === 0) return null;
-    const g = new THREE.BufferGeometry();
-    g.setAttribute("position", new THREE.Float32BufferAttribute(this.pos, 3));
-    g.setAttribute("normal", new THREE.Float32BufferAttribute(this.norm, 3));
-    g.setAttribute("uv", new THREE.Float32BufferAttribute(this.uv, 2));
-    g.setAttribute("color", new THREE.Float32BufferAttribute(this.col, 3));
-    return g;
   }
 }
 
@@ -407,15 +281,6 @@ function ensureCCW(ring: Vec2[]): Vec2[] {
   return signedArea(clean) < 0 ? clean.reverse() : clean;
 }
 
-function pointInRing(x: number, y: number, ring: Vec2[]): boolean {
-  let inside = false;
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    const [xi, yi] = ring[i], [xj, yj] = ring[j];
-    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
-  }
-  return inside;
-}
-
 function distSqToSeg(x: number, y: number, ax: number, ay: number, bx: number, by: number): number {
   const dx = bx - ax, dy = by - ay;
   const len2 = dx * dx + dy * dy;
@@ -423,15 +288,6 @@ function distSqToSeg(x: number, y: number, ax: number, ay: number, bx: number, b
   if (t < 0) t = 0; else if (t > 1) t = 1;
   const ex = x - (ax + t * dx), ey = y - (ay + t * dy);
   return ex * ex + ey * ey;
-}
-
-function distSqToRing(x: number, y: number, ring: Vec2[]): number {
-  let best = Infinity;
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    const d2 = distSqToSeg(x, y, ring[j][0], ring[j][1], ring[i][0], ring[i][1]);
-    if (d2 < best) best = d2;
-  }
-  return best;
 }
 
 function distSqToPolyline(x: number, y: number, pts: Vec2[]): number {
@@ -1519,7 +1375,7 @@ function buildTerminusGrass(
 
 // ---------- Entry Point ----------
 
-export interface TerminusLandmarkResult {
+interface TerminusLandmarkResult {
   obstacles: Obstacle[];
   group: THREE.Group;
   handledIds: Set<string>;

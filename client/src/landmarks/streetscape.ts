@@ -12,7 +12,7 @@ import { hasA16Lamps, inA16, onRoadCourt } from "../a16Site";
 import { onA01Approach } from "./a01Frontages";
 import * as THREE from "three";
 import type { Building, ParkingLot, Path, Vec2, WorldData } from "@wc/shared";
-import { MASK_ALL_PATHS, MASK_ANY_ROAD, MASK_WALKWAY, type PavementIndex } from "../pavement";
+import { MASK_ANY_ROAD, MASK_WALKWAY, type PavementIndex } from "../pavement";
 import type { Terrain } from "../terrain";
 import {
   Accum,
@@ -503,7 +503,7 @@ function addCollectorStreetlight(buckets: EastBuckets, e: number, n: number, y: 
 
 function addTrafficSignalPole(
   buckets: EastBuckets,
-  signGroup: THREE.Group,
+  _signGroup: THREE.Group,
   e: number,
   n: number,
   y: number,

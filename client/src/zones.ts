@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { Vec2 } from "@wc/shared";
+import { pointInRing } from "./geom2d";
 import type { TerrainSurface } from "./runtimeTerrain";
 
 /**
@@ -50,12 +51,7 @@ export const STATUS_COLOR: Record<ZoneStatus, string> = { done: "#00c853", activ
 /** ID of the verification area containing a point, or undefined outside all of them. */
 export function zoneAt(e: number, n: number): string | undefined {
   for (const [id, ring] of ZONES) {
-    let inside = false;
-    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-      const [xi, yi] = ring[i], [xj, yj] = ring[j];
-      if (yi > n !== yj > n && e < ((xj - xi) * (n - yi)) / (yj - yi) + xi) inside = !inside;
-    }
-    if (inside) return id;
+    if (pointInRing(e, n, ring)) return id;
   }
 }
 

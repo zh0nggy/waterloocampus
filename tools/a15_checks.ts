@@ -1,5 +1,4 @@
-import assert from "node:assert/strict";
-import * as THREE from "three";
+import type * as THREE from "three";
 import type { Vec2, WorldData } from "@wc/shared";
 import { clearBays } from "../client/src/a02Lots";
 import { site, toSite } from "../client/src/a05Site";
@@ -9,7 +8,6 @@ import { a14Flights } from "../client/src/a14Site";
 import { a15Paint } from "../client/src/a15Paint";
 import { a16Flights } from "../client/src/a16Site";
 import { a15Flights, A15_LOTS, A15_RING, A15_ROWS, COURTS, doorAt, ENTRIES, BEDS, CLAY, MOUND, inA15, onCourt, RETAINING, SAIL_FLOOR, YARD_ROWS } from "../client/src/a15Site";
-import { insideRingRoad, isCampusSurface } from "../client/src/campusPaving";
 import { FootprintCollider, type Obstacle } from "../client/src/collision";
 import { BENCHES, LAMPS, RACKS } from "../client/src/landmarks/a15Grounds";
 import { SHELTER_POSTS, WALK_LIGHTS } from "../client/src/landmarks/a15Student";
@@ -21,6 +19,11 @@ import { OPENINGS } from "../client/src/landmarks/a04Walls";
 import { hangFaults, openingFaults, overRoadFaults, type Part, parts, pavedGrid } from "./part_checks";
 import { pavingFaults } from "./paving_checks";
 import { Drawn, sidewalkFaults, strayRoutes, walksOverCourts } from "./structure_checks";
+import {
+  assertAreaFaults, checkCampusStairs, checkCampusWalkEnds, checkDoorThresholds, checkEvenGrid, checkMappedRoutes,
+  checkRingRoadPaving, checkRoadObstacles, checkRouteRipple, checkVolumeBuildings, findAreaFlights, inFlights,
+  makeFurnitureClear, sayPlot as say,
+} from "./area_check_helpers";
 
 /** The neighbouring areas check their own parts. */
 const OURS = ({ name }: Part) => name.startsWith("student-science") && !/foliage|wire/.test(name);
@@ -33,17 +36,6 @@ const IN_LANE: [number, number, number, number][] = [
   // Walls and rails of the dock yard of the Student Life Centre
   [-135.5, -118.5, -111, -107],
 ];
-
-const say = (p: Vec2) => toSite(...p).map(v => v.toFixed(1)).join(",");
-/** Points along a line, with its direction and distance to the nearer end. */
-function* trace(points: Vec2[], step = 0.5): Generator<{ p: Vec2; u: Vec2; end: number }> {
-  const spans = points.slice(1).map((b, i) => Math.hypot(b[0] - points[i][0], b[1] - points[i][1])), total = spans.reduce((a, l) => a + l, 0);
-  let past = 0;
-  for (let i = 0; i < spans.length; past += spans[i++]) {
-    const [a, b] = [points[i], points[i + 1]], u: Vec2 = [(b[0] - a[0]) / spans[i], (b[1] - a[1]) / spans[i]];
-    for (let s = 0; s < spans[i]; s += step) yield { p: [a[0] + u[0] * s, a[1] + u[1] * s], u, end: Math.min(past + s, total - past - s) };
-  }
-}
 
 /** Strips and slopes in the paving that are meant to be: [x, z, radius, why]. */
 const PAVING_ALLOWED: [number, number, number, string][] = [[-59.3, -65.9, 1.5, "the foot of the steps at the south-west corner of the Student Life Centre"]];
@@ -67,104 +59,71 @@ export function scienceQuarterFaults(scene: THREE.Object3D, world: WorldData, te
   const what = (p: Vec2) => { const near = obstacles.filter(o => [[0, 0], [0.3, 0], [-0.3, 0], [0, 0.3], [0, -0.3]].some(([a, b]) => pointInRing(p[0] + a, p[1] + b, o.footprint))).map(o => `obstacle ${(o.minY ?? 0).toFixed(1)}..${(o.maxY ?? 0).toFixed(1)}`), b = collider.buildingAt(...p); return ` (${[b?.name ?? b?.id, ...near].filter(Boolean).join(", ") || "the edge of a building"})`; };
 
   // Campus paving on every walk inside Ring Road, and nowhere beyond it
-  for (const p of world.paths) if (p.kind === "footway" && !p.bridge && p.points.every(q => inA15(...q) && insideRingRoad(...toSite(...q)))) expect(p.surface !== undefined || p.court === true, "paving", `a walk without campus paving at ${say(p.points[0])}`);
-  for (const p of world.paths) if (isCampusSurface(p.surface) && p.kind !== "sidewalk" && p.points.some(q => inA15(...q))) for (const q of p.points) expect(insideRingRoad(...toSite(...q)), "ring", `campus paving beyond Ring Road at ${say(q)}`);
+  checkRingRoadPaving(world, inA15, COURTS, expect, { allowCourtFootway: true, scopeRingToArea: true, skipSidewalkRing: true, checkCourts: false });
 
   // Nothing stands on a road, a bike path or a crossing
-  for (const w of world.paths) if (!w.bridge && ["road", "arterial", "cycleway", "crossing"].includes(w.kind)) for (const { p, u, end } of trace(w.points, 0.4)) if (inA15(...p) && end > 0.3) for (const side of w.kind === "road" ? [-3.4, -1.8, 0, 1.8, 3.4] : [-0.8, 0, 0.8]) {
-    const q: Vec2 = [p[0] - u[1] * side, p[1] + u[0] * side]; expect(!collider.hit(...q, 0.1, surface(q) + 0.25), "road", `something stands on a ${w.kind} at ${say(q)}`);
-  }
+  checkRoadObstacles(world, inA15, surface, collider, expect, 3.4);
 
-  const steps = terrain.a05Steps?.flights ?? [], first = steps.findIndex(f => { const [x, z] = toSite(...f.origin); return Math.hypot(x - a15Flights[0].x, z - a15Flights[0].z) < 0.05; });
-  assert(first >= 0, "Missing A15 stairs");
-  const own = steps.slice(first, first + a15Flights.length);
+  const { own } = findAreaFlights(terrain, a15Flights, "A15");
   // Paving beside the open side of a stair stays level right up to it, and does not climb with the treads
   for (const { origin: [e, n], dir: [u, v], half, top, foot, length, landing, ramp } of own) if (!ramp && length > 1) for (const way of [-1, 1]) for (let s = 0.2 - landing; s < length - 0.4; s += 0.3) {
     const [near, away] = [half + 0.1, half + 0.7].map((w): Vec2 => [e + u * s - v * w * way, n + v * s + u * w * way]), tread = s < 0 ? top : top - (top - foot) * s / length, rise = ground(near) - ground(away);
     if (rise > 0.12 && tread - ground(away) - terrain.parkingLift > 0.5 && paved(near) && paved(away) && !nearWall(near, 0.4) && !nearWall(away, 0.4)) { expect(false, "stair side", `paving climbs ${rise.toFixed(2)} m against the steps at ${toSite(...near).map(c => c.toFixed(1))}`); break; }
   }
-  const onStairs = (p: Vec2, reach = 1) => own.some(({ origin: [x, y], dir: [u, v], half, length, landing }) => { const a = (p[0] - x) * u + (p[1] - y) * v, s = Math.abs(-(p[0] - x) * v + (p[1] - y) * u); return a > -landing - reach && a < length + reach && s < half + reach; });
+  const onStairs = (p: Vec2, reach = 1) => inFlights(own, p, reach);
   // Every walk runs on into other paving, a stair or a door
-  for (const { kind, bridge, points } of world.paths) if ((kind === "footway" || kind === "sidewalk") && !bridge) for (const [p, q] of [[points[0], points[1]], [points[points.length - 1], points[points.length - 2]]]) {
-    if (!inA15(...p)) continue;
-    const len = Math.hypot(p[0] - q[0], p[1] - q[1]) || 1, on = (d: number, s = 0): Vec2 => [p[0] + (p[0] - q[0]) / len * d - (p[1] - q[1]) / len * s, p[1] + (p[1] - q[1]) / len * d + (p[0] - q[0]) / len * s];
-    const [x, z] = toSite(...p), door = ENTRIES.some(entry => { const { p: [a, b] } = doorAt(entry); return Math.hypot(a - x, b - z) < 2.5; });
-    const met = door || onStairs(p, 0.8) || [0.5, 1].some(d => paved(on(d)) || onStairs(on(d)) || collider.buildingAt(...on(d))) || [-1.7, 1.7].some(s => paved(on(0, s))) || world.paths.some(w => w.points !== points && w.points.some(o => Math.hypot(o[0] - p[0], o[1] - p[1]) < 0.3));
-    expect(met, "end", `a ${kind} stops short at ${say(p)}`);
-  }
+  checkCampusWalkEnds(world, inA15, paved, onStairs, collider, (x, z) => ENTRIES.some(entry => { const { p: [a, b] } = doorAt(entry); return Math.hypot(a - x, b - z) < 2.5; }), expect);
 
   // The ground is level with every threshold, across the door and two metres out, and nothing stands there
-  for (const entry of ENTRIES) {
-    const { b, y, face, width, steps: raised } = entry, { p: [x, z], out: [u, v] } = doorAt(entry), name = `${world.buildings.find(q => q.id === b)?.name ?? b} ${face}`;
-    for (const d of raised ? [0.3, 0.6] : [0.5, 1.2, 2]) for (const s of [-0.45, 0, 0.45]) {
-      const p = site(x + u * d - v * s * width, z + v * d + u * s * width), h = surface(p);
-      expect(Math.abs(h - y) < 0.08, "door", `${name} at ${say(p)} is ${(100 * (h - y)).toFixed(0)} cm off its threshold`);
-      if (!raised) expect(paved(p), "door", `${name} opens onto grass at ${say(p)}`);
-    }
-    for (const d of raised ? [0.7] : [0.7, 1.3]) { const p = site(x + u * d, z + v * d); expect(!collider.hit(...p, 0.3, surface(p) + 0.25), "door", `${name} is blocked at ${say(p)}${what(p)}`); }
-  }
+  checkDoorThresholds(world, ENTRIES, entry => ({ ...doorAt(entry), y: entry.y }), surface, paved, collider, expect, { tol: 0.08, raisedDepths: [0.3, 0.6], blockedDetail: what });
   // Climb every stair on the middle and near both sides
-  own.forEach(({ origin: [x, y], dir: [u, v], half, top, foot, length, landing, ramp }, i) => {
-    if (length < 0.05) return;
-    const at = (s: number, side: number): Vec2 => [x + s * u - side * v, y + s * v + side * u];
-    for (const side of [0, 0.45 - half, half - 0.45]) {
-      // Steps that turn a corner run up into the flight round it
-      if ([0.2, 0.5, 0.8].some(t => { const h = surface(at(length * t, side)); return h > top - (top - foot) * t + 0.3 && h <= top + 0.02; })) { expect(paved(at(length / 2, side)) || onStairs(at(length / 2, side), 0), "stairs", `${i}: open corner at ${say(at(length / 2, side))}`); continue; }
-      let last = surface(at(-Math.min(0.3, landing / 2), side)); expect(Math.abs(last - top) < 0.05, "stairs", `${i}: the landing is at ${last.toFixed(2)}, not ${top.toFixed(2)}, at ${say(at(0, side))}`);
-      for (let s = 0; s < length + 1; s += 0.1) {
-        const p = at(s, side), h = surface(p); if (s > length + 0.2 && ENTRIES.some(q => { const { p: [a, b], out: [m, n] } = doorAt(q), [c, d] = toSite(...p); return Math.abs((c - a) * m + (d - b) * n) < 0.8 && Math.abs((c - a) * n - (d - b) * m) < q.width / 2 + 1; })) break;
-        expect(h <= last + 0.04 && last - h < 0.25, "stairs", `${i}: ${(100 * (h - last)).toFixed(0)} cm step at ${say(p)}`); expect(!collider.hit(...p, 0.25, h + 0.25), "stairs", `${i}: blocked at ${say(p)}${what(p)}`); if (s < length) expect(h >= ground(p) - 0.02, "stairs", `${i}: under the ground at ${say(p)}`);
-        last = h;
-      }
-      expect(Math.abs(last - foot) < 0.22, "stairs", `${i}: ends ${(100 * (last - foot)).toFixed(0)} cm from its foot at ${say(at(length, side))}`);
-    }
+  checkCampusStairs(own, surface, ground, collider, expect, {
+    skipFlight: f => f.length < 0.05,
+    edgeInset: 0.45,
+    endPad: 1,
+    tolLanding: 0.05,
+    maxUp: 0.04,
+    maxDown: 0.25,
+    tolFoot: 0.22,
+    includeSpotOnEndpoints: true,
+    blockedDetail: what,
+    cornerCheck: ({ top, foot, length }, i, side, at) => {
+      if (![0.2, 0.5, 0.8].some(t => { const h = surface(at(length * t, side)); return h > top - (top - foot) * t + 0.3 && h <= top + 0.02; })) return false;
+      expect(paved(at(length / 2, side)) || onStairs(at(length / 2, side), 0), "stairs", `${i}: open corner at ${say(at(length / 2, side))}`);
+      return true;
+    },
+    stopWalk: (f, s, p) => s > f.length + 0.2 && ENTRIES.some(q => { const { p: [a, b], out: [m, n] } = doorAt(q), [c, d] = toSite(...p); return Math.abs((c - a) * m + (d - b) * n) < 0.8 && Math.abs((c - a) * n - (d - b) * m) < q.width / 2 + 1; }),
+    checkGround: (f, s) => s < f.length,
   });
 
   // Every route is open, level across and even
-  let mapped = 0;
-  for (const path of world.paths) {
-    const drive = ["arterial", "road", "service"].includes(path.kind);
-    for (const { p: [e, n], u, end } of trace(path.points)) {
-      if (!inA15(e, n) || path.bridge) continue;
-      mapped++;
-      const r = Math.min((path.width ?? 2) * 0.45, 3), side = (s: number): Vec2 => [e - u[1] * s * r, n + u[0] * s * r];
-      if (end > (drive ? 3 : 0.8)) expect([0, 0.7, -0.7].some(s => !collider.hit(...side(s), drive ? 0.9 : 0.35, surface(side(s)) + 0.25)), "blocked", `${path.kind} at ${say([e, n])}${what([e, n])}`);
-      if (path.kind === "crossing" || end < 2 || onStairs([e, n], 2.2) || nearWall([e, n], r + 1.2)) continue;
-      const lean = Math.abs(ground(side(1)) - ground(side(-1))) / (2 * r), climb = Math.abs(ground([e + u[0], n + u[1]]) - ground([e - u[0], n - u[1]])) / 2;
-      expect(lean < (path.court ? 0.125 : drive ? 0.095 : 0.12), "lean", `${path.kind}${path.court ? " court" : ""} ${(100 * lean).toFixed(1)}% at ${say([e, n])}`);
-      expect(climb < (drive ? 0.135 : 0.14), "climb", `${path.kind} ${(100 * climb).toFixed(1)}% at ${say([e, n])}`);
-    }
-  }
+  const mapped = checkMappedRoutes(world, inA15, (e, n) => ground([e, n]), (e, n) => surface([e, n]), collider, expect, {
+    skipGrade: (_path, p, _end, _drive, r) => onStairs(p, 2.2) || nearWall(p, r + 1.2),
+    maxLean: (path, _p, drive) => (path.court ? 0.125 : drive ? 0.095 : 0.12),
+    maxClimb: (_path, _p, drive) => (drive ? 0.135 : 0.14),
+    blockedDetail: what,
+  });
   // Ring Road and the trail beside it do not lean or ripple
-  for (const w of world.paths) if (w.name === "Ring Road" || w.kind === "cycleway" && w.points.length > 30) for (const { p: [e, n], u, end } of trace(w.points)) {
-    if (!inA15(e, n) || end < 14 || pointInRing(e, n, A15_RING) !== true) continue; const half = w.kind === "road" ? 3.2 : 1.2;
-    const h = (along: number, over = 0) => ground([e + u[0] * along - u[1] * over, n + u[1] * along + u[0] * over]), lean = Math.abs(h(0, half) - h(0, -half)) / (2 * half), wave = Math.max(...[-half, 0, half].map(o => Math.abs(h(4, o) + h(-4, o) - 2 * h(0, o)) / 2));
-    expect(lean < 0.03 && wave < 0.07, "ripple", `${w.kind} leans ${(100 * lean).toFixed(1)}% and waves ${(100 * wave).toFixed(1)} cm at ${say([e, n])}`);
-  }
+  checkRouteRipple(
+    world.paths.filter(w => w.name === "Ring Road" || (w.kind === "cycleway" && w.points.length > 30)).map(w => ({
+      line: w.points, half: w.kind === "road" ? 3.2 : 1.2, kind: w.kind, minEnd: -1,
+      filter: ([e, n], end) => inA15(e, n) && end >= 14 && pointInRing(e, n, A15_RING) === true,
+    })),
+    ground, expect, { maxLean: 0.03, maxWave: 0.07, faultKind: "ripple" },
+  );
   // Courts and lots have no hollows, ridges or steep places
   let spots = 0;
   const inBuilding = (x: number, z: number) => Object.values(A15_PLANS).some(({ volumes }) => volumes.some(v => v.from < 0 && pointInRing(x, z, v.ring)));
-  const even = (name: string, ring: Vec2[], keep: (x: number, z: number) => boolean, slope: number) => {
-    const xs = ring.map(p => p[0]), zs = ring.map(p => p[1]);
-    for (let x = Math.min(...xs) + 1; x < Math.max(...xs); x += 1.5) for (let z = Math.min(...zs) + 1; z < Math.max(...zs); z += 1.5) {
-      if (!inA15(...site(x, z)) || ![[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]].every(([a, b]) => keep(x + a, z + b)) || onStairs(site(x, z), 1.6) || nearWall(site(x, z), 2.6)) continue;
-      const h = (a: number, b: number) => ground(site(x + a, z + b)), tilt = Math.hypot(h(1, 0) - h(-1, 0), h(0, 1) - h(0, -1)) / 2, bend = Math.max(Math.abs(h(1, 0) + h(-1, 0) - 2 * h(0, 0)), Math.abs(h(0, 1) + h(0, -1) - 2 * h(0, 0)));
-      expect(tilt < slope && bend < 0.13, name, `tilts ${(100 * tilt).toFixed(1)}% and bends ${(100 * bend).toFixed(1)} cm at ${x.toFixed(1)},${z.toFixed(1)}`); spots++;
-    }
-  };
-  COURTS.forEach(({ ring, lawns }, i) => even(`court ${i}`, ring, (x, z) => pointInRing(x, z, ring) && !lawns?.some(l => pointInRing(x, z, l)) && !inBuilding(x, z), 0.15));
-  for (const [id, ring] of Object.entries(A15_LOTS)) even(`lot ${id}`, ring.map(p => toSite(...p)), (x, z) => pointInRing(...site(x, z), ring), 0.06);
+  const skipEven = (x: number, z: number) => !inA15(...site(x, z)) || onStairs(site(x, z), 1.6) || nearWall(site(x, z), 2.6);
+  COURTS.forEach(({ ring, lawns }, i) => {
+    spots += checkEvenGrid(`court ${i}`, ring, (x, z) => pointInRing(x, z, ring) && !lawns?.some(l => pointInRing(x, z, l)) && !inBuilding(x, z), ground, expect, { maxTilt: 0.15, maxBend: 0.13, skip: skipEven });
+  });
+  for (const [id, ring] of Object.entries(A15_LOTS)) {
+    spots += checkEvenGrid(`lot ${id}`, ring.map(p => toSite(...p)), (x, z) => pointInRing(...site(x, z), ring), ground, expect, { maxTilt: 0.06, maxBend: 0.13, skip: skipEven });
+  }
 
   // Furniture leaves the way free
-  const clear = (what: string, x: number, z: number, reach: number, walks: boolean) => {
-    const p = site(x, z);
-    for (const path of world.paths) if (!path.bridge && (walks && !path.court || ["road", "service", "arterial", "cycleway"].includes(path.kind))) for (let i = 1; i < path.points.length; i++) {
-      const [a, b] = [path.points[i - 1], path.points[i]], u = b[0] - a[0], v = b[1] - a[1], t = Math.max(0, Math.min(1, ((p[0] - a[0]) * u + (p[1] - a[1]) * v) / (u * u + v * v || 1))), d = Math.hypot(p[0] - a[0] - t * u, p[1] - a[1] - t * v);
-      expect(d > (path.court ? 0.9 : (path.width ?? 2) / 2) + reach, "furniture", `${what} at ${x},${z} stands ${d.toFixed(1)} m from the middle of a ${path.kind}`);
-    }
-    expect(!inBuilding(x, z) && !pavement.inParking(...p) && !onStairs(p, 0.3), "furniture", `${what} at ${x},${z} stands in a building, a lot or on a stair`);
-    for (const { ring, road } of COURTS) if (road) expect(!pointInRing(x, z, ring), "furniture", `${what} at ${x},${z} stands in a lane`);
-  };
+  const clear = makeFurnitureClear(world, pavement, COURTS, inBuilding, onStairs, expect, "walks");
   for (const [x, z] of LAMPS) clear("lamp", x, z, 0.1, true);
   for (const [x, z] of WALK_LIGHTS) clear("low light", x, z, 0.1, true);
   for (const [x, z] of BENCHES) clear("bench", x, z, 0.2, false);
@@ -245,21 +204,10 @@ export function scienceQuarterFaults(scene: THREE.Object3D, world: WorldData, te
   { const [a, b, c, d] = SAIL_FLOOR, y = A15_DATUM + 0.1; for (const [x, z] of [[a + 0.5, b + 0.5], [c - 0.5, d - 0.5], [(a + c) / 2, b + 1]] as Vec2[]) expect(Math.abs(surface(site(x, z)) - y) < 0.03, "sail", `no floor at ${x.toFixed(1)},${z.toFixed(1)}`); let tables = 0; for (let x = a; x < c; x += 0.4) for (let z = b; z < d; z += 0.4) if (drawn.column(x, z).some(h => h > y + 0.6 && h < y + 0.9)) tables++; expect(tables > 20, "sail", "there are no tables under the sail"); }
 
   // Each building stands once, is solid and is closed on top at the height of its volumes
-  const built = scene.getObjectByName("student-science-landmarks"), down = new THREE.Raycaster();
+  const built = scene.getObjectByName("student-science-landmarks");
   if (!built) { expect(false, "building", "the A15 buildings are missing"); return { faults, summary: "ground only" }; }
   scene.updateMatrixWorld(true);
-  let roofs = 0;
-  for (const [id, { volumes, datum }] of Object.entries(A15_PLANS)) {
-    expect(world.buildings.filter(b => b.id === id).length === 1, "building", `${id} does not appear once`);
-    for (const { ring, to, from } of volumes) {
-      const [x, z] = [0, 1].map(k => (Math.min(...ring.map(p => p[k])) + Math.max(...ring.map(p => p[k]))) / 2); if (!pointInRing(x, z, ring)) continue;
-      const high = Math.max(...volumes.filter(v => pointInRing(x, z, v.ring)).map(v => v.to)); if (high !== to || to < 2) continue;
-      const [e, n] = site(x, z); down.set(new THREE.Vector3(e, 200, -n), new THREE.Vector3(0, -1, 0));
-      const top = down.intersectObject(built, true).find(h => h.point.y < to + datum + 6)?.point.y ?? -Infinity, want = to + datum;
-      expect(top > want - 1.3, "roof", `${id} is ${top.toFixed(1)} m high at ${x.toFixed(0)},${z.toFixed(0)}, not ${want.toFixed(1)}`); roofs++;
-      if (from < 0 && to > 2) expect(collider.hit(e, n, 0.25, ground([e, n]) + 0.4), "building", `${id} is not solid at ${x.toFixed(0)},${z.toFixed(0)}`);
-    }
-  }
+  const roofs = checkVolumeBuildings(built, world, A15_PLANS, collider, ground, expect, { tolLow: 1.3, capHitAbove: 6 });
   // Concrete walls round the dock and the sunken court, the lawn wall and the upright panels: solid, and as high as they should be [x, z, top above the entrances]
   const upright: [Vec2, number][] = [[hall(-176.1, -6), 0], [hall(-176.1, -25), 0], [hall(-170, -28.6), 0], [hall(-161.9, 4), 0], [[1.3, 148], 1.3], [[-3, 140.4], 1.3], [[-9, 140.4], 1.3], [[-12.2, 141.5], 1.3], [hall(-227.6, -40), -1.2], [[-54.15, 78.85], 3], [[-91.28, -146.25], 1], [[19.7, -81.3], 1.2], [[-21.8, -59.5], 0.7], [[-26.1, -63], 0.7], [[-29.8, -57.9], 7], [[-40, -79.85], 0], [[13, -145.65], 4], [[-9.2, -148.3], 4], [[107, -43.5], 0.4], [[-25.35, 129.8], 1.3], [[-37.75, 135.9], 1.3]];
   for (const [[x, z], top] of upright) { const [e, n] = site(x, z), high = Math.max(-99, ...obstacles.filter(o => pointInRing(e, n, o.footprint)).map(o => o.maxY ?? 99)) - A15_DATUM; expect(high > top - 0.1, "wall", `at ${x.toFixed(1)},${z.toFixed(1)} is ${high.toFixed(1)} m high, not ${top}`); }
@@ -267,7 +215,5 @@ export function scienceQuarterFaults(scene: THREE.Object3D, world: WorldData, te
 }
 
 export function checkScienceQuarter(scene: THREE.Object3D, world: WorldData, terrain: Terrain, obstacles: Obstacle[]): void {
-  const { faults, summary } = scienceQuarterFaults(scene, world, terrain, obstacles);
-  assert(!faults.length, `${faults.length} A15 faults:\n${faults.slice(0, 60).map(f => f.join(": ")).join("\n")}`);
-  console.log(`A15: ${summary} passed.`);
+  assertAreaFaults("A15", scienceQuarterFaults(scene, world, terrain, obstacles));
 }

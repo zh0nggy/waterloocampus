@@ -174,25 +174,3 @@ export interface WorldData {
   waterways?: Waterway[];
   railways?: Railway[];
 }
-
-/** What a player broadcasts each network tick. x/z are Three.js world coords (z = -north). */
-export interface PlayerState {
-  id: string;
-  name: string;
-  x: number;
-  y: number;
-  z: number;
-  yaw: number;
-}
-
-export type ClientMessage =
-  | { type: "hello"; name: string }
-  | { type: "move"; x: number; y: number; z: number; yaw: number };
-
-export type ServerMessage =
-  | { type: "welcome"; id: string; players: PlayerState[] }
-  | { type: "join"; player: PlayerState }
-  | { type: "leave"; id: string }
-  | { type: "state"; players: PlayerState[] };
-
-export const TICK_RATE_HZ = 15;

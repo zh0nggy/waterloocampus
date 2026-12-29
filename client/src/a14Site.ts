@@ -171,13 +171,11 @@ export const COURTS: Court[] = [
 export const LANDING_EAST: Vec2[] = [[320, 19.2], [323.4, 18.9], [326.4, 27.9], [328.6, 23.8], [332.3, 23.8], [334.3, 30], [336.5, 33.4], [339.6, 35.4], [340.3, 39.9], [338.3, 42.6], [334.6, 42.6], [331, 40], [334.5, 50], [339, 63.6], [335, 63.5], [330.5, 52], [327.5, 43], [323.5, 32]];
 /** The yard behind the sheds of Physics meets its lawn without a raised curb. */
 export const FLUSH: Vec2[][] = [S([[190.6, 45], [198.4, 45], [198.4, 60.4], [195.9, 78], [193, 78], [190.6, 66]]), /* The south end of the crossing by Engineering 3 */ S([[320.5, 49], [324.4, 49], [324.4, 51.2], [320.5, 51.2]]), /* The drive to the loading door of Engineering 3, which a walk crosses */ S([[265, -18.6], [272.6, -18.6], [272.6, -9.3], [265, -9.3]])];
-/** Any planted island inside a court. */
-export const LAWNS: Vec2[][] = [...ISLANDS, ...COURT_LAWNS];
 
 // ---- Entrances: threshold above sea level and the way the door faces ----
 export type Facing = "N" | "E" | "S" | "W";
 export interface Entry { b: string; at: Vec2; y: number; face: Facing; width: number; /** Reached by steps, so the ground outside keeps its own level. */ steps?: boolean }
-const [E2_, DWE_, CPH_, E3_, PHY_, EIT_, RCH_, LIB_, HOUSE_] = ["w43250604", "w147379102", "w43250635", "w43250605", "w43250631", "w188703119", "w43250607", "w43250626", "w145890265"];
+const [E2_, DWE_, CPH_, E3_, PHY_, EIT_, RCH_, , HOUSE_] = ["w43250604", "w147379102", "w43250635", "w43250605", "w43250631", "w188703119", "w43250607", "w43250626", "w145890265"];
 export const FLOOR = -1.68 + A14_DATUM, HALL = 1.34 + A14_DATUM, MAIN = 2.03 + A14_DATUM, PATIO = -0.925 + A14_DATUM, COURT = -2.58 + A14_DATUM, LOBBY = 1.51 + A14_DATUM, DOCK = 1.45 + A14_DATUM, /** Asphalt at the foot of the dock steps of EIT. */ DOCK_YARD = 0.13 + A14_DATUM, SHOP = 0.78 + A14_DATUM;
 export const ENTRIES: Entry[] = [
   { b: E2_, at: [199, 153], y: 1.8, face: "W", width: 2 }, { b: E2_, at: [260, 164.3], y: FLOOR, face: "W", width: 2.6 }, { b: E2_, at: [269.2, 164.3], y: FLOOR, face: "E", width: 2.6 },

@@ -1,4 +1,7 @@
 import type { ParkingLot, Path, PathKind, Vec2 } from "@wc/shared";
+import { pointInRing } from "./geom2d";
+
+export { pointInRing };
 
 interface Box2D {
   minX: number;
@@ -58,11 +61,11 @@ export const MASK_ALL_PATHS = 127;
 export const MASK_CONCRETE_WALK = 128;
 export const MASK_ASPHALT_WALK = 256;
 const UNIT_PAVING: ReadonlySet<string> = new Set(["slabs", "pavers", "planks", "herringbone", "setts"]);
-export function isConcreteWalk(p: Path): boolean {
+function isConcreteWalk(p: Path): boolean {
   return !p.bridge && (p.kind === "sidewalk" || (p.kind === "footway" && (!p.surface || UNIT_PAVING.has(p.surface))));
 }
 
-export function isAsphaltWalk(p: Path): boolean {
+function isAsphaltWalk(p: Path): boolean {
   return !p.bridge && p.kind === "footway" && p.surface === "asphalt";
 }
 
@@ -112,34 +115,6 @@ export function forEachCurbRun(
       start = t;
     }
   }
-}
-
-const RING_BOX_CACHE = new WeakMap<Vec2[], [number, number, number, number]>();
-
-export function pointInRing(x: number, y: number, ring: Vec2[]): boolean {
-  const n = ring.length;
-  if (n >= 6) {
-    let box = RING_BOX_CACHE.get(ring);
-    if (!box) {
-      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-      for (let i = 0; i < n; i++) {
-        const px = ring[i][0], py = ring[i][1];
-        if (px < minX) minX = px; if (px > maxX) maxX = px;
-        if (py < minY) minY = py; if (py > maxY) maxY = py;
-      }
-      box = [minX, maxX, minY, maxY];
-      RING_BOX_CACHE.set(ring, box);
-    }
-    if (x < box[0] || x > box[1] || y < box[2] || y > box[3]) return false;
-  }
-  let inside = false;
-  for (let i = 0, j = n - 1; i < n; j = i++) {
-    const yi = ring[i][1], yj = ring[j][1];
-    if ((yi > y) === (yj > y)) continue;
-    const xi = ring[i][0], xj = ring[j][0];
-    if (x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
-  }
-  return inside;
 }
 
 /** Prepare a fixed outline once for repeated grass and terrain samples. */
@@ -201,7 +176,7 @@ export class PavementIndex {
   private lotStamp: Uint32Array;
   private stamp = 0;
 
-  constructor(paths: Path[], parking: ParkingLot[], private cellSize = 20) {
+  constructor(paths: Path[], parking: ParkingLot[], cellSize = 20) {
     this.invCellSize = 1 / cellSize;
     const segTemp = new Map<number, number[]>();
     let sMinCx = Infinity, sMaxCx = -Infinity, sMinCy = Infinity, sMaxCy = -Infinity;
@@ -880,14 +855,6 @@ export function connectParkingLotsToRoads(parking: ParkingLot[], paths: Path[]):
 
     return { ...lot, footprint: nextRing };
   });
-}
-
-export function isCrossing(kind: PathKind): boolean {
-  return kind === "crossing";
-}
-
-export function isMainRoad(kind: PathKind): boolean {
-  return kind === "arterial" || kind === "road";
 }
 
 export function isAnyRoad(kind: PathKind): boolean {

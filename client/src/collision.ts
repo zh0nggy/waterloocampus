@@ -1,4 +1,5 @@
 import type { Building, Entrance, Vec2 } from "@wc/shared";
+import { pointInRing } from "./geom2d";
 import { RuntimeTerrain, type TerrainSurface, type TileObstacle } from "./runtimeTerrain";
 
 export interface Obstacle {
@@ -217,8 +218,8 @@ function polyBox(poly: Vec2[]): { minX: number; minY: number; maxX: number; maxY
 }
 
 function pointInSolid(x: number, y: number, outer: Vec2[], holes: Vec2[][]): boolean {
-  if (!pointInPolygon(x, y, outer)) return false;
-  for (const hole of holes) if (pointInPolygon(x, y, hole)) return false;
+  if (!pointInRing(x, y, outer)) return false;
+  for (const hole of holes) if (pointInRing(x, y, hole)) return false;
   return true;
 }
 
@@ -228,15 +229,6 @@ function hitsSolidPolygon(x: number, y: number, radius: number, outer: Vec2[], h
   if (distToPolygon(x, y, outer) < radius) return true;
   for (const hole of holes) if (distToPolygon(x, y, hole) < radius) return true;
   return false;
-}
-
-function pointInPolygon(x: number, y: number, poly: Vec2[]): boolean {
-  let inside = false;
-  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    const [xi, yi] = poly[i], [xj, yj] = poly[j];
-    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
-  }
-  return inside;
 }
 
 function distToPolygon(x: number, y: number, poly: Vec2[]): number {

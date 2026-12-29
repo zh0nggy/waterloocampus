@@ -9,6 +9,7 @@ import { a14Flights, COURTS as EAST_COURTS, ENTRIES as EAST_ENTRIES, outward, RE
 import { a15Flights, COURTS as WEST_COURTS, ENTRIES as WEST_ENTRIES, RETAINING as WEST_WALLS } from "./a15Site";
 import { a16Flights, COURTS as NORTH_COURTS, ENTRIES as NORTH_ENTRIES } from "./a16Site";
 import { pointInRing as inRing } from "./pavement";
+import { createLattice, crosses, lengthOf, ringBounds as bounds, smooth, type LatticeLevel as Level } from "./siteLattice";
 import type { Terrain } from "./terrain";
 import { walkGrade } from "./walkGrade";
 import { ZONES } from "./zones";
@@ -18,34 +19,14 @@ import { ZONES } from "./zones";
 // grade and stay level across, car parks are even planes, and the ground in
 // front of a door is level with it.
 
-type Level = (x: number, z: number) => number;
-const X0 = -178, X1 = 262, Z0 = 186, Z1 = 556, W = X1 - X0 + 1, D = Z1 - Z0 + 1;
-const smooth = (t: number) => { const k = Math.max(0, Math.min(1, t)); return k * k * (3 - 2 * k); };
-const cell = (x: number, z: number) => Math.max(0, Math.min(D - 1, Math.round(z - Z0))) * W + Math.max(0, Math.min(W - 1, Math.round(x - X0)));
-const lengthOf = (line: Vec2[]) => line.slice(1).reduce((sum, [x, z], i) => sum + Math.hypot(x - line[i][0], z - line[i][1]), 0);
+const X0 = -178, X1 = 262, Z0 = 186, Z1 = 556;
+const { W, D, cell, cells, beside, distanceShare, steady: steadyLine } = createLattice(X0, X1, Z0, Z1);
 /** Whether a retaining wall stands between two points. */
-const apart = (x: number, z: number, u: number, v: number): boolean => RETAINING.some(([a, b]) => {
+const apart = (x: number, z: number, u: number, v: number): boolean => RETAINING.some(wall => {
+  const [a, b] = wall;
   if (Math.max(x, u) < Math.min(a[0], b[0]) - 1 || Math.min(x, u) > Math.max(a[0], b[0]) + 1 || Math.max(z, v) < Math.min(a[1], b[1]) - 1 || Math.min(z, v) > Math.max(a[1], b[1]) + 1) return false;
-  const side = (p: Vec2, q: Vec2, r: Vec2) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
-  return side(a, b, [x, z]) * side(a, b, [u, v]) < 0 && side([x, z], [u, v], a) * side([x, z], [u, v], b) < 0;
+  return crosses(wall, x, z, u, v);
 });
-const cells = ([a, b, c, d]: Box, then: (k: number, x: number, z: number) => void) => {
-  for (let z = Math.max(Z0, Math.ceil(b)); z <= Math.min(Z1, d); z++) for (let x = Math.max(X0, Math.ceil(a)); x <= Math.min(X1, c); x++) then((z - Z0) * W + x - X0, x, z);
-};
-const bounds = (ring: Vec2[], by = 0): Box => { const x = ring.map(p => p[0]), z = ring.map(p => p[1]); return [Math.min(...x) - by, Math.min(...z) - by, Math.max(...x) + by, Math.max(...z) + by]; };
-/** Distance to a line and metres along it, for every lattice point within reach. */
-function beside(line: Vec2[], reach: number, then: (k: number, d: number, s: number) => void): void {
-  const near = new Map<number, [number, number]>(); let past = 0;
-  for (let i = 1; i < line.length; i++) {
-    const [a, b] = [line[i - 1], line[i]], u = b[0] - a[0], v = b[1] - a[1], len = Math.hypot(u, v); if (!len) continue;
-    cells(bounds([a, b], reach), (k, x, z) => {
-      const t = Math.max(0, Math.min(1, ((x - a[0]) * u + (z - a[1]) * v) / (len * len))), d = Math.hypot(a[0] + t * u - x, a[1] + t * v - z), old = near.get(k);
-      if (d < reach && (!old || d < old[0])) near.set(k, [d, past + t * len]);
-    });
-    past += len;
-  }
-  for (const [k, [d, s]] of near) then(k, d, s);
-}
 /** The value between lattice points, taken only from the near side of a wall. */
 const sampled = (h: Float32Array): Level => (x, z) => {
   const u = Math.max(0, Math.min(W - 1.001, x - X0)), v = Math.max(0, Math.min(D - 1.001, z - Z0)), i = Math.floor(u), j = Math.floor(v), k = j * W + i, s = u - i, t = v - j;
@@ -61,35 +42,14 @@ function measured(x: number, z: number): number {
   for (const [a, b] of [[0, 0], [1, 0], [0, 1], [1, 1]]) { const w = (a ? s : 1 - s) * (b ? t : 1 - t) + 1e-6; if (apart(x + 0.01, z + 0.01, gx + (i + a) * step + 0.01, gz + (j + b) * step + 0.01)) continue; sum += rows[j + b][i + a] * w; weight += w; }
   return weight ? sum / weight : rows[j][i];
 }
-/** A line made level across, with a steady grade. It eases into the ground beside it and at both ends. */
-function steady(h: Float32Array, line: Vec2[], core: number, wide: number, window: number, ends: number, free: (k: number) => boolean): void {
-  const at = sampled(h), raw: number[] = [], total = lengthOf(line); let past = 0;
-  for (let i = 1; i < line.length; i++) {
-    const [a, b] = [line[i - 1], line[i]], len = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    for (let s = raw.length; s <= past + len; s++) { const t = (s - past) / len; raw.push(at(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t)); }
-    past += len;
-  }
-  if (raw.length < 3) return;
-  let even = raw; for (let pass = 0; pass < 2; pass++) even = even.map((_, i) => { const r = Math.min(window, i, raw.length - 1 - i); let sum = 0; for (let q = i - r; q <= i + r; q++) sum += even[q]; return sum / (2 * r + 1); });
-  beside(line, wide, (k, d, s) => {
-    if (!free(k)) return;
-    const q = Math.min(even.length - 1.001, s), i = Math.floor(q), y = even[i] + (even[i + 1] - even[i]) * (q - i), end = ends ? smooth(s / ends) * smooth((total - s) / ends) : 1;
-    h[k] += (y - h[k]) * smooth((wide - d) / (wide - core)) * end;
-  });
-}
+const steady = (h: Float32Array, line: Vec2[], core: number, wide: number, window: number, ends: number, free: (k: number) => boolean) =>
+  steadyLine(h, line, core, wide, window, { ends, free, sampleAt: sampled(h) });
 
 export function a13Grades(terrain: Terrain, world: WorldData, others: GradeZone[]): GradeZone[] {
   if (terrain.isFlat) return others;
   const off = A13_DATUM - terrain.parkingLift, before = (x: number, z: number, ground: number) => others.find(q => inRing(x, z, q.ring))?.level(x, z, ground) ?? ground;
-  const share = new Float32Array(W * D), inPlot = (x: number, z: number) => GRADE_PLOTS.some(ring => inRing(x, z, ring));
-
-  // How far each point lies inside the quarter
-  cells([X0 + 1, Z0 + 1, X1 - 1, Z1 - 1], (k, x, z) => { share[k] = inPlot(x, z) ? 40 : 0; });
-  for (const way of [1, -1]) for (let i = 0; i < share.length; i++) {
-    const k = way > 0 ? i : share.length - 1 - i; if (!share[k]) continue;
-    share[k] = Math.min(share[k], (share[k - way] ?? 0) + 1, (share[k - way * W] ?? 0) + 1, (share[k - way * (W + 1)] ?? 0) + 1.414, (share[k - way * (W - 1)] ?? 0) + 1.414);
-  }
-  for (let k = 0; k < share.length; k++) share[k] = smooth(share[k] / 9);
+  const inPlot = (x: number, z: number) => GRADE_PLOTS.some(ring => inRing(x, z, ring));
+  const share = distanceShare(inPlot);
   // University Avenue and the buildings and lots of the neighbours keep their ground
   const keep = (line: Vec2[], half: number, over: number, ring?: Vec2[]) => {
     beside(line, half + over, (k, d) => { share[k] = Math.min(share[k], smooth((d - half) / over)); });
@@ -232,10 +192,7 @@ export function a13Walks(world: WorldData, parking: ParkingLot[], terrain: Terra
     pads: RACKS.map(([x, z, dx, dz, n]) => { const long = n * 0.4 + 0.6, deep = 1.5; return ([[-long, -deep], [long, -deep], [long, deep], [-long, deep]] as Vec2[]).map(([u, v]): Vec2 => [x - dz * u + dx * v, z + dx * u + dz * v]); }),
     // The doors of the next quarters keep their ground
     keep: doors.map(([a, b, c, d]): Box => [a - 0.6, b - 0.6, c + 0.6, d + 0.6]), walls: walls.map(({ a, b }): [Vec2, Vec2] => [a, b]),
-    apart: (x, z, u, v) => walls.some(({ a, b, box }) => {
-      if (Math.max(x, u) < box[0] || Math.min(x, u) > box[2] || Math.max(z, v) < box[1] || Math.min(z, v) > box[3]) return false;
-      const side = (p: Vec2, q: Vec2, r: Vec2) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
-      return side(a, b, [x, z]) * side(a, b, [u, v]) < 0 && side([x, z], [u, v], a) * side([x, z], [u, v], b) < 0;
-    }),
+    apart: (x, z, u, v) => walls.some(({ a, b, box }) =>
+      Math.max(x, u) >= box[0] && Math.min(x, u) <= box[2] && Math.max(z, v) >= box[1] && Math.min(z, v) <= box[3] && crosses([a, b], x, z, u, v)),
   }, world, parking, terrain);
 }

@@ -25,7 +25,7 @@ export function sunview256(m: Mass): void {
   storefront(shop, 0.5, 17.8, 3.6, { bays: 5, doors: [5.4, 12.6], frame: WHITE });
   shop.rect(b.trim, 10.1, 15.1, 3.65, 4.25, color(0xf2efe8), 0.2);
   w.rect(b.panel, 9.4, 17.6, 20.8, 22.2, SILVER, 0.05); balconies(w, 9.4, 17.6, ys, { deep: 1.4, slab: SLAB, rail: SLATE, back: SMOKE, top: false });
-  for (const [a, c] of [[0.5, 9.1], [17.9, 26.5]]) for (const [i, t] of [a + 0.4, a + 3.3, a + 5.1, a + 7.6].entries()) stack(w, [t], i === 3 ? 0.9 : 1.6, ys, 1.6, { panes: i === 3 ? 1 : 2, frame: WHITE });
+  for (const [a] of [[0.5, 9.1], [17.9, 26.5]]) for (const [i, t] of [a + 0.4, a + 3.3, a + 5.1, a + 7.6].entries()) stack(w, [t], i === 3 ? 0.9 : 1.6, ys, 1.6, { panes: i === 3 ? 1 : 2, frame: WHITE });
   for (const side of ["N", "S"] as const) { const s = face(m, side, body); grid(s, 1, 23, 7, 1.6, ys, 1.6, { panes: 2, frame: WHITE }); }
   const e = face(m, "E", body);
   balconies(e, 9.4, 17.6, ys, { deep: 1.2, slab: SLAB, rail: SLATE, top: false }); grid(e, 0.8, 8.8, 3, 1.6, ys, 1.6, { panes: 2, frame: WHITE }); grid(e, 18.2, 26.2, 3, 1.6, ys, 1.6, { panes: 2, frame: WHITE });

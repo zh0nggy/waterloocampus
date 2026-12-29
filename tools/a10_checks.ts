@@ -8,17 +8,7 @@ import { A10_BUILDINGS, A10_DRIVES, A10_LEVELS, A10_LOTS, A10_PLANS, A10_ROWS, A
 import { FootprintCollider, type Obstacle } from "../client/src/collision";
 import { PavementIndex, pointInRing } from "../client/src/pavement";
 import type { Terrain } from "../client/src/terrain";
-
-const say = (p: Vec2) => p.map(v => v.toFixed(1)).join(",");
-/** Points every half metre along a line, with its direction and distance to the nearer end. */
-function* trace(points: Vec2[]): Generator<{ p: Vec2; u: Vec2; end: number }> {
-  const spans = points.slice(1).map((b, i) => Math.hypot(b[0] - points[i][0], b[1] - points[i][1])), total = spans.reduce((a, l) => a + l, 0);
-  let past = 0;
-  for (let i = 0; i < spans.length; past += spans[i++]) {
-    const [a, b] = [points[i], points[i + 1]], u: Vec2 = [(b[0] - a[0]) / spans[i], (b[1] - a[1]) / spans[i]];
-    for (let s = 0; s < spans[i]; s += 0.5) yield { p: [a[0] + u[0] * s, a[1] + u[1] * s], u, end: Math.min(past + s, total - past - s) };
-  }
-}
+import { assertAreaFaults, checkMappedRoutes, checkRowBays, say } from "./area_check_helpers";
 
 /** Every A10 fault as [kind, text]. */
 export function seagramFaults(scene: THREE.Object3D, world: WorldData, terrain: Terrain, obstacles: Obstacle[]): { faults: [string, string][]; summary: string } {
@@ -40,24 +30,18 @@ export function seagramFaults(scene: THREE.Object3D, world: WorldData, terrain: 
     }
   }
   // Walks, drives, trails and streets are level across, climb steadily and are open.
-  let metres = 0;
   const added = new Set(A10_DRIVES.concat(A10_WALKS.map(([w, , ...pts]) => [w, ...pts])).map(([, ...pts]) => say(pts[1])));
-  for (const path of world.paths) {
-    if (path.bridge) continue;
-    const drive = ["arterial", "road", "service"].includes(path.kind), wide = path.width ?? (drive ? 5 : 2), r = Math.min(wide * 0.45, 3), own = added.has(say(path.points[1]));
-    for (const { p, u, end } of trace(path.points)) {
-      const [e, n] = p;
-      if (!inA10(e, n) || e > EDGE - 2 || end < (drive ? 5 : 1)) continue;
-      metres += 0.5;
-      const name = `${path.name ?? path.kind}${own ? " (new)" : ""}`;
-      expect([0, 0.7, -0.7].some(s => { const q: Vec2 = [e - u[1] * s * r, n + u[0] * s * r]; return !collider.hit(...q, drive ? 0.75 : 0.3, h(q)); }), "blocked", `${name} at ${say(p)}`);
-      if (path.kind === "crossing" || end < (drive ? 6 : 2.5)) continue;
-      const lean = Math.abs(ground(e - u[1] * r, n + u[0] * r) - ground(e + u[1] * r, n - u[0] * r)) / (2 * r), climb = Math.abs(ground(e + u[0], n + u[1]) - ground(e - u[0], n - u[1])) / 2, bend = Math.abs(ground(e + u[0], n + u[1]) + ground(e - u[0], n - u[1]) - 2 * ground(e, n));
-      expect(lean < (own ? 0.065 : 0.06), "lean", `${name} ${(100 * lean).toFixed(1)}% at ${say(p)}`);
-      expect(climb < 0.1, "climb", `${name} ${(100 * climb).toFixed(1)}% at ${say(p)}`);
-      if (end > 4) expect(bend < (/^(service|footway)/.test(name) ? 0.065 : 0.05), "bend", `${name} ${(100 * bend).toFixed(1)} cm at ${say(p)}`);
-    }
-  }
+  const routeName = (path: WorldData["paths"][number]) => `${path.name ?? path.kind}${added.has(say(path.points[1])) ? " (new)" : ""}`;
+  const metres = checkMappedRoutes(world, inA10, ground, (e, n) => h([e, n]), collider, expect, {
+    defaultDriveWidth: 5, minDriveEnd: -1, minWalkEnd: -1, driveRadius: 0.75, walkRadius: 0.3, surfaceOffset: 0, countStep: 0.5,
+    skipPoint: (_path, [e], end, drive) => e > EDGE - 2 || end < (drive ? 5 : 1),
+    skipGrade: (_path, _p, end, drive) => end < (drive ? 6 : 2.5),
+    maxLean: path => (added.has(say(path.points[1])) ? 0.065 : 0.06),
+    maxClimb: () => 0.1,
+    maxBend: (path, _p, _d, end) => (end > 4 ? (/^(service|footway)/.test(routeName(path)) ? 0.065 : 0.05) : undefined),
+    pathName: routeName,
+    formatPoint: say,
+  });
   for (let s = 24; s < SEAGRAM_LENGTH - 4; s += 2) {
     const levels = [-3.8, 0, 3.4, 6.7, 8.4, 10].map(v => ground(...seagram(s, v)));
     if (seagram(s)[0] < EDGE - 12) expect(Math.max(...levels) - Math.min(...levels) < 0.06, "street", `${(100 * (Math.max(...levels) - Math.min(...levels))).toFixed(1)} cm across at ${s} m`);
@@ -88,7 +72,7 @@ export function seagramFaults(scene: THREE.Object3D, world: WorldData, terrain: 
   }
   // Most of the marked bays fit on their lots.
   const bays = clearBays(A10_ROWS, pavement, world.buildings), planned = A10_ROWS.reduce((a, r) => a + r.bays, 0);
-  A10_ROWS.forEach((row, i) => { const drawn = bays.filter(b => b.row === i).length; expect(drawn >= row.bays * 0.6, "bays", `row ${i} at ${say(site(...row.first))} keeps ${drawn} of ${row.bays}`); });
+  checkRowBays(A10_ROWS, bays, 0.6, expect, { label: (row, i) => `row ${i} at ${say(site(...row.first))}` });
 
   // Every building stands once, is solid and meets the ground.
   const built = scene.getObjectByName("seagram-park-landmarks"), down = new THREE.Raycaster();
@@ -110,12 +94,5 @@ export function seagramFaults(scene: THREE.Object3D, world: WorldData, terrain: 
 }
 
 export function checkSeagramPark(scene: THREE.Object3D, world: WorldData, terrain: Terrain, obstacles: Obstacle[]): void {
-  const { faults, summary } = seagramFaults(scene, world, terrain, obstacles);
-  if (faults.length) {
-    const kinds = new Map<string, string[]>();
-    for (const [kind, text] of faults) kinds.set(kind, [...kinds.get(kind) ?? [], text]);
-    for (const [kind, list] of kinds) console.log(`A10 ${kind}: ${list.length}\n  ${list.filter((_, i) => i % Math.ceil(list.length / 12) === 0).join("\n  ")}`);
-  }
-  assert(!faults.length, `A10: ${faults.length} faults in ${summary}`);
-  console.log(`A10: ${summary}.`);
+  assertAreaFaults("A10", seagramFaults(scene, world, terrain, obstacles), { groupMax: 12 });
 }

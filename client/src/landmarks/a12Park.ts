@@ -1,6 +1,5 @@
 import * as THREE from "three";
 import type { ParkingLot, Vec2, WorldData } from "@wc/shared";
-import { clearBays, drawBays } from "../a02Lots";
 import { A12_BUILDINGS } from "../a12Plans";
 import { A12_LOT_IDS, A12_PADS, A12_ROAD_LOTS, A12_ROWS, inA12, SKATE_CENTRE } from "../a12Site";
 import type { Obstacle } from "../collision";
@@ -12,11 +11,12 @@ import { A11Builder } from "./a11Buildings";
 import { buildParkBuildings } from "./a12Buildings";
 import { buildComplex } from "./a12Complex";
 import { buildA12Grounds, isPlanted } from "./a12Grounds";
-import { addCar, addDrapedStripe, addTree, buildDistrictGrass, buildEastParkingLots, buildSurveyedTrees, finalizeEastBuckets, makeEastBuckets, type SurveyedTree, type TreeKind } from "./eastShared";
+import { drawMarkedBays } from "./aCoreShared";
+import { addDrapedStripe, addTree, buildDistrictGrass, buildEastParkingLots, buildSurveyedTrees, finalizeEastBuckets, makeEastBuckets, type SurveyedTree, type TreeKind } from "./eastShared";
 import { WP_SAT_TREES } from "./waterlooParkTrees";
 import { WPS_TREES } from "./waterlooParkSouth";
 
-export interface A12Result { group: THREE.Group; handledIds: Set<string>; handledParkingIds: Set<string>; obstacles: Obstacle[] }
+interface A12Result { group: THREE.Group; handledIds: Set<string>; handledParkingIds: Set<string>; obstacles: Obstacle[] }
 
 /** Trees planted in rows, beds and islands: [east, north, kind, height]. */
 const PLANTED: [number, number, TreeKind, number][] = [
@@ -43,10 +43,8 @@ export function buildA12Landmarks(world: WorldData, parking: ParkingLot[], pavem
   pavement.concretePads.push(...A12_PADS);
   const obstacles = buildA12Grounds(b, pavement, terrain);
   buildEastParkingLots(lots.filter(l => !A12_ROAD_LOTS.has(l.id)), b, pavement, terrain, near, 1200411, [], A12_LOT_IDS);
-  const cars = [0xd8dce0, 0x3a424c, 0x9c2e2e, 0x6b747e, 0xf0efe9, 0x2c4b6e, 0x22252b, 0xb8b2a6].map(color), white = color(0xeeeadd), blue = color(0x2f66b0), yellow = color(0xd9ab35);
-  drawBays(clearBays(A12_ROWS, pavement, world.buildings), (p, q, half, accessible) =>
-    addDrapedStripe(b.paint, ...p, ...q, half, terrain, terrain.parkingLift + (accessible ? 0.012 : 0.014), accessible ? blue : white, 3),
-    ([e, n], heading, seed) => addCar(b.car, e, n, terrain.heightAt(e, n) + terrain.parkingLift + 0.005, heading, cars[(seed * 3) % 8]));
+  drawMarkedBays(A12_ROWS, world, b, pavement, terrain);
+  const yellow = color(0xd9ab35);
   for (const ring of HATCHED) hatch(ring, (p, q, half) => addDrapedStripe(b.paint, ...p, ...q, half, terrain, terrain.parkingLift + 0.014, yellow, 3));
 
   const clear = (e: number, n: number) => inA12(e, n) && n > -857 && e < 966 && !isPlanted(e, n) && !pavement.inPathMask(e, n, MASK_ALL_PATHS, 2.6) && Math.hypot(e - SKATE_CENTRE[0], n - SKATE_CENTRE[1]) > 23 && !A12_PADS.some(ring => inside(e, n, ring) || ring.some((p, i) => gap(e, n, p, ring[(i + 1) % ring.length]) < 2));

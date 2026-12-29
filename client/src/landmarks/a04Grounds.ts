@@ -60,7 +60,7 @@ const PLANTERS: [number, number, number, number][] = [
 const LAMPS: Vec2[] = [[803.3, -508], [818.7, -508.9], [831.5, -518.2], [845.1, -518.2], [862.3, -510.9]];
 const BENCHES: [number, number, number][] = [[818.4, -489.6, 1.9], [821.8, -489.6, 1.9], [806.9, -462.7, 1.9], [811.6, -462.7, 1.9], [830.6, -462.5, 1.9], [837.3, -462.5, 1.9], [841.8, -520.6, 1.8], [853, -508.6, 1.8]];
 
-export function buildA04Grounds(b: EastBuckets, group: THREE.Group, pavement: PavementIndex, terrain: Terrain): Obstacle[] {
+export function buildA04Grounds(b: EastBuckets, pavement: PavementIndex, terrain: Terrain): Obstacle[] {
   const obstacles: Obstacle[] = [], lift = terrain.parkingLift;
   const ground = (x: number, z: number) => terrain.heightAt(...site(x, z)), paved = (x: number, z: number) => ground(x, z) + lift;
   const rect = (l: number, t: number, r: number, s: number): Vec2[] => [site(l, t), site(l, s), site(r, s), site(r, t)];

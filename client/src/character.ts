@@ -2,32 +2,13 @@ import * as THREE from "three";
 import { Bicycle } from "./bicycle";
 import { groundShadow, Joint } from "./joint";
 
-export const colors = {
-  jacket: [0xffbf22, 0xcb4a43, 0x388b80, 0x779edf, 0x8766bf, 0xf7f1dc, 0x273044],
-  skin: [0xffddbc, 0xf0b687, 0xcf8c5f, 0xae6b47, 0x84482e, 0x573124],
-  hair: [0x302428, 0x663f2c, 0xad4b28, 0xe9b45b, 0xf5eee4, 0x202432],
-  bag: [0x23324a, 0x256b65, 0xb45631, 0x613c61, 0xe9aa29],
-};
-export const headwear = ["Cap", "Toque", "Curls", "Bun"] as const;
-export interface Look {
-  jacket: number;
-  skin: number;
-  hair: number;
-  bag: number;
-  style: typeof headwear[number];
-  glasses: boolean;
-}
-export const defaultLook: Look = {
-  jacket: colors.jacket[0], skin: colors.skin[1], hair: colors.hair[0],
-  bag: colors.bag[0], style: "Cap", glasses: false,
-};
+const jacket = 0xffbf22, skin = 0xf0b687, hair = 0x302428, bag = 0x23324a;
 const ink = 0x191e28, denim = 0x36435a, white = 0xfff8e8, gold = 0xffcb3d;
 const SIDE = [-1, 1] as const;
 const LEG = 0.39, ARM = 0.285;
 const shade = (color: number) => new THREE.Color(color).multiplyScalar(0.64).getHex();
 
-function student(parent: THREE.Group, look: Look, simple: boolean) {
-  const { jacket, skin, hair, bag, style, glasses } = look;
+function student(parent: THREE.Group) {
   const rib = shade(jacket);
   const hips = new Joint(parent);
   const body = new Joint(hips);
@@ -39,24 +20,22 @@ function student(parent: THREE.Group, look: Look, simple: boolean) {
   body.box(bag, [0, 0.21, 0.208], [0.388, 0.491, 0.21]);
   body.box(shade(bag), [0, 0.115, 0.314], [0.336, 0.223, 0.109]);
 
-  if (!simple) {
-    // Hoodie pocket, contrast drawcords, bottle and stitched W on the daypack.
-    body.box(rib, [0, 0.12, -0.154], [0.37, 0.15, 0.043]);
-    body.box(jacket, [0, 0.117, -0.161], [0.36, 0.137, 0.043]);
-    for (const s of SIDE) {
-      body.rod(white, [s * 0.066, 0.512, -0.132], [s * 0.055, 0.342, -0.181], 0.008);
-      body.rod(bag, [s * 0.176, 0.518, -0.102], [s * 0.201, 0.092, -0.122], 0.032);
-      body.box(white, [s * 0.18, 0.302, -0.158], [0.048, 0.039, 0.014]);
-      body.box(gold, [s * 0.07, 0.332, 0.319], [0.033, 0.124, 0.014], 0, -s * 0.35);
-      body.box(gold, [s * 0.024, 0.321, 0.319], [0.033, 0.097, 0.014], 0, s * 0.47);
-      body.box(ink, [s * 0.145, 0.041, 0.33], [0.042, 0.066, 0.034]);
-    }
-    body.box(0xb69763, [0, 0.195, 0.36], [0.278, 0.012, 0.018]);
-    body.box(gold, [0.087, 0.163, 0.375], [0.02, 0.06, 0.016]);
-    body.rod(0x77cee1, [-0.215, 0.078, 0.211], [-0.215, 0.312, 0.211], 0.048);
-    body.rod(white, [-0.215, 0.31, 0.211], [-0.215, 0.353, 0.211], 0.034);
-    body.box(bag, [-0.206, 0.097, 0.21], [0.122, 0.172, 0.138]);
+  // Hoodie pocket, contrast drawcords, bottle and stitched W on the daypack.
+  body.box(rib, [0, 0.12, -0.154], [0.37, 0.15, 0.043]);
+  body.box(jacket, [0, 0.117, -0.161], [0.36, 0.137, 0.043]);
+  for (const s of SIDE) {
+    body.rod(white, [s * 0.066, 0.512, -0.132], [s * 0.055, 0.342, -0.181], 0.008);
+    body.rod(bag, [s * 0.176, 0.518, -0.102], [s * 0.201, 0.092, -0.122], 0.032);
+    body.box(white, [s * 0.18, 0.302, -0.158], [0.048, 0.039, 0.014]);
+    body.box(gold, [s * 0.07, 0.332, 0.319], [0.033, 0.124, 0.014], 0, -s * 0.35);
+    body.box(gold, [s * 0.024, 0.321, 0.319], [0.033, 0.097, 0.014], 0, s * 0.47);
+    body.box(ink, [s * 0.145, 0.041, 0.33], [0.042, 0.066, 0.034]);
   }
+  body.box(0xb69763, [0, 0.195, 0.36], [0.278, 0.012, 0.018]);
+  body.box(gold, [0.087, 0.163, 0.375], [0.02, 0.06, 0.016]);
+  body.rod(0x77cee1, [-0.215, 0.078, 0.211], [-0.215, 0.312, 0.211], 0.048);
+  body.rod(white, [-0.215, 0.31, 0.211], [-0.215, 0.353, 0.211], 0.034);
+  body.box(bag, [-0.206, 0.097, 0.21], [0.122, 0.172, 0.138]);
 
   const head = new Joint(body, 0, 0.565, -0.019);
   head.box(skin, [0, 0.202, 0], [0.416, 0.414, 0.403]);
@@ -67,38 +46,15 @@ function student(parent: THREE.Group, look: Look, simple: boolean) {
     head.oval(skin, [s * 0.212, 0.151, 0], [0.075, 0.104, 0.079]);
     head.oval(hair, [s * 0.19, 0.27, -0.056], [0.085, 0.179, 0.237]);
     eyes.oval(ink, [s * 0.088, 0, 0], [0.036, 0.063, 0.023]);
-    if (!simple) {
-      eyes.oval(white, [s * 0.088 - 0.004, 0.01, -0.01], [0.012, 0.014, 0.007]);
-      head.box(hair, [s * 0.087, 0.246, -0.199], [0.077, 0.016, 0.018], 0, -s * 0.082);
-      head.rod(0x682f2a, [0, 0.077, -0.199], [s * 0.039, 0.088, -0.201], 0.007);
-      if (glasses) {
-        head.shape(spectacles, ink, [s * 0.089, 0.18, -0.215], [1, 0.88, 1]);
-        head.rod(ink, [s * 0.16, 0.195, -0.21], [s * 0.216, 0.2, -0.005], 0.008);
-      }
-    }
+    eyes.oval(white, [s * 0.088 - 0.004, 0.01, -0.01], [0.012, 0.014, 0.007]);
+    head.box(hair, [s * 0.087, 0.246, -0.199], [0.077, 0.016, 0.018], 0, -s * 0.082);
+    head.rod(0x682f2a, [0, 0.077, -0.199], [s * 0.039, 0.088, -0.201], 0.007);
   }
-  if (glasses) head.box(ink, [0, 0.182, -0.218], [0.04, 0.013, 0.014]);
-  if (style === "Cap") {
-    head.oval(bag, [0, 0.362, -0.01], [0.535, 0.326, 0.526]);
-    head.oval(bag, [0, 0.337, -0.229], [0.5, 0.046, 0.367]);
-    head.oval(gold, [0, 0.523, -0.005], [0.06, 0.029, 0.06]);
-    head.box(gold, [0, 0.407, -0.264], [0.094, 0.066, 0.026]);
-    head.box(gold, [0, 0.337, 0.242], [0.157, 0.03, 0.014]);
-  } else if (style === "Toque") {
-    head.oval(jacket, [0, 0.386, 0], [0.514, 0.413, 0.514]);
-    head.rod(rib, [0, 0.296, 0], [0, 0.408, 0], 0.284);
-    head.oval(white, [0, 0.602, 0.021], [0.14, 0.14, 0.14]);
-    head.box(white, [-0.079, 0.35, -0.255], [0.062, 0.058, 0.044]);
-  } else if (style === "Curls") {
-    for (let i = 0; i < 9; i++) {
-      const t = i * Math.PI * 2 / 9;
-      head.oval(hair, [0.18 * Math.sin(t), 0.354 + 0.024 * Math.cos(3 * t), 0.18 * Math.cos(t)], [0.21, 0.193, 0.215]);
-    }
-    head.oval(hair, [0, 0.416, 0], [0.37, 0.216, 0.38]);
-  } else {
-    head.oval(jacket, [0, 0.428, 0.131], [0.207, 0.155, 0.14]);
-    head.oval(hair, [0, 0.524, 0.164], [0.274, 0.245, 0.258]);
-  }
+  head.oval(bag, [0, 0.362, -0.01], [0.535, 0.326, 0.526]);
+  head.oval(bag, [0, 0.337, -0.229], [0.5, 0.046, 0.367]);
+  head.oval(gold, [0, 0.523, -0.005], [0.06, 0.029, 0.06]);
+  head.box(gold, [0, 0.407, -0.264], [0.094, 0.066, 0.026]);
+  head.box(gold, [0, 0.337, 0.242], [0.157, 0.03, 0.014]);
 
   const limbs = SIDE.map(s => {
     const thigh = new Joint(hips, s * 0.113);
@@ -112,19 +68,16 @@ function student(parent: THREE.Group, look: Look, simple: boolean) {
     sleeve.box(jacket, [0, -0.121, 0], [0.174, 0.383, 0.211]);
     elbow.box(jacket, [0, -0.076, 0], [0.16, 0.298, 0.179]);
     elbow.oval(skin, [0, -ARM, 0], [0.125, 0.177, 0.149]);
-    if (!simple) {
-      elbow.box(rib, [0, -0.207, 0], [0.148, 0.062, 0.17]);
-      sleeve.box(white, [s * 0.078, -0.094, 0], [0.025, 0.047, 0.16]);
-      calf.box(shade(denim), [0, -0.336, 0], [0.18, 0.068, 0.185]);
-      foot.box(ink, [0, -0.089, -0.053], [0.186, 0.034, 0.313]);
-      foot.box(jacket, [s * 0.089, -0.027, -0.038], [0.014, 0.041, 0.144], -0.22);
-    }
+    elbow.box(rib, [0, -0.207, 0], [0.148, 0.062, 0.17]);
+    sleeve.box(white, [s * 0.078, -0.094, 0], [0.025, 0.047, 0.16]);
+    calf.box(shade(denim), [0, -0.336, 0], [0.18, 0.068, 0.185]);
+    foot.box(ink, [0, -0.089, -0.053], [0.186, 0.034, 0.313]);
+    foot.box(jacket, [s * 0.089, -0.027, -0.038], [0.014, 0.041, 0.144], -0.22);
     return { thigh, calf, foot, sleeve, elbow };
   });
   hips.finish();
   return { hips, body, head, eyes, limbs };
 }
-const spectacles = new THREE.TorusGeometry(0.073, 0.008, 5, 16);
 
 // A two-link limb: place a foot on the path (or pedal) with the knee bending
 // forwards. The same construction reversed puts an elbow behind the handlebar.
@@ -148,16 +101,9 @@ export class Character {
   private airborne = false;
   private bike?: Bicycle;
 
-  constructor(look = defaultLook, simple = false) {
-    this.rig = student(this.root, look, simple);
+  constructor() {
+    this.rig = student(this.root);
     this.animate(0, 0, true);
-  }
-
-  dress(look: Look): void {
-    const { hips } = this.rig;
-    this.root.remove(hips);
-    hips.traverse(o => { if (o instanceof THREE.Mesh) o.geometry.dispose(); });
-    this.rig = student(this.root, look, false);
   }
 
   animate(dt: number, speed: number, grounded: boolean, riding = false, turn = 0, slope = 0): void {

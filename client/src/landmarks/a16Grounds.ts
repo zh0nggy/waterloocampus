@@ -2,12 +2,13 @@ import type { Vec2 } from "@wc/shared";
 import { site, toSite } from "../a05Site";
 import { a16Flights, onCourt, THROAT_BEDS } from "../a16Site";
 import type { Obstacle } from "../collision";
-import { MASK_ALL_PATHS, type PavementIndex } from "../pavement";
+import type { PavementIndex } from "../pavement";
 import type { Terrain } from "../terrain";
 import { bar } from "./a01Millar";
 import { addLeafyShrub } from "./a05Buildings";
 import { addRail } from "./a05Homes";
 import { addPrism, color } from "./a05Shell";
+import { makeGroundsCtx } from "./aCoreShared";
 import { addFlatCap, addLamppost, addRingWalls, type EastBuckets } from "./eastShared";
 import { DetailFrame } from "./ringRoadDetails";
 import { bench, bikeRack, bin } from "./ringRoadFurniture";
@@ -22,7 +23,7 @@ export const GATE_BEDS: [number, number, number, number][] = [[-5.8, -428, -2.4,
 export const isBedA16 = (e: number, n: number): boolean => { const [x, z] = toSite(e, n); return GATE_BEDS.some(([a, b, c, d]) => x > a - 0.3 && x < c + 0.3 && z > b - 0.3 && z < d + 0.3); };
 
 /** Low kerbed islands in the middle of three ways into the lots. */
-export const ISLANDS: [number, number][] = [[-85.9, -400], [95.1, -400], [202.5, -358.6]];
+const ISLANDS: [number, number][] = [[-85.9, -400], [95.1, -400], [202.5, -358.6]];
 
 /** Lamps along the streets and walks, with the direction their arm points: [x, z, dx, dz]. */
 export const LAMPS: [number, number, number, number][] = [
@@ -40,7 +41,7 @@ export const RACKS: [number, number, number, number, number][] = [
   [82.4, -248, 0, 1, 3], [82.4, -250.4, 0, 1, 3], [79.8, -248, 0, 1, 3], [79.8, -250.4, 0, 1, 3], [85.6, -298.8, 0, 1, 2],
 ];
 /** Litter bins. */
-export const BINS: [number, number][] = [[12.1, -332.4], [29.3, -302.5], ];
+const BINS: [number, number][] = [[12.1, -332.4], [29.3, -302.5], ];
 /** Black boxes with flowers along the bus lay-by, and the blue bins at the service doors of Matthews Hall. */
 const BOXES: [number, number][] = [[14.1, -365.9], [5.1, -365.9], [-4.4, -365.9]], CARTS: [number, number][] = [[74, -331.3], [74.8, -331.3], [75.6, -331.3], [76.4, -331.3]];
 /** Round tubs with flowers. */
@@ -52,9 +53,8 @@ export const SITE_FENCES: { line: Vec2[]; barrier?: true }[] = [
 ];
 
 export function buildA16Grounds(b: EastBuckets, pavement: PavementIndex, terrain: Terrain): Obstacle[] {
-  const obstacles: Obstacle[] = [], ground = (x: number, z: number) => { const p = site(x, z); return terrain.heightAt(...p) + (pavement.inPathMask(...p, MASK_ALL_PATHS, 0) || onCourt(x, z) ? terrain.parkingLift : 0); };
-  const ring = (...p: Vec2[]): Vec2[] => p.map(q => site(...q)), v3 = (x: number, y: number, z: number): [number, number, number] => { const [e, n] = site(x, z); return [e, y, -n]; };
-  const strip = (p: Vec2, q: Vec2, half: number): Vec2[] => { const l = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1, d: Vec2 = [-(q[1] - p[1]) / l * half, (q[0] - p[0]) / l * half]; return ring([p[0] + d[0], p[1] + d[1]], [q[0] + d[0], q[1] + d[1]], [q[0] - d[0], q[1] - d[1]], [p[0] - d[0], p[1] - d[1]]); };
+  const { obstacles, ground, ring, strip } = makeGroundsCtx(b, pavement, terrain, onCourt, CONCRETE);
+  const v3 = (x: number, y: number, z: number): [number, number, number] => { const [e, n] = site(x, z); return [e, y, -n]; };
   const around = (x: number, z: number, r: number, h: number) => obstacles.push({ footprint: ring([x - r, z - r], [x + r, z - r], [x + r, z + r], [x - r, z + r]), maxY: ground(x, z) + h });
   const tube = (p: Vec2, h0: number, q: Vec2, h1: number, r: number, col = STEEL) => bar(b, v3(p[0], h0, p[1]), v3(q[0], h1, q[1]), r, col);
 

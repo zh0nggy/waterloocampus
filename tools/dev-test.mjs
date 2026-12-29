@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import {
   buildPrefetchScript, computeRevisions, isBakeReady, latestReadyBake, readBakeManifest,
 } from "./campus-revisions.mjs";
+import { pruneDevCache } from "./dev-cache-codec.mjs";
 
 const BASE_PORT = Number(process.env.PORT || 5175);
 let PORT = BASE_PORT;
@@ -46,21 +47,6 @@ const MIME = {
 const VALID_REV = /^[a-f0-9]{16,64}$/;
 const gradeFileName = (rev) => `grade-v3-${rev}.bin`;
 const pavingFileName = (rev) => `paving-v3-${rev}.json`;
-
-function pruneDevCache(prefix, keepName, maxExtra = 1) {
-  if (!existsSync(devCacheDir)) return;
-  const entries = readdirSync(devCacheDir)
-    .filter(name => name.startsWith(prefix) && name !== keepName && !name.endsWith(".tmp"))
-    .map(name => {
-      let mtime = 0;
-      try { mtime = statSync(join(devCacheDir, name)).mtimeMs; } catch {}
-      return { name, mtime };
-    })
-    .sort((a, b) => b.mtime - a.mtime);
-  for (let i = maxExtra; i < entries.length; i++) {
-    try { rmSync(join(devCacheDir, entries[i].name), { force: true }); } catch {}
-  }
-}
 
 function cleanLegacyDevCache() {
   if (!existsSync(devCacheDir)) return;
@@ -126,6 +112,8 @@ let gradePromise;
 let bakeStarted = false;
 let browserRequestedProcedural = false;
 let idleBakeTimer;
+let snapshotCreated = false;
+let shuttingDown = false;
 let state;
 
 function writeIndexHtml(snapClient, distDir, revs, exactBaked, latestBaked) {
@@ -171,7 +159,7 @@ function startGradeWorker(terrainRev) {
     child.on("exit", (code) => {
       if (activeGradeWorker === child) activeGradeWorker = undefined;
       if (code === 0 && existsSync(outFile)) {
-        pruneDevCache("grade-v3-", fileName, 1);
+        pruneDevCache(devCacheDir, "grade-v3-", fileName, 1);
         resolvePromise(outFile);
       } else {
         gradePromise = undefined;
@@ -240,6 +228,7 @@ async function prepareSnapshot() {
   const t0 = performance.now();
   cleanLegacyDevCache();
   rmSync(snapshotDir, { recursive: true, force: true });
+  snapshotCreated = true;
   mkdirSync(join(snapshotDir, "client"), { recursive: true });
   mkdirSync(join(snapshotDir, "tools"), { recursive: true });
 
@@ -452,7 +441,7 @@ const handleRequest = async (req, res) => {
         ws.on("finish", () => {
           try {
             renameSync(tmp, target);
-            pruneDevCache("paving-v3-", fileName, 1);
+            pruneDevCache(devCacheDir, "paving-v3-", fileName, 1);
             // Once paving is cached, bake the exact snapshot in the background so all future reloads take ~1.5s.
             if (!s.exactBaked) startBackgroundBake(s);
           } catch {
@@ -566,13 +555,28 @@ startServers().catch((err) => {
   process.exit(1);
 });
 
+function cleanupSnapshot() {
+  if (!snapshotCreated) return;
+  snapshotCreated = false;
+  try {
+    rmSync(snapshotDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+  } catch {}
+}
+
 function shutdown() {
+  if (shuttingDown) return;
+  shuttingDown = true;
   if (idleBakeTimer) clearTimeout(idleBakeTimer);
   try { activeGradeWorker?.kill(); } catch {}
   try { activeBakeWorker?.kill(); } catch {}
+  const finish = () => {
+    cleanupSnapshot();
+    process.exit(0);
+  };
   serverV6?.close();
-  server?.close(() => process.exit(0));
-  setTimeout(() => process.exit(0), 500).unref();
+  if (server) server.close(finish);
+  else finish();
+  setTimeout(finish, 500).unref();
 }
 process.on("SIGINT", shutdown);
 process.on("SIGTERM", shutdown);

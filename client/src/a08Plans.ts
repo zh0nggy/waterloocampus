@@ -72,7 +72,7 @@ const bay = (t: number, w = 2.6): Opening => ["window", t, w, 0.75, 2.2];
 const high = (t: number, w = 1.5, y = 3.4, top = 4.6): Opening => ["window", t, w, y, top];
 const door = (t: number, y = 0): Opening => ["door", t, 0.95, y, y + 2.1];
 const garage = (t: number, w = 2.9, y = -0.4): Opening => ["garage", t, w, y, y + 2.15];
-const BROWN = 0x6b5a4e, SLATE = 0x4c4e50, MOSS = 0x5a6150, RUST = 0x6e5247, ASH = 0x74706a;
+const BROWN = 0x6b5a4e, SLATE = 0x4c4e50, RUST = 0x6e5247, ASH = 0x74706a;
 
 type Shape = Omit<Home, "plan" | "faces" | "entry"> & { faces?: Home["faces"]; added?: boolean };
 /** Windows round the back and sides wherever a home does not list its own. */

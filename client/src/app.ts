@@ -313,7 +313,6 @@ export async function boot({ revisions, setProgress, finishLoading, showStartPro
     firstDrawMs: Math.round(performance.now() - beforeDraw),
     fromNavStartMs: Math.round(performance.now()),
   };
-  Object.assign(window, { __loadPerf: loadBreakdown });
   if (import.meta.env.DEV) Object.assign(window, {
     __game: { camera, player, scene, map, terrain, bounds, stream, walkTrail, loadTimeMs, loadBreakdown },
   });

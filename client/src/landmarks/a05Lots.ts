@@ -13,7 +13,7 @@ import { addCar, addDrapedStripe, addWallBox, distSqToRing, pointInRing, type Ea
 
 // Parking bays, lights and railings around A05, laid out in site metres.
 // Each row lists its first divider, the step to the next and the bay depth.
-export interface BayRow { x: number; z: number; bays: number; step: [number, number]; depth: [number, number]; paint: "white" | "yellow" }
+interface BayRow { x: number; z: number; bays: number; step: [number, number]; depth: [number, number]; paint: "white" | "yellow" }
 
 const line = (axis: "x" | "z", first: number, last: number, bays: number, from: number, to: number): BayRow => {
   const step = (last - first) / bays, depth = to - from;

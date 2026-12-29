@@ -62,7 +62,7 @@ export const REAR_STAIR = { start: 475.4, crest: 479.2, end: 481.4, depth: 2.2 }
 const notch = (x: number) => rearWall(x) + REAR_STAIR.depth;
 
 export const A02_WALLS: Wall[] = (() => {
-  const { start, crest, end } = REAR_STAIR, top = PLAZA_LEVEL + 0.2;
+  const { start, crest } = REAR_STAIR, top = PLAZA_LEVEL + 0.2;
   const face = (a: number, b: number): Wall =>
     ({ from: [a, rearWall(a)], to: [b, rearWall(b)], base: Math.min(rearLevel(a), rearLevel(b)), top: [top, top], rail: true });
   const stops = [444, 462, start];

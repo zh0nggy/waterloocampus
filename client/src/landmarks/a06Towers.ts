@@ -79,7 +79,7 @@ export function buildIcon(b: EastBuckets, pavement: PavementIndex, ground: Terra
   const y = ground.isFlat ? ground.parkingLift : ICON_FLOOR;
   const { box, block, elevation } = drawing(icon,b,y,obstacles);
   for (const [i,bounds] of iconBlocks.entries()) {
-    const [l,t,r,s,lo,hi] = bounds, shell = block(bounds);
+    const [l,t,,s,lo,hi] = bounds, shell = block(bounds);
     if (i>=7) {
       const counts = i===7 ? [11,7,10,7] : [10,7,11,7];
       sides.forEach((side,k) => elevation(shell,side,counts[k],19,lo,hi,side==="E" ? 3 : 1));

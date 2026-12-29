@@ -1,7 +1,7 @@
 import type * as THREE from "three";
 import type { Vec2 } from "@wc/shared";
 import { arc, boxRing, EIT, PHYSICS, RCH, RCH_CROWN, RCH_DRUM, RCH_DRUMS, RCH_FOOT, RCH_SOFFIT, RCH_STAGE, THEATRE, type Box } from "../a14Plans";
-import { DARK, GLASS, STEEL } from "./a04Walls";
+import { STEEL } from "./a04Walls";
 import { addPrism, color } from "./a05Shell";
 import { type Block, type Face, foldedHall, IRON, PALE, pitch, ROOF, SILVER, SKY } from "./a14Kit";
 import type { Accum } from "./eastShared";

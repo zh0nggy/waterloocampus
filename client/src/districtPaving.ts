@@ -122,12 +122,6 @@ function inA05(buffer: number, x: number, y: number, u: number, v: number): bool
   return A05_CONVEX.some(ring => intersects(ring, buffer, x, y, u, v));
 }
 
-/**
- * Whether a way is drawn by the shared paving. That is the whole map, so every path, road and lot is joined to the next one along
- * its full width, and none ends in a half circle. Only the decks of bridges are drawn apart.
- */
-export const inDistrict = (_a: Vec2, _b?: Vec2): boolean => true;
-
 // The survey rings are convex and clockwise.
 function intersects(ring: Vec2[], buffer: number, x: number, y: number, u: number, v: number): boolean {
   let lo = 0, hi = 1;

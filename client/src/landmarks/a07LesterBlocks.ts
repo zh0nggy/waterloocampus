@@ -1,12 +1,11 @@
-import type * as THREE from "three";
 import { color, type Side } from "./a05Shell";
 import { CONCRETE, DARK, type Mass, type Rect, sign, STEEL, WHITE } from "./a04Walls";
-import { balconies, balconyRow, BLUE, canopy, CREAM, curtain, entrance, face, floors, grid, INK, outline, parapetRail, RAIL, SILVER, SMOKE, span, spread, stack, storefront } from "./a07Kit";
+import { balconies, BLUE, canopy, CREAM, curtain, entrance, face, floors, grid, INK, outline, parapetRail, RAIL, SILVER, SMOKE, span, spread, stack, storefront } from "./a07Kit";
 
 // Apartment blocks on Lester, from Sage 5 at Hickory down to the tower south of
 // University. Each function lays out one building, going round its walls.
 
-const BRICK = color(0x6e4a3c), CHAR = color(0x3b3c40), GREY = color(0x8d9192), RED = color(0xa53a30), TANBRICK = color(0xa98263), STONE = color(0xcfc6b4);
+const CHAR = color(0x3b3c40), GREY = color(0x8d9192), RED = color(0xa53a30), STONE = color(0xcfc6b4);
 const SIDES: Side[] = ["N", "E", "S", "W"];
 
 /** Sage 5: shops under a dark brick grid, red fins on Lester and a set-back slab with white balcony frames. */
@@ -75,7 +74,7 @@ export function sage5(m: Mass): void {
   for (let i = 0; i < 7; i++) { const t = 6.9 + i * 2.3; s.box(b.panel, t - 0.08, t + 0.08, s.base(t, deep), 4.4, deep, wood, deep - 0.16); s.box(b.panel, t - 0.05, t + 0.05, 4.5, 4.68, deep + 0.25, wood); }
   s.box(b.panel, 6.4, 21.2, 4.32, 4.5, deep, wood, deep - 0.16); s.box(b.panel, 6.4, 21.2, 4.32, 4.5, 0.14, wood);
   w.rect(b.trim, 9.7, 15.1, 5, 5.9, color(0x5d5148), 0.36);
-  for (const [t, name] of [[47.6, "SUSHI"], [54, "PHO"], [60.4, "BUBBLE TEA"], [66.6, "GROCERY"]] as const) w.rect(b.trim, t - 2.1, t + 2.1, 5.25, 6.15, color(0x5d5148), 0.31);
+  for (const [t] of [[47.6, "SUSHI"], [54, "PHO"], [60.4, "BUBBLE TEA"], [66.6, "GROCERY"]] as const) w.rect(b.trim, t - 2.1, t + 2.1, 5.25, 6.15, color(0x5d5148), 0.31);
   n.rect(b.trim, 31.5, 36.5, 5.2, 6, color(0x2f7a45), 0.32);
 }
 

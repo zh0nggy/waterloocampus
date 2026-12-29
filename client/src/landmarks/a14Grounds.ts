@@ -1,14 +1,14 @@
 import type { Vec2 } from "@wc/shared";
 import { site, toSite } from "../a05Site";
-import { A14_DATUM } from "../a14Plans";
 import { a14Flights, besideSteps, BUILDING_WALLS, DOCK, KERB_WALL, onCourt, PATIO, PATIO_WALLS, POOLS, POOL_WATER, QUAD_STEPS, RETAINING, STAIR_SLOPES, STEP_BAND } from "../a14Site";
 import type { Obstacle } from "../collision";
-import { MASK_ALL_PATHS, type PavementIndex } from "../pavement";
+import type { PavementIndex } from "../pavement";
 import type { Terrain } from "../terrain";
 import { bar } from "./a01Millar";
 import { addLeafyShrub } from "./a05Buildings";
 import { addRail } from "./a05Homes";
 import { addPrism, color } from "./a05Shell";
+import { makeGroundsCtx } from "./aCoreShared";
 import { addFlatCap, addLamppost, addRingWalls, type EastBuckets } from "./eastShared";
 import { DetailFrame } from "./ringRoadDetails";
 import { bench, bikeRack } from "./ringRoadFurniture";
@@ -43,12 +43,7 @@ export const RACKS: [number, number, number, number, number][] = [
 ];
 
 export function buildA14Grounds(b: EastBuckets, pavement: PavementIndex, terrain: Terrain): Obstacle[] {
-  const obstacles: Obstacle[] = [], ground = (x: number, z: number) => { const p = site(x, z); return terrain.heightAt(...p) + (pavement.inPathMask(...p, MASK_ALL_PATHS, 0) || onCourt(x, z) ? terrain.parkingLift : 0); };
-  const ring = (...p: Vec2[]): Vec2[] => p.map(q => site(...q));
-  const wall = (p: Vec2, q: Vec2, half: number, y0: number, y1: number, col = CONCRETE, solid = true, acc = b.panel) => {
-    const len = Math.hypot(q[0] - p[0], q[1] - p[1]), d: Vec2 = [-(q[1] - p[1]) / len * half, (q[0] - p[0]) / len * half], r = ring([p[0] + d[0], p[1] + d[1]], [q[0] + d[0], q[1] + d[1]], [q[0] - d[0], q[1] - d[1]], [p[0] - d[0], p[1] - d[1]]);
-    addRingWalls(acc, r, y0, y1, col); addFlatCap(acc, r, y1, col); if (solid) obstacles.push({ footprint: r, maxY: y1 });
-  };
+  const { obstacles, ground, ring, wall } = makeGroundsCtx(b, pavement, terrain, onCourt, CONCRETE);
   /** A low wall along a line, whose top follows the ground. */
   const low = (line: Vec2[], half: number, h: number) => {
     const unit = (p: Vec2, q: Vec2): Vec2 => { const l = Math.hypot(q[0] - p[0], q[1] - p[1]); return [(q[0] - p[0]) / l, (q[1] - p[1]) / l]; };

@@ -6,9 +6,9 @@ import { site } from "../a05Site";
 import type { Obstacle } from "../collision";
 import type { PavementIndex } from "../pavement";
 import type { Terrain } from "../terrain";
-import { addDrapedCap, addDrapedStripe, addTree, addWallBox, buildSurveyedTrees, type EastBuckets, type SurveyedTree, type TreeKind } from "./eastShared";
+import { color } from "./a05Shell";
+import { addDrapedCap, addDrapedStripe, addTree, addWallBox, buildSurveyedTrees, pointInRing, type EastBuckets, type SurveyedTree, type TreeKind } from "./eastShared";
 
-const color = (hex: number) => new THREE.Color(hex);
 const STEEL = color(0x9a9d9e), DARK = color(0x33353a), GOLD = color(0xf2c230), CONCRETE = color(0xbdb9ac), LIT = color(0xfff4d6), LEAF = color(0x4c7a35);
 /** Along and across the campus grid. */
 const U: Vec2 = [0.8944, 0.4472], V: Vec2 = [0.4472, -0.8944];
@@ -196,7 +196,7 @@ export function buildA03Courts(buckets: EastBuckets, pavement: PavementIndex, te
   }
   shrubs.forEach((at, i) => {
     const p = site(...at), size = 0.42 + 0.09 * Math.sin(i * 2.1);
-    if (pavement.inParking(...p) || pavement.concretePads.some(ring => inside(p, ring))) return;
+    if (pavement.inParking(...p) || pavement.concretePads.some(ring => pointInRing(...p, ring))) return;
     const y = terrain.heightAt(...p);
     buckets.foliage.prism(...p, y - 0.05, y + size, size * 0.8, size * 1.15, 6, LEAF, true);
     buckets.foliage.prism(...p, y + size, y + size * 1.7, size * 1.15, size * 0.4, 6, LEAF.clone().multiplyScalar(1.15), true);
@@ -204,13 +204,4 @@ export function buildA03Courts(buckets: EastBuckets, pavement: PavementIndex, te
 
   buildSurveyedTrees(TREES, buckets, pavement, terrain, buildings, lots, 43300);
   return obstacles;
-}
-
-function inside([x, y]: Vec2, ring: Vec2[]): boolean {
-  let hit = false;
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    const [a, b] = ring[i], [c, d] = ring[j];
-    if (b > y !== d > y && x < (c - a) * (y - b) / (d - b) + a) hit = !hit;
-  }
-  return hit;
 }

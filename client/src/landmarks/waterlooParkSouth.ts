@@ -2,15 +2,14 @@ import * as THREE from "three";
 import type { ParkingLot, Vec2, WorldData } from "@wc/shared";
 import { MASK_ALL_PATHS, type PavementIndex } from "../pavement";
 import { Terrain } from "../terrain";
-import { hasA11Lamps, inA11 } from "../a11Site";
+import { inA11 } from "../a11Site";
 import { inA09 } from "../a09Site";
 import { WP_SAT_TREES } from "./waterlooParkTrees";
 import { inA10 } from "../a10Site";
-import { hasA12Lamps, inA12 } from "../a12Site";
+import { inA12 } from "../a12Site";
 import {
   buildDistrictGrass,
   buildEastParkingLots,
-  buildRoadLampposts,
   buildSurveyedTrees,
   finalizeEastBuckets,
   makeEastBuckets,
@@ -150,7 +149,7 @@ function buildWaterlooParkFeatures(buckets: EastBuckets, terrain: Terrain): void
     h: number,
     col: THREE.Color,
   ): void => {
-    const dx = p1[0] - p0[0], dy = p1[1] - p0[1], dz = p1[2] - p0[2];
+    const dx = p1[0] - p0[0], dz = p1[2] - p0[2];
     const hLen = Math.hypot(dx, dz);
     if (hLen < 0.02) return;
     const rx = (-dz / hLen) * (w * 0.5);
@@ -225,7 +224,7 @@ function buildWaterlooParkFeatures(buckets: EastBuckets, terrain: Terrain): void
   }
 }
 
-export interface WaterlooParkSouthResult {
+interface WaterlooParkSouthResult {
   group: THREE.Group;
   handledIds: Set<string>;
   handledParkingIds: Set<string>;
@@ -254,13 +253,6 @@ export function buildWaterlooParkSouthLandmarks(
   // All 17 parking lots south of University Ave W & west of the railroad
   const wpsLots = parking.filter((l) => handledParkingIds.has(l.id));
   buildEastParkingLots(wpsLots, buckets, pavement, terrain, nearBuildings, 751209);
-
-  // Road lampposts along Seagram Dr, Father David Bauer Dr, Westmount Rd N & University Ave W south side
-  const lampSpots: Vec2[] = [
-    [172, -714], [228, -736], [288, -756],
-    [358, -735], [412, -708], [472, -680], [536, -654], [602, -636], [672, -622], [744, -610], [818, -604],
-  ];
-  buildRoadLampposts(lampSpots.filter(([e, n]) => !hasA11Lamps(e, n) && !hasA12Lamps(e, n)), buckets, world.paths, pavement, terrain, nearBuildings, WPS_MIN_E, WPS_MAX_E, WPS_MIN_N, WPS_MAX_N);
 
   // Merge Street-View-surveyed trees + all 606 Google-Maps-satellite-verified Waterloo Park tree crowns
   // keeping strict clearance from paths!

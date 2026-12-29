@@ -122,7 +122,6 @@ export const C2 = {
 };
 
 const lift = (line: { a: Vec2; b: Vec2; half: number }): Vec2[] => { const { a, b, half } = line, l = Math.hypot(b[0] - a[0], b[1] - a[1]), u: Vec2 = [-(b[1] - a[1]) / l * half, (b[0] - a[0]) / l * half]; return [[a[0] + u[0], a[1] + u[1]], [b[0] + u[0], b[1] + u[1]], [b[0] - u[0], b[1] - u[1]], [a[0] - u[0], a[1] - u[1]]]; };
-export const bridgeRing = lift;
 const at = (ring: Vec2[]): Vec2[] => ring.map(p => hall(...p));
 
 /** The two roofs over the stones of the gathering place, by their inner and outer arcs. */

@@ -7,8 +7,6 @@ import { ccw } from "./a11Plans";
 
 /** The recreation complex, with u along the pool front and v from the pool towards the arena's loading dock. */
 export const complex = (u: number, v: number): Vec2 => [781.71 + 0.85848 * u + 0.50942 * v, -669.44 + 0.50765 * u - 0.8555 * v];
-/** Direction of the complex's u axis, as a bearing from east. */
-export const COMPLEX_YAW = Math.atan2(0.50765, 0.85848);
 
 /** Finished floor at the doors of the complex and the pavilion. */
 export const COMPLEX_FLOOR = -5.8, PAVILION_FLOOR = COMPLEX_FLOOR;

@@ -15,7 +15,7 @@ import { WP_SAT_TREES } from "./waterlooParkTrees";
 // Everything that stands on the ground between University and the light rail,
 // in metres [u, v]: u north along University and v east along Seagram.
 
-const white = color(0xf0efe9), yellow = color(0xe5c247), green = color(0x3f8468), concrete = color(0xbdb8ac), brick = color(0x9c6b55), steel = color(0x7d8488), black = color(0x2a2d30), signal = color(0xe8b72e), leaf = color(0x55803f), sage = color(0x7d8f56), timber = color(0x8a6a4a), panel = color(0xe4e1d8), stone = color(0xa39b8c);
+const white = color(0xf0efe9), yellow = color(0xe5c247), green = color(0x3f8468), concrete = color(0xbdb8ac), brick = color(0x9c6b55), steel = color(0x7d8488), black = color(0x2a2d30), signal = color(0xe8b72e), leaf = color(0x55803f), sage = color(0x7d8f56), timber = color(0x8a6a4a), stone = color(0xa39b8c);
 const home = (u: number, v: number): Vec2 => site(...plotPoint(RESIDENCE, u, v));
 
 /** The western track from University to Seagram, east and north. */
@@ -223,7 +223,7 @@ function paint(b: EastBuckets, terrain: Terrain): void {
   const lerp2 = (a: Vec2, c: Vec2, t: number): Vec2 => [a[0] + (c[0] - a[0]) * t, a[1] + (c[1] - a[1]) * t];
   /** Two parallel white lines with cross-ties every `step` m for a buffered bike lane. */
   const buffer = (pts: Vec2[], halfGap = 0.23, tieStep = 7.8) => {
-    const normals: Vec2[] = pts.map((p, i) => {
+    const normals: Vec2[] = pts.map((_p, i) => {
       const a = pts[Math.max(0, i - 1)], c = pts[Math.min(pts.length - 1, i + 1)];
       const dx = c[0] - a[0], dy = c[1] - a[1], l = Math.hypot(dx, dy) || 1;
       return [-dy / l, dx / l];

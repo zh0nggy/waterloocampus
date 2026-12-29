@@ -10,7 +10,7 @@ export interface OpenBay { at: Vec2; park: () => boolean | void }
 export const lotFills = new Map<string, { bays: number; cars: number }>();
 
 /** Scattered order for the bays of a lot. It depends on the place alone. */
-export function bayOrder([e, n]: Vec2): number {
+function bayOrder([e, n]: Vec2): number {
   let h = Math.imul(Math.round(e * 4), 0x9e3779b1) ^ Math.imul(Math.round(n * 4), 0x85ebca6b);
   h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d);
   h = Math.imul(h ^ (h >>> 12), 0x297a2d39);

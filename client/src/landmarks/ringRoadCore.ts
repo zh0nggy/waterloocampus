@@ -80,7 +80,7 @@ const CORE_TREES: SurveyedTree[] = RING_ROAD_CORE_SAT_TREES.filter(([e, n]) => !
   note: "Google Maps Satellite 2026 Ring Road Core",
 }));
 
-export interface RingRoadCoreResult {
+interface RingRoadCoreResult {
   group: THREE.Group;
   obstacles: Obstacle[];
   handledIds: Set<string>;
