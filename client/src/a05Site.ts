@@ -311,6 +311,8 @@ export interface FlightSpec {
   deck?: number;
   /** Metres that the foot is wider than the top on each side. */
   flare?: number;
+  /** A floor laid on a roof, where the building has the walls. Drawn without sides, which would cover its brick and doors. */
+  roof?: boolean;
 }
 const wcriDoors: FlightSpec[] = [];
 export interface WcriRow {
@@ -384,7 +386,7 @@ const flightSpecs = (): FlightSpec[] => [
 ];
 
 export interface Step { ring: Vec2[]; y: number; s0: number; s1: number; half: number }
-export interface Flight { origin: Vec2; dir: Vec2; half: number; steps: Step[]; top: number; foot: number; length: number; landing: number; timber?: boolean; ramp?: boolean; paved?: boolean; asphalt?: boolean; pale?: boolean }
+export interface Flight { origin: Vec2; dir: Vec2; half: number; steps: Step[]; top: number; foot: number; length: number; landing: number; timber?: boolean; ramp?: boolean; paved?: boolean; asphalt?: boolean; pale?: boolean; roof?: boolean }
 
 // A 0.75 m stride crosses at most two risers, so guided walks can use the steps.
 const RISER = 0.178, TREAD = 0.38;
@@ -421,7 +423,7 @@ export class SiteSteps {
         add(s, end, top - (top - foot) * k / count, half + (f.flare ?? 0) * k / count);
         s = end;
       }
-      return { origin, dir, half, steps, top, foot, length: s, landing: f.landing, timber: f.timber, ramp: f.ramp, paved: f.paved, asphalt: f.asphalt, pale: f.pale };
+      return { origin, dir, half, steps, top, foot, length: s, landing: f.landing, timber: f.timber, ramp: f.ramp, paved: f.paved, asphalt: f.asphalt, pale: f.pale, roof: f.roof };
     });
     for (const flight of this.flights) {
       const ring = flight.steps.flatMap(step => step.ring), [es, ns] = [0, 1].map(k => ring.map(p => p[k]));

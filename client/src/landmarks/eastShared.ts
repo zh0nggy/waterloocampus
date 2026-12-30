@@ -14,6 +14,9 @@ import { A13_LOT_IDS } from "../a13Site";
 import { A14_LOT_IDS } from "../a14Site";
 import { A15_LOT_IDS } from "../a15Site";
 import { A16_LOT_IDS } from "../a16Site";
+import { A17_LOT_IDS } from "../a17Site";
+import { A18_LOT_IDS } from "../a18Site";
+import { A19_LOT_IDS } from "../a19Site";
 import { A06_JOINED_LOTS } from "../a06Site";
 import { Terrain } from "../terrain";
 import { forEachConformalTriLeaf } from "../conformal";
@@ -1195,7 +1198,7 @@ export function buildEastParkingLots(
     const ring = ensureCCW(lot.footprint);
     const lotTerrain = terrain.parkingSurface(lot.id);
     // District lots share the tone of the drives that open onto them.
-    if ((A06_JOINED_LOTS.has(lot.id) || A04_LOT_IDS.has(lot.id) || A07_LOT_IDS.has(lot.id) || A08_LOT_IDS.has(lot.id) || A09_LOT_IDS.has(lot.id) || A10_LOT_IDS.has(lot.id) || A11_LOT_IDS.has(lot.id) || A12_LOT_IDS.has(lot.id) || A13_LOT_IDS.has(lot.id) || A14_LOT_IDS.has(lot.id) || A15_LOT_IDS.has(lot.id) || A16_LOT_IDS.has(lot.id))) { /* paved together with its drives */ }
+    if ((A06_JOINED_LOTS.has(lot.id) || A04_LOT_IDS.has(lot.id) || A07_LOT_IDS.has(lot.id) || A08_LOT_IDS.has(lot.id) || A09_LOT_IDS.has(lot.id) || A10_LOT_IDS.has(lot.id) || A11_LOT_IDS.has(lot.id) || A12_LOT_IDS.has(lot.id) || A13_LOT_IDS.has(lot.id) || A14_LOT_IDS.has(lot.id) || A15_LOT_IDS.has(lot.id) || A16_LOT_IDS.has(lot.id) || A17_LOT_IDS.has(lot.id) || A18_LOT_IDS.has(lot.id) || A19_LOT_IDS.has(lot.id))) { /* paved together with its drives */ }
     else addLotSurface(buckets.asphalt, lot, terrain, markedLots?.has(lot.id) ? driveCol : asphaltCol, 1.8);
     const nPts = ring.length;
     // Track placed stall centers from prior edges of this lot so opposite/corner edges never collide
@@ -1530,8 +1533,14 @@ export function buildRoadLampposts(
   }
 }
 
+/** Crowns of all trees drawn here, as [east, north, foot, top, radius]. The checks read this. */
+export const CROWNS: [e: number, n: number, y0: number, y1: number, r: number][] = [];
+/** How far the leaves of a tree reach from its trunk. */
+export const crownRadius = (kind: TreeKind, h: number): number => h * (kind === "broad" ? 0.39 : kind === "young" ? 0.33 : kind === "pine" ? 0.26 : kind === "spruce" ? 0.24 : 0.14);
+
 export function addTree(buckets: EastBuckets, e: number, n: number, y: number, kind: TreeKind, h: number, seed: number): void {
   const rand = rng(seed);
+  CROWNS.push([e, n, y + h * (kind === "pine" ? 0.45 : kind === "broad" || kind === "young" ? 0.3 : 0.2), y + h, crownRadius(kind, h)]);
   const trunkCol = new THREE.Color(0x5c4a3a);
 
   if (kind === "spruce" || kind === "pine") {
@@ -1591,6 +1600,21 @@ export function addTree(buckets: EastBuckets, e: number, n: number, y: number, k
   }
 }
 
+/** The nearest place for a tree where its crown stands clear of every wall, with the height that fits there. */
+function crownSpot({ e, n, kind, h }: SurveyedTree, isClear: (e: number, n: number) => boolean, buildings: Building[]): [number, number, number] | null {
+  const GAP = 0.35, need = crownRadius(kind, h) + GAP, rings = buildings.map(b => b.footprint).filter(r => r.some(p => Math.hypot(p[0] - e, p[1] - n) < 60));
+  const room = (x: number, y: number) => { let d = need * need; for (const r of rings) { if (pointInRing(x, y, r)) return 0; d = Math.min(d, distSqToRing(x, y, r)); } return Math.sqrt(d); };
+  let best: [number, number, number] | null = null;
+  for (let far = 0; far <= 5; far += 0.5) for (let k = 0; k < (far ? 16 : 1); k++) {
+    const x = e + Math.cos(k * Math.PI / 8) * far, y = n + Math.sin(k * Math.PI / 8) * far; if (!isClear(x, y)) continue;
+    const d = room(x, y); if (d >= need - 1e-6) return [x, y, h];
+    if (far <= 3 && (!best || d > best[2] + 0.1)) best = [x, y, d];
+  }
+  if (!best) return null;
+  const less = (best[2] - GAP) / crownRadius(kind, 1);
+  return less >= Math.max(3, h * 0.5) ? [best[0], best[1], less] : null;
+}
+
 export function buildSurveyedTrees(
   trees: SurveyedTree[],
   buckets: EastBuckets,
@@ -1600,6 +1624,8 @@ export function buildSurveyedTrees(
   lots: ParkingLot[],
   seedBase: number,
   placedTrunks?: Vec2[],
+  /** Gives every crown room beside the walls: a tree steps back, or grows less tall, or is left out. */
+  clearCrowns = false,
 ): void {
   const isClear = (e: number, n: number): boolean => {
     if (pavement.inPathMask(e, n, MASK_ALL_PATHS, 0.85)) return false;
@@ -1611,8 +1637,12 @@ export function buildSurveyedTrees(
 
   for (let i = 0; i < trees.length; i++) {
     const tr = trees[i];
-    let pe = tr.e, pn = tr.n;
-    if (!isClear(pe, pn)) {
+    let pe = tr.e, pn = tr.n, h = tr.h;
+    if (clearCrowns) {
+      const spot = crownSpot(tr, isClear, nearBuildings);
+      if (!spot) continue;
+      [pe, pn, h] = spot;
+    } else if (!isClear(pe, pn)) {
       let found = false;
       for (const rad of [1.0, 2.0, 3.0]) {
         for (let a = 0; a < 12; a++) {
@@ -1625,7 +1655,7 @@ export function buildSurveyedTrees(
       }
       if (!found) continue;
     }
-    addTree(buckets, pe, pn, terrain.heightAt(pe, pn), tr.kind, tr.h, seedBase + i * 37);
+    addTree(buckets, pe, pn, terrain.heightAt(pe, pn), tr.kind, h, seedBase + i * 37);
     placedTrunks?.push([pe, pn]);
   }
 }

@@ -182,6 +182,12 @@ const COLUMBIA_SOCCER_FIELDS: { ce: number; cn: number; yaw: number; lenU: numbe
   { ce: -764.0, cn: 300.0, yaw: 0.458, lenU: 88.0, widV: 50.0 },
 ];
 
+/** Outlines of the fields with a margin of 2 m, in [east, north]. No tufts of grass or bushes stand on them. */
+export const columbiaFields = (): Vec2[][] => [
+  ...[FIELD_7, ...COLUMBIA_SOCCER_FIELDS].map(f => orientedRectRing(f.ce, f.cn, f.lenU + 4, f.widV + 4, f.yaw)),
+  orientedRectRing(WARRIOR_FIELD.ce, WARRIOR_FIELD.cn, WARRIOR_FIELD.turfLen, WARRIOR_FIELD.turfWid, WARRIOR_FIELD.yaw),
+];
+
 // ---------- District Boundary Geometry ----------
 
 const CN_MIN_E = -1092, CN_MAX_E = 10, CN_MIN_N = 70, CN_MAX_N = 902;
@@ -1678,6 +1684,7 @@ export function buildColumbiaNorthLandmarks(
   const pgExclude = orientedRectRing(-116.5, 738.0, 17.5, 21.5, 0.456);
   const patioExclude = orientedRectRing(-823.0, 685.0, 26.0, 11.0, -0.62);
 
+  const fields = columbiaFields();
   const grass = buildDistrictGrass(
     "columbia-north-lawn-grass",
     CN_MIN_E, CN_MAX_E, CN_MIN_N, CN_MAX_N,
@@ -1685,7 +1692,7 @@ export function buildColumbiaNorthLandmarks(
     (e, n) => {
       if (!isInColumbiaNorth(e, n, 4.5)) return true;
       if (pointInRing(e, n, wfExclude)) return true;
-      if (pointInRing(e, n, bvExclude)) return true;
+      if (pointInRing(e, n, bvExclude) || fields.some(ring => pointInRing(e, n, ring))) return true;
       if (pointInRing(e, n, pgExclude)) return true;
       if (pointInRing(e, n, patioExclude)) return true;
       // Exclude clay baseball infield fan

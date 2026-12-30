@@ -1,11 +1,11 @@
 import * as THREE from "three";
 import type { ParkingLot, Vec2, WorldData } from "@wc/shared";
-import { MASK_ALL_PATHS, type PavementIndex } from "../pavement";
+import { MASK_ALL_PATHS, pointInRing, type PavementIndex } from "../pavement";
 import { Terrain } from "../terrain";
 import { inA11 } from "../a11Site";
 import { inA09 } from "../a09Site";
 import { WP_SAT_TREES } from "./waterlooParkTrees";
-import { inA10 } from "../a10Site";
+import { inA10, SOCCER } from "../a10Site";
 import { inA12 } from "../a12Site";
 import {
   buildDistrictGrass,
@@ -309,7 +309,7 @@ export function buildWaterlooParkSouthLandmarks(
       if (e > railE - 6) return true;
       // Clear of open Laurel Creek / Clair Creek water channels
       if (nearCreek(e, n)) return true;
-      if (inA10(e, n)) return true;
+      if (inA10(e, n) || pointInRing(e, n, SOCCER)) return true;
       return false;
     },
   );

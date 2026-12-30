@@ -1,10 +1,10 @@
 import * as THREE from "three";
 import type { Building, ParkingLot, Vec2, WorldData } from "@wc/shared";
-import type { PavementIndex } from "../pavement";
+import { pointInRing, type PavementIndex } from "../pavement";
 import { Terrain } from "../terrain";
 import { A07_BUILDINGS } from "../a07Plans";
 import { A07_LOT_IDS, inA07 } from "../a07Site";
-import { inA10 } from "../a10Site";
+import { inA10, SOCCER } from "../a10Site";
 import { buildA01Frontage, onA01Approach } from "./a01Frontages";
 import {
   buildDistrictEntrances,
@@ -154,7 +154,7 @@ export function buildSeagramSouthLandmarks(
     SS_MIN_E, SS_MAX_E, SS_MIN_N, SS_MAX_N,
     1.25, 844561, world, nearBuildings, ssLots, pavement, terrain,
     (e, n) => {
-      if (onA01Approach(e, n) || inA07(e, n) || inA10(e, n)) return true;
+      if (onA01Approach(e, n) || inA07(e, n) || inA10(e, n) || pointInRing(e, n, SOCCER)) return true;
       // Skip UWP's already-grassed territory (E < 790 && N in [-105, 145])
       if (e < 795 && n > -105 && n < 145) return true;
       return false;

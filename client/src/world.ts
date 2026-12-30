@@ -22,6 +22,17 @@ import { a13Flights, COURTS as SOUTH_COURTS, FLUSH as A13_FLUSH, inA13, LAWNS as
 import { a14Paint } from "./a14Paint";
 import { a15Paint } from "./a15Paint";
 import { a16Paint } from "./a16Paint";
+import { a17Grades, a17Walks } from "./a17Grade";
+import { a17Paint, YELLOW_BARS } from "./a17Paint";
+import { A17_WALLS, levelA17 } from "./a17Plans";
+import { a17Flights, BEDS as A17_BEDS, COURTS as A17_COURTS, withA17Access } from "./a17Site";
+import { a18Grades, a18Walks } from "./a18Grade";
+import { a18Paint, HATCHED } from "./a18Paint";
+import { A18_WALLS, levelA18 } from "./a18Plans";
+import { A18_BEDS, a18Flights, COURTS as A18_COURTS, withA18Access } from "./a18Site";
+import { a19Grades, a19Walks } from "./a19Grade";
+import { A19_WALLS, levelA19 } from "./a19Plans";
+import { a19Flights, a19Paint, COURTS as A19_COURTS, withA19Access } from "./a19Site";
 import { TURF_EDGE, turfRise } from "./turfEdge";
 import { CAMPUS_COLORS, CAMPUS_PAVING, campusPavingMaterial, insideRingRoad, isCampusSurface, SOIL, type CampusSurface } from "./campusPaving";
 import { A11_CONTINUATIONS, A11_GRAVEL, A11_LANES, A11_ROAD_LOTS, withA11Access } from "./a11Site";
@@ -273,8 +284,8 @@ function restoreMapParkingLanes(rawPaths: Path[], world: WorldData): Vec2[][] {
 }
 
 function finalizeWorld(data: WorldData): WorldData {
-  const built = withA13Access(withA16Access(withA15Access(withA14Access(withA12Access(withA11Access(withA10Access(withA09Access(withA08Access(withA07Access(
-    withA04Access(withA06Access(withA05Access(withA03Access(withA02Access(withA01Access(withMappedPathFixes(data)))))))))))))))));
+  const built = withA19Access(withA18Access(withA17Access(withA13Access(withA16Access(withA15Access(withA14Access(withA12Access(withA11Access(withA10Access(withA09Access(withA08Access(withA07Access(
+    withA04Access(withA06Access(withA05Access(withA03Access(withA02Access(withA01Access(withMappedPathFixes(data))))))))))))))))))));
   const world = { ...built, paths: joinPaths(clearSidewalks(built.paths, built.parking, built.buildings)) };
   return { ...world, parkingLanes: restoreMapParkingLanes(data.paths, world) };
 }
@@ -1438,7 +1449,7 @@ function buildWalkwayGrade(world: WorldData, pavement: PavementIndex, terrain: T
 function siteGradeArgs(world: WorldData, parking: ParkingLot[], terrain: Terrain) {
   const plazaEases = a02Eases(terrain), courtEases = a01Eases(terrain), driveEases = a03Eases(terrain);
   const plazaZones = a02GradeZones(terrain, parking);
-  const zones = [...a05GradeZones(parking, world.buildings, terrain, [...a03StationZones(terrain, plazaZones), ...plazaZones, ...a03GradeZones(terrain, parking), ...a04Grades(terrain), ...a06Grades(terrain), ...a07Grades(terrain), ...a08Grades(terrain), ...a09Grades(terrain, world.paths), ...a14Overlays(terrain, a13Overlays(terrain, a16Seams(terrain, a15Grades(terrain, world, [...a12Grades(terrain, world, a11Grades(terrain)), ...a10Grades(terrain, world.paths), ...a01GradeZones(terrain), ...a13Grades(terrain, world, a16Grades(terrain, world, a14Grades(terrain, world)))]))))]),
+  const zones = [...a05GradeZones(parking, world.buildings, terrain, [...a03StationZones(terrain, plazaZones), ...plazaZones, ...a03GradeZones(terrain, parking), ...a04Grades(terrain), ...a06Grades(terrain), ...a07Grades(terrain), ...a08Grades(terrain), ...a09Grades(terrain, world.paths), ...a19Grades(terrain, world, a18Grades(terrain, world, a17Grades(terrain, world, a14Overlays(terrain, a13Overlays(terrain, a16Seams(terrain, a15Grades(terrain, world, [...a12Grades(terrain, world, a11Grades(terrain)), ...a10Grades(terrain, world.paths), ...a01GradeZones(terrain), ...a13Grades(terrain, world, a16Grades(terrain, world, a14Grades(terrain, world)))])))))))]),
     ...a02Holds(parking, world.buildings), ...a03Holds(parking, world.buildings), ...a01Holds(parking, world.buildings), ...a06Holds(parking, world.buildings)];
   const eases = (x: number, z: number) => a05Eases(x, z) || plazaEases(x, z) || courtEases(x, z) || driveEases(x, z);
   return { zones, eases };
@@ -1450,6 +1461,9 @@ function finishSiteGrade(world: WorldData, terrain: Terrain): void {
   levelA14(world.buildings, terrain, A15_PLANS);
   levelA16(world.buildings, terrain);
   levelA13(world.buildings, terrain);
+  levelA17(world.buildings, terrain);
+  levelA18(world.buildings, terrain);
+  levelA19(world.buildings, terrain);
 }
 
 function applySiteGrade(world: WorldData, parking: ParkingLot[], terrain: Terrain): void {
@@ -1457,6 +1471,9 @@ function applySiteGrade(world: WorldData, parking: ParkingLot[], terrain: Terrai
   terrain.gradeSite(zones, eases);
   terrain.gradeSite(a13Walks(world, parking, terrain), () => false);
   terrain.gradeSite(a15Walks(world, parking, terrain), () => false);
+  terrain.gradeSite(a17Walks(world, parking, terrain), () => false);
+  terrain.gradeSite(a18Walks(world, parking, terrain), () => false);
+  terrain.gradeSite(a19Walks(world, parking, terrain), () => false);
   finishSiteGrade(world, terrain);
 }
 
@@ -1471,6 +1488,9 @@ async function applySiteGradeAsync(
   // Now that the ground is known, the walks of the verified areas get their steady profiles
   await terrain.gradeSiteAsync(a13Walks(world, parking, terrain), () => false);
   await terrain.gradeSiteAsync(a15Walks(world, parking, terrain), () => false);
+  await terrain.gradeSiteAsync(a17Walks(world, parking, terrain), () => false);
+  await terrain.gradeSiteAsync(a18Walks(world, parking, terrain), () => false);
+  await terrain.gradeSiteAsync(a19Walks(world, parking, terrain), () => false);
   finishSiteGrade(world, terrain);
 }
 
@@ -1488,7 +1508,7 @@ export function prepareSteps(terrain: Terrain): void {
     terrain.heightAt(...e5Point(12.8, 40)) + terrain.parkingLift,
   );
   terrain.millar = terrain.isFlat ? undefined : new MillarLevels();
-  terrain.a05Steps = new SiteSteps((e, n) => terrain.heightAt(e, n) + terrain.parkingLift, [...a13Flights, ...a16Flights, ...a15Flights, ...a14Flights, ...a12Flights, ...a06Flights, ...a07Flights, ...a08Flights, ...a04Flights]);
+  terrain.a05Steps = new SiteSteps((e, n) => terrain.heightAt(e, n) + terrain.parkingLift, [...a13Flights, ...a17Flights, ...a18Flights, ...a19Flights, ...a16Flights, ...a15Flights, ...a14Flights, ...a12Flights, ...a06Flights, ...a07Flights, ...a08Flights, ...a04Flights]);
 }
 
 const TRAIL_ASPHALT = 0x5c6168;
@@ -1816,6 +1836,18 @@ export function beginPaths(paths: Path[], parking: ParkingLot[], pavement: Pavem
         curbAcc.pushFlatQuadXYZ(lo0[0], yb0, -lo0[1], lo1[0], yb1, -lo1[1], ro1[0], yb1, -ro1[1], ro0[0], yb0, -ro0[1], ur, ug, ub);
       }
 
+      // The approach runs on over the end of the deck: no curb across the lane, and a short apron closes the step
+      for (const [p, y, way] of [[a0, yStart, -1], [bEnd, yEnd, 1]] as [Vec2, number, number][]) {
+        const [ux, un] = [(bEnd[0] - a0[0]) / totalLen * way, (bEnd[1] - a0[1]) / totalLen * way], spot = (s: number, w: number): Vec2 => [p[0] + ux * s - un * w, p[1] + un * s + ux * w];
+        district.mouth([spot(-0.6, -hw), spot(0.6, -hw), spot(0.6, hw), spot(-0.6, hw)]);
+        // Where the bank stands higher than the deck on one side, the apron follows the bank
+        const low = ([e, n]: Vec2) => terrain.heightAt(e, n) + styleY - 0.006, rise = (s: number, q: Vec2) => s > 0 ? low(q) : Math.max(y + 0.003, low(q));
+        for (const [s0, s1] of [[-0.6, 0], [0, 0.7]]) for (let i = 0; i < 6; i++) {
+          const w0 = hw * (1 - i / 3), w1 = hw * (1 - (i + 1) / 3), [l0, r0, r1, l1] = [spot(s0, w0), spot(s0, w1), spot(s1, w1), spot(s1, w0)];
+          surfaceAcc.pushFlatQuadXYZ(l0[0], rise(s0, l0), -l0[1], r0[0], rise(s0, r0), -r0[1], r1[0], rise(s1, r1), -r1[1], l1[0], rise(s1, l1), -l1[1], cr, cg, cb);
+        }
+      }
+
       // 3. Concrete bank abutments seated into both approaches (t = 0..0.11 & 0.89..1.00)
       const abSpan = Math.min(2.2, totalLen * 0.12);
       const abDirX = (bEnd[0] - a0[0]) / totalLen, abDirN = (bEnd[1] - a0[1]) / totalLen;
@@ -1895,8 +1927,9 @@ export function beginPaths(paths: Path[], parking: ParkingLot[], pavement: Pavem
           }
           continue;
         }
-        // White zebra crosswalk bars strictly inside road asphalt
-        const barW = 0.44, step = 0.92, halfBar = 1.35;
+        // White zebra crosswalk bars strictly inside road asphalt. One crossing has a yellow box instead (a18Paint.ts)
+        if (pts.some(q => { const [x, z] = toSite(...q); return Math.hypot(x - HATCHED[0], z - HATCHED[1]) < 0.6; })) continue;
+        const barW = 0.44, step = 0.92, halfBar = 1.35, barPaint = pts.some(q => { const [x, z] = toSite(...q); return YELLOW_BARS.some(([u, v]) => Math.hypot(x - u, z - v) < 0.6); }) ? yellowPaint : whitePaint;
         for (let d = 0.45 + Math.ceil((before - 0.45) / step) * step - before; d < len && before + d < whole - 0.35; d += step) {
           const cx = x1 + tx * d, cn = n1 + tn * d;
           const ax = cx - px * halfBar, an = cn - pn * halfBar;
@@ -1916,7 +1949,7 @@ export function beginPaths(paths: Path[], parking: ParkingLot[], pavement: Pavem
             [bx + tx * (barW * 0.5), bn + tn * (barW * 0.5)],
             ground.parkingLift + 0.012,
             ground.parkingLift + 0.012,
-            whitePaint,
+            barPaint,
             ground,
             1,
           );
@@ -2167,11 +2200,14 @@ function planPaving(pavement: PavementIndex, ground: Terrain, district: District
   // A pad at the foot of a stair on the quad has the slabs of the walk it meets
   for (const pad of pavement.concretePads) district.add(pad, inA14(...pad[0]) && insideRingRoad(...toSite(...pad[0])) ? CAMPUS_PAVING.slabs : concrete, false);
   for (const { ring, lawns = [], color = concrete, road = false, street } of COURTS) district.court([ring, ...lawns].map(r => r.map(p => site(...p))), street ? PATH_STYLE.road.color : road ? PATH_STYLE.service.color : color, road);
-  for (const { ring, lawns = [], color = concrete, road = false, street } of [...SOUTH_COURTS, ...NORTH_COURTS, ...WEST_COURTS.map(c => ({ ...c, street: false }))]) district.court([ring, ...lawns].map(r => r.map(p => site(...p))), street ? PATH_STYLE.road.color : road ? PATH_STYLE.service.color : color, road);
-  for (const bed of [...SOUTH_BEDS, ...SOUTH_LAWNS]) district.bed(bed.map(p => site(...p)));
+  for (const { ring, lawns = [], color = concrete, road = false, street } of [...SOUTH_COURTS, ...A17_COURTS, ...A18_COURTS, ...A19_COURTS, ...NORTH_COURTS, ...WEST_COURTS.map(c => ({ ...c, street: false }))]) district.court([ring, ...lawns].map(r => r.map(p => site(...p))), street ? PATH_STYLE.road.color : road ? PATH_STYLE.service.color : color, road);
+  for (const bed of [...SOUTH_BEDS, ...SOUTH_LAWNS, ...A17_BEDS, ...A18_BEDS]) district.bed(bed.map(p => site(...p)));
   for (const ring of [...FLUSH, ...A13_FLUSH, LANE_EDGE]) district.flush(ring);
   for (const ring of A13_WALLS) district.wall(ring.map(p => site(...p)));
   for (const ring of A16_WALLS) district.indoors(ring.map(p => site(...p)));
+  for (const ring of A17_WALLS) district.indoors(ring.map(p => site(...p)));
+  for (const ring of A18_WALLS) district.indoors(ring.map(p => site(...p)));
+  for (const ring of A19_WALLS) district.indoors(ring.map(p => site(...p)));
   district.add(CMH_PLAZA, concrete, false);
   district.add(CMH_SIDE, concrete, false);
   // Paving between the receiving drive and Millar's garden terrace.
@@ -2298,10 +2334,10 @@ function finishPaths(pavement: PavementIndex, ground: Terrain, { layers, footpri
     side(d, a, s.y0, s.y0);
   }
   // Rez-One, WCRI and the office gallery use level treads throughout.
-  const block = (ring: Vec2[], y: number, tint: THREE.Color = slab, walls = curbAcc) => {
+  const block = (ring: Vec2[], y: number, tint: THREE.Color = slab, walls: typeof curbAcc | null = curbAcc) => {
     const [a, b, c, d] = ring;
     surfaceAcc.pushFlatQuadXYZ(a[0], y, -a[1], b[0], y, -b[1], c[0], y, -c[1], d[0], y, -d[1], tint.r, tint.g, tint.b);
-    for (const [i, p] of ring.entries()) {
+    if (walls) for (const [i, p] of ring.entries()) {
       const q = ring[(i + 1) % ring.length];
       walls.pushFlatQuadXYZ(p[0], y, -p[1], p[0], Math.min(y, ground.heightAt(...p)) - 0.6, -p[1],
         q[0], Math.min(y, ground.heightAt(...q)) - 0.6, -q[1], q[0], y, -q[1], 0.56, 0.54, 0.49);
@@ -2316,7 +2352,7 @@ function finishPaths(pavement: PavementIndex, ground: Terrain, { layers, footpri
   for (const flight of ground.a05Steps?.flights ?? []) {
     if (flight.timber) continue;
     const tint = flight.asphalt ? new THREE.Color(PATH_STYLE.service.color) : flight.paved ? new THREE.Color(CAMPUS_PAVING.slabs) : slab;
-    if (!flight.ramp) { for (const { ring, y } of flight.steps) block(ring, y, tint, millarSides); continue; }
+    if (!flight.ramp) { for (const { ring, y } of flight.steps) block(ring, y, tint, flight.roof ? null : millarSides); continue; }
     // A ramp is one level landing and one sloping slab with solid sides
     block(flight.steps[0].ring, flight.top, tint, millarSides);
     const { origin: [e, n], dir: [u, v], half, length, top, foot } = flight;
@@ -2369,7 +2405,7 @@ function finishPaths(pavement: PavementIndex, ground: Terrain, { layers, footpri
     if (kind === "slabs") for (const { ring: [a, b, c, d], ys } of slopes) surfaceAcc.pushFlatQuadXYZ(a[0], ys[0], -a[1], b[0], ys[1], -b[1], c[0], ys[2], -c[1], d[0], ys[3], -d[1], col.r, col.g, col.b);
   }
 
-  for (const { quads, color, lift = 0.012 } of [...a13Paint(), ...a14Paint(), ...a15Paint(), ...a16Paint()]) {
+  for (const { quads, color, lift = 0.012 } of [...a13Paint(), ...a14Paint(), ...a15Paint(), ...a16Paint(), ...a17Paint(), ...a18Paint(), ...a19Paint()]) {
     const tint = new THREE.Color(color);
     for (const [a, b, c, d] of quads) {
       pushConformalSmoothTri(markingAcc, a, b, c, ground.parkingLift + lift, tint, ground);
@@ -2553,7 +2589,7 @@ export function buildScene(
   let waterInfo: ReturnType<Terrain["gradeWaterTerrain"]>;
   if (hooks.cachedGrade && !terrain.isFlat) {
     terrain.restoreGrade(hooks.cachedGrade.terrain, pavement);
-    prepareSteps(terrain);
+    finishSiteGrade(world, terrain);
     lotHeights = hooks.cachedGrade.lotHeights;
     waterInfo = terrain.restoreWater(hooks.cachedGrade.lakeHeights, hooks.cachedGrade.preCarveHeights);
   } else {
@@ -2696,7 +2732,7 @@ export async function buildSceneAsync(
       }
     }
     const isCached = Boolean(saved && grade);
-    if (isCached) prepareSteps(terrain);
+    if (isCached) finishSiteGrade(world, terrain); // The heights that buildings are solid to are not part of the saved ground
     const { lotHeights, waterInfo } = isCached
       ? { lotHeights: saved!.lotHeights, waterInfo: terrain.restoreWater(saved!.lakeHeights, saved!.preCarveHeights) }
       : await gradeCampusAsync(world, parking, pavement, terrain, step);

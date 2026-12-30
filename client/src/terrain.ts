@@ -12,6 +12,9 @@ import { A13_LOT_IDS } from "./a13Site";
 import { A14_LOT_IDS } from "./a14Site";
 import { A15_LOT_IDS } from "./a15Site";
 import { A16_LOT_IDS } from "./a16Site";
+import { A17_LOT_IDS } from "./a17Site";
+import { A18_LOT_IDS } from "./a18Site";
+import { A19_LOT_IDS } from "./a19Site";
 import type { GradeZone } from "./a05Grade";
 import { A05_LOT_LEVELS, A05_SLOPED_LOTS, a05LotLevel, a05PadLevel, LESTER_LOTS, type SiteSteps, site } from "./a05Site";
 import { campusDoors } from "./a03Access";
@@ -966,7 +969,7 @@ export class Terrain {
       return ring.some(([x, y]) => pointInRing(x, y, A01_GUARD));
     });
     // The WCRI drives and the lots between Phillip and Lester climb with the hill the same way.
-    const climbs = (id: string) => A05_SLOPED_LOTS.has(id) || A06_SLOPED_LOTS.has(id) || A04_LOT_IDS.has(id) || A07_LOT_IDS.has(id) || A08_LOT_IDS.has(id) || A09_LOT_IDS.has(id) || A10_LOT_IDS.has(id) || A11_LOT_IDS.has(id) || A12_LOT_IDS.has(id) || A13_LOT_IDS.has(id) || A14_LOT_IDS.has(id) || A15_LOT_IDS.has(id) || A16_LOT_IDS.has(id);
+    const climbs = (id: string) => A05_SLOPED_LOTS.has(id) || A06_SLOPED_LOTS.has(id) || A04_LOT_IDS.has(id) || A07_LOT_IDS.has(id) || A08_LOT_IDS.has(id) || A09_LOT_IDS.has(id) || A10_LOT_IDS.has(id) || A11_LOT_IDS.has(id) || A12_LOT_IDS.has(id) || A13_LOT_IDS.has(id) || A14_LOT_IDS.has(id) || A15_LOT_IDS.has(id) || A16_LOT_IDS.has(id) || A17_LOT_IDS.has(id) || A18_LOT_IDS.has(id) || A19_LOT_IDS.has(id);
     const sloped = lots.map((lot, i) => lotInA01[i] || climbs(lot.id));
     const levels = { ...A05_LOT_LEVELS, ...a06LotLevels(this.parkingLift) };
     const ownLevel = (id: string) => id in levels || climbs(id);
@@ -1727,47 +1730,6 @@ export class Terrain {
       for (const [x, y] of ring) {
         if (x < minX) minX = x; if (x > maxX) maxX = x;
         if (y < minY) minY = y; if (y > maxY) maxY = y;
-      }
-
-      // Federation Hall (w43250640): real flat SW paved service court & main wing sit at lower Villages Rd level,
-      // separated from the tall Columbia St W grass berm by a stepped concrete retaining wall running from
-      // (-478.5, 293.5) SW to (-488.0, 282.5) (May 2025 Street View). Carve strictly SE of that wall so the SW
-      // facade & windows sit 100% level and unburied while preserving the grass hill behind the retaining wall.
-      if (b.id === "w43250640") {
-        const refSamples = [
-          this.heightAt(-472, 276), this.heightAt(-464, 270), this.heightAt(-457, 275),
-          this.heightAt(-448, 270), this.heightAt(-435, 276),
-        ].sort((a, c) => a - c);
-        const courtY = refSamples[Math.floor(refSamples.length * 0.5)];
-        const rAx = -478.5, rAy = 293.5, rDx = -9.5, rDy = -11.0;
-        const rLen = Math.hypot(rDx, rDy);
-        const swCourtPoly: Vec2[] = [
-          [-478.2, 293.2], [-487.5, 282.2], [-465.5, 263.5], [-453.0, 274.5],
-        ];
-        const fc0 = Math.max(1, Math.floor((-492 - minE) * invSpanE));
-        const fc1 = Math.min(cols - 2, Math.ceil((-415 - minE) * invSpanE));
-        const fr0 = Math.max(1, Math.floor((260 - minN) * invSpanN));
-        const fr1 = Math.min(rows - 2, Math.ceil((325 - minN) * invSpanN));
-        for (let r = fr0; r <= fr1; r++) {
-          const north = minN + r * stepN;
-          const rowOff = r * cols;
-          for (let c = fc0; c <= fc1; c++) {
-            const idx = rowOff + c;
-            if (locked && locked[idx]) continue;
-            const east = minE + c * stepE;
-            const seDist = ((east - rAx) * rDy - (north - rAy) * rDx) / rLen;
-            if (seDist < -0.6) continue;
-            const inFed = pointInRing(east, north, ring);
-            const inCourt = pointInRing(east, north, swCourtPoly);
-            if (!inFed && !inCourt) continue;
-            if (pavement && pavement.inPathMask(east, north, MASK_ANY_ROAD, 0.25)) continue;
-            const w = seDist >= 1.8 ? 1.0 : smoothstep((seDist + 0.6) / 2.4);
-            carveTarget[idx] += courtY * (8.0 * w);
-            carveWeight[idx] += 8.0 * w;
-            if (w > maxCarve[idx]) maxCarve[idx] = w;
-          }
-        }
-        continue;
       }
 
       // Check if this building borders a flat-graded parking lot (within 5.5 m)

@@ -22,9 +22,6 @@ import {
  */
 
 export const NW_NORTH_BUILDING_IDS = new Set<string>([
-  // Zone 1: NW Athletics, Health & Student Life
-  "w43250617",   // University Club
-
   // Zone 2: North Math, Computer & Central Services
   "w894436107",  // Univ of Waterloo Interlocking (ION LRT equipment bungalow)
   "w1488890722", // Suppressed: Ring Rd @ DC bus shelter (modeled in streetscape.ts)
@@ -56,26 +53,6 @@ export function buildRingRoadCoreNW(
   const byId = new Map<string, Building>();
   for (const b of buildings) byId.set(b.id, b);
   const extFor = (b: Building) => allNeighborVols.filter((nv) => nv.ring !== b.footprint);
-
-  // 1. University Club (w43250617) — 1-storey warm russet-brown brick pavilion + hipped dark roof (panos 0QahdRqmfLDlGckl9vu3Rg 2019-07)
-  const uc = byId.get("w43250617");
-  if (uc) {
-    const style: CorePartStyle = {
-      wallBucket: "brick",
-      wallColor: 0x8f5d47,
-      trimColor: 0xd6cfc2,
-      glassColor: 0x526b7c,
-      roofColor: 0x4b443e,
-      facade: "punched_brick",
-      floorH: 4.4,
-      pitchedRoof: true,
-      hipRise: 2.3,
-    };
-    buildCoreVolume(uc.footprint, uc.holes ?? [], style, buckets, terrain, {
-      height: 4.5,
-      neighborVols: extFor(uc),
-    });
-  }
 
   // 15. Univ of Waterloo Interlocking (w894436107) — small 1-storey (3.6 m) ION LRT galvanized steel signaling bungalow
   const inter = byId.get("w894436107");

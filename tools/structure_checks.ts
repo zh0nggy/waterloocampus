@@ -45,6 +45,13 @@ export class Drawn {
     }
     return ys.sort((a, b) => b - a);
   }
+  /** Every drawn face that a level line from one point to another meets: metres from the first point, its mesh, and whether its front is seen. */
+  hits(a: Vec2, b: Vec2, y: number): { d: number; name: string; front: boolean }[] {
+    const ids = new Set<number>(); for (const [x, z] of [a, b]) for (const id of this.cells.get(`${Math.floor(x / 4)},${Math.floor(z / 4)}`) ?? []) ids.add(id);
+    const u = b[0] - a[0], v = b[1] - a[1], long = Math.hypot(u, v), ray = new THREE.Ray(new THREE.Vector3(a[0], y, a[1]), new THREE.Vector3(u, 0, v).normalize()), P = [0, 1, 2].map(() => new THREE.Vector3()), hit = new THREE.Vector3(), out: { d: number; name: string; front: boolean }[] = [];
+    for (const id of ids) { const { p, name } = this.tris[id]; if (Math.max(p[1], p[4], p[7]) < y || Math.min(p[1], p[4], p[7]) > y) continue; P.forEach((q, k) => q.set(p[k * 3], p[k * 3 + 1], p[k * 3 + 2])); if (ray.intersectTriangle(P[0], P[1], P[2], false, hit)) { const d = hit.distanceTo(ray.origin); if (d <= long) out.push({ d, name, front: ((p[4] - p[1]) * (p[8] - p[2]) - (p[5] - p[2]) * (p[7] - p[1])) * u + ((p[3] - p[0]) * (p[7] - p[1]) - (p[4] - p[1]) * (p[6] - p[0])) * v < 0 }); } }
+    return out.sort((p, q) => p.d - q.d);
+  }
   /** Whether a level line from one point to another meets a drawn face. */
   blocked(a: Vec2, b: Vec2, y: number): boolean {
     const ids = new Set<number>(); for (const [x, z] of [a, b]) for (const id of this.cells.get(`${Math.floor(x / 4)},${Math.floor(z / 4)}`) ?? []) ids.add(id);
@@ -245,8 +252,58 @@ export function foldFaults(layers: PavingLayer[], inside: (x: number, z: number)
   return faults;
 }
 
-/** One straight side of a curb or street jumps sideways where a square end sticks out of a slanted edge. */
-export function curbSteps(layers: PavingLayer[], inside: (x: number, z: number) => boolean): Fault[] {
+/** A thin point of one paving between others (a spike under 5 degrees has no width to see): the triangle that is left where two ways overlap instead of meeting along a straight seam. */
+export function pointFaults(layers: PavingLayer[], inside: (x: number, z: number) => boolean, meant: [x: number, z: number, reach: number][] = [], sharpest = 16): Fault[] {
+  const faults: Fault[] = [];
+  for (const { layer, rings, color } of layers) if (layer === "surface" && color !== SOIL) for (const ring of rings) {
+    // Points closer than a hand count as one, so that a rounded tip is still a tip
+    const line = ring.map(p => toSite(...p)).filter((p, i, all) => { const q = all[(i + all.length - 1) % all.length]; return Math.hypot(p[0] - q[0], p[1] - q[1]) > 0.12; }), turn = Math.sign(line.reduce((s, a, i) => { const b = line[(i + 1) % line.length]; return s + a[0] * b[1] - b[0] * a[1]; }, 0)), way = ring === rings[0] ? turn : -turn;
+    line.forEach((p, i) => {
+      if (!inside(...p) || meant.some(([x, z, r]) => Math.hypot(x - p[0], z - p[1]) < r)) return;
+      const a = line[(i + line.length - 1) % line.length], b = line[(i + 1) % line.length], u = [a[0] - p[0], a[1] - p[1]], v = [b[0] - p[0], b[1] - p[1]], lu = Math.hypot(u[0], u[1]), lv = Math.hypot(v[0], v[1]); if (Math.min(lu, lv) < 0.6 || (v[0] * u[1] - v[1] * u[0]) * way <= 0) return;
+      const angle = Math.acos(Math.max(-1, Math.min(1, (u[0] * v[0] + u[1] * v[1]) / lu / lv))) * 180 / Math.PI; if (angle < sharpest && angle > 5) faults.push(["point", `paving ends in a point of ${angle.toFixed(0)} degrees at ${p[0].toFixed(1)},${p[1].toFixed(1)}`]);
+    });
+  }
+  return faults;
+}
+
+/** A short piece of edging with paving on every side: a slit between two outlines that shows as a chip in the paving. Longer ones are the line of a kerb. */
+export function chipFaults(layers: PavingLayer[], inside: (x: number, z: number) => boolean, least = 0.02): Fault[] {
+  const faults: Fault[] = [], flat = layers.filter(l => l.layer !== "joint").map(({ layer, color, rings }) => {
+    const plot = rings.map(r => r.map(q => toSite(...q))), xs = plot[0].map(p => p[0]), zs = plot[0].map(p => p[1]);
+    return { layer, color, plot, tests: rings.map(r => ringTest(r.map(q => toSite(...q)))), box: [Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs)] };
+  });
+  for (const { layer, color, plot: [ring], box } of flat) {
+    if (layer !== "border" || color !== 0xbcb9ae) continue;
+    const x = (box[0] + box[2]) / 2, z = (box[1] + box[3]) / 2, turn = ring.reduce((sum, p, i) => { const q = ring[(i + 1) % ring.length]; return sum + (p[0] * q[1] - p[1] * q[0]) / 2; }, 0), size = Math.abs(turn);
+    if (size < least || Math.hypot(box[2] - box[0], box[3] - box[1]) > 4 || !inside(x, z)) continue;
+    const near = flat.filter(o => o.box[0] < box[2] + 0.1 && o.box[2] > box[0] - 0.1 && o.box[1] < box[3] + 0.1 && o.box[3] > box[1] - 0.1); let open = 0, all = 0;
+    ring.forEach((p, i) => {
+      const q = ring[(i + 1) % ring.length], long = Math.hypot(q[0] - p[0], q[1] - p[1]), n = Math.ceil(long / 0.1), u = Math.sign(turn) * (q[1] - p[1]) / long * 0.05, v = Math.sign(turn) * (q[0] - p[0]) / long * 0.05;
+      for (let j = 0; j < n; j++) { const t = (j + 0.5) / n, a = p[0] + (q[0] - p[0]) * t + u, b = p[1] + (q[1] - p[1]) * t - v; all += long / n; if (!near.some(({ tests }) => tests[0](a, b) && !tests.slice(1).some(hole => hole(a, b)))) open += long / n; }
+    });
+    if (open < 0.08 * all) faults.push(["chip", `${size.toFixed(2)} m2 of edging lies in the middle of the paving at ${x.toFixed(1)},${z.toFixed(1)}`]);
+  }
+  return faults;
+}
+
+/** A short, sharp notch of lawn that cuts into a paving, where two pieces meet at an angle. */
+export function notchFaults(layers: PavingLayer[], inside: (x: number, z: number) => boolean): Fault[] {
+  const faults: Fault[] = [];
+  for (const { layer, color, rings } of layers) if (layer === "surface" && color !== SOIL) for (const [k, raw] of rings.entries()) {
+    const ring = raw.map(q => toSite(...q)).filter((p, i, r) => { const q = r[(i + 1) % r.length]; return Math.hypot(p[0] - q[0], p[1] - q[1]) > 0.05; }), turn = Math.sign(ring.reduce((sum, p, i) => { const q = ring[(i + 1) % ring.length]; return sum + p[0] * q[1] - p[1] * q[0]; }, 0)) * (k ? -1 : 1);
+    ring.forEach((p, i) => {
+      if (!inside(...p)) return; const a = ring[(i + ring.length - 1) % ring.length], b = ring[(i + 1) % ring.length], u = [a[0] - p[0], a[1] - p[1]], v = [b[0] - p[0], b[1] - p[1]], l = Math.hypot(...u), m = Math.hypot(...v);
+      if (Math.min(l, m) < 0.4 || Math.min(l, m) > 1.6 || (u[0] * v[0] + u[1] * v[1]) / l / m < 0.966 || (u[0] * v[1] - u[1] * v[0]) * turn < 0) return;
+      const [x, z] = [p[0] + (u[0] / l + v[0] / m) * 0.2, p[1] + (u[1] / l + v[1] / m) * 0.2]; // Where the notch is wide enough to look for another paving in it
+      if (!layers.some(o => o.layer === "surface" && ringTest(o.rings[0].map(q => toSite(...q)))(x, z) && !o.rings.slice(1).some(r => ringTest(r.map(q => toSite(...q)))(x, z)))) faults.push(["notch", `a notch ${Math.min(l, m).toFixed(1)} m deep cuts into the paving at ${p.map(n => n.toFixed(1))}`]);
+    });
+  }
+  return faults;
+}
+
+/** One straight side of a curb or street jumps sideways where a square end sticks out of a slanted edge. Above `most` metres it is meant. */
+export function curbSteps(layers: PavingLayer[], inside: (x: number, z: number) => boolean, most = 0.8): Fault[] {
   const faults: Fault[] = [];
   for (const { layer, color, rings } of layers) if (layer === "border" && color === 0xcecabf || layer === "surface" && STREETS.has(color)) for (const ring of rings) {
     const street = layer === "surface", [widest, longest] = street ? [0.8, 0.9] : [0.19, 0.3];
@@ -254,7 +311,7 @@ export function curbSteps(layers: PavingLayer[], inside: (x: number, z: number) 
     const side = (i: number) => { const p = line[(i + n) % n], q = line[(i + 1 + n) % n], u = q[0] - p[0], v = q[1] - p[1], l = Math.hypot(u, v); return { p, u: u / l, v: v / l, l }; };
     for (let i = 0; i < n; i++) {
       const [a, b, c] = [side(i - 1), side(i), side(i + 1)], off = Math.abs(a.u * b.v - a.v * b.u) * b.l;
-      if (a.l > 0.8 && c.l > 0.8 && off > 0.04 && off < widest && b.l < longest && a.u * c.u + a.v * c.v > 0.98) { const [x, z] = toSite(...b.p); if (inside(x, z)) faults.push(["curb", `the ${street ? "edge of a street" : "curb"} steps ${(off * 100).toFixed(0)} cm sideways at ${x.toFixed(1)},${z.toFixed(1)}`]); }
+      if (a.l > 0.8 && c.l > 0.8 && (off > 0.04 && off < widest && b.l < longest || street && off >= widest && off < most && off / b.l > 0.7) && a.u * c.u + a.v * c.v > 0.98) { const [x, z] = toSite(...b.p); if (inside(x, z)) faults.push(["curb", `the ${street ? "edge of a street" : "curb"} steps ${(off * 100).toFixed(0)} cm sideways at ${x.toFixed(1)},${z.toFixed(1)}`]); }
     }
   }
   return faults;

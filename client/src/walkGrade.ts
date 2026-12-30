@@ -14,6 +14,12 @@ export interface WalkArea {
   /** Outline in plot metres. */
   ring: Vec2[];
   stairs: Landing[];
+  /** Metres beside a stair that keep their ground. Half a metre without a value. */
+  margin?: number;
+  /** Steepest walk and drive where the site is steeper than usual. */
+  climb?: { walk: number; drive: number };
+  /** Where the ground already has the level its way should have, so that the profile only rounds the bends. */
+  sure?: (x: number, z: number) => boolean;
   /** Level places in front of doors, as ground levels. */
   doors: [Box, number][];
   /** Paved areas, smoothed as a whole. */
@@ -25,6 +31,10 @@ export interface WalkArea {
   /** Ground that stays as it is. */
   keep: Box[];
   held?: Vec2[][];
+  /** Lawn between two walks that is narrower than twice this counts as paving, in metres, as the paving plan fills it. */
+  filled?: number;
+  /** Whether the way before a stair keeps the level of its top step over the full width, right up to the step. */
+  flush?: boolean;
   /** Flat floors, as ground levels. The first of two that overlap counts. */
   levels?: [Vec2[], number][];
   walls: [Vec2, Vec2][];
@@ -119,13 +129,15 @@ export function walkGrade(area: WalkArea, world: WorldData, parking: ParkingLot[
   for (const { x, z, dx, dz, width, landing = 0, run = 0, top, foot, flare = 0, closed } of area.stairs) {
     if (!close([[x, z]], 20)) continue;
     const half = width / 2, spot = (s: number, w: number): Vec2 => [x + dx * s - dz * w, z + dz * s + dx * w], slab = (from: number, to: number, w: number) => [spot(from, -w), spot(to, -w), spot(to, w), spot(from, w)];
-    fill(slab(-landing - 0.05, run + 0.05, half + flare + 0.5), k => { height(k); role[k] = STAIR; });
+    fill(slab(-landing - 0.05, run + 0.05, half + flare + (area.margin ?? 0.5)), k => { height(k); role[k] = STAIR; });
     // The ground under the last step has the level of the foot, so neither a hollow nor a lump stays there
-    if (foot !== undefined && run >= 1) fill(slab(run - 0.55, run + 0.05, half + flare + 0.5), k => { h[k] = foot - lift; role[k] = LEVEL; });
+    if (foot !== undefined && run >= 1) fill(slab(run - 0.55, run + 0.05, half + flare + (area.margin ?? 0.5)), k => { h[k] = foot - lift; role[k] = LEVEL; });
+    // The first step is long enough to stand on, so the level of the way before it runs on below it. Otherwise that way sinks towards the stair
+    if (area.flush && run > 0.1 && !closed && landing >= 0.4) fill(slab(-landing - 0.05, -landing + Math.min(0.5, landing - 0.05), half + 0.35), k => { h[k] = top - lift - 0.03; role[k] = LEVEL; });
     // Level ground for the first and the last step
     if (foot !== undefined && run >= 0.2) slabs.push([slab(run + 0.05, run + 1.6, half + flare + 0.4), foot - lift]);
     // A raised deck without treads has a wall or a building behind it
-    if (run > 0.1 && !closed) slabs.push([slab(-landing - 1.5, -landing - 0.05, half), top - lift]);
+    if (run > 0.1 && !closed) slabs.push([slab(-landing - 1.5, -landing - 0.05, half + (area.flush ? 0.35 : 0)), top - lift]); // A little wider, or its edges sink away from the top step
   }
   for (const [ring, y] of slabs) level(ring, y);
   for (const [[a, b, c, d], y] of area.doors) if (close([[a, b], [c, d]])) level([[a, b], [c, b], [c, d], [a, d]], y);
@@ -144,10 +156,10 @@ export function walkGrade(area: WalkArea, world: WorldData, parking: ParkingLot[
       const run = spots.slice(from, to), ends = [from > 0, to < spots.length]; from = to; if (run.length < 4) continue;
       const weight: number[] = [], raw = run.map(([q, side], i) => {
         const k = cell(q), end = i < 3 && ends[0] || i > run.length - 4 && ends[1] || bridgeEnds.some(b => Math.hypot(b[0] - q[0], b[1] - q[1]) < 2);
-        weight.push(role[k] || end ? 1e6 : 1); if (role[k] || end) return height(k);
+        weight.push(role[k] || end ? 1e6 : area.sure?.(...q) ? 300 : 1); if (role[k] || end) return height(k);
         return [-0.8, -0.4, 0, 0.4, 0.8].reduce((sum, w) => sum + height(cell([q[0] + side[0] * half * w, q[1] + side[1] * half * w])), 0) / 5;
       });
-      const drive = p.kind === "road" || p.kind === "service", y = profile(raw, weight, p.kind === "road" ? 14 : drive ? 7 : 6, drive ? CLIMB.drive : CLIMB.walk);
+      const drive = p.kind === "road" || p.kind === "service", y = profile(raw, weight, p.kind === "road" ? 14 : drive ? 7 : 6, (area.climb ?? CLIMB)[drive ? "drive" : "walk"]);
       const marks = [0]; for (let i = 1; i < run.length; i++) marks.push(marks[i - 1] + Math.hypot(run[i][0][0] - run[i - 1][0][0], run[i][0][1] - run[i - 1][0][1]));
       beside(run.map(r => r[0]), half + 0.6, (k, d, s, u, v) => {
         if (role[k] || d > 0.6 && walled[k] && area.apart(...at(k), u, v)) return;
@@ -166,6 +178,17 @@ export function walkGrade(area: WalkArea, world: WorldData, parking: ParkingLot[
   for (const ring of area.courts) if (close(ring)) { fill(ring, k => { if (!planted[k]) pave(k); }); beside([...ring, ring[0]], RIM, (k, _d, _s, u, v) => { if (!planted[k] && !(walled[k] && area.apart(...at(k), u, v))) pave(k); }); }
   for (const w of ways) if (w.wide < 4 && own(w)) grade(w.p, w.line);
   for (const w of ways) if (!own(w)) beside(w.line, w.wide / 2 + 0.4, k => pave(k));
+
+  // Corners and wedges between two ways that the paving plan fills
+  if (area.filled) {
+    const r = Math.ceil((area.filled - RIM) / STEP - 1e-6), disc: number[] = []; for (let j = -r; j <= r; j++) for (let i = -r; i <= r; i++) if (i * i + j * j <= r * r + 0.5) disc.push(j * W + i);
+    const wide = new Uint8Array(W * D), far = Math.max(3, r + 1) * (W + 1);
+    for (let k = far; k < role.length - far; k++) if (role[k] === PAVED || role[k] === LEVEL) for (const d of disc) if (!wide[k + d] && !(walled[k] && area.apart(...at(k), ...at(k + d)))) wide[k + d] = 1;
+    // Two ways at different levels keep a bank between them, or it would tilt both
+    const even = (k: number) => { let low = Infinity, high = -Infinity; for (let j = -3; j <= 3; j++) for (let i = -3; i <= 3; i++) { const q = k + j * W + i; if (role[q] === PAVED || role[q] === LEVEL) { low = Math.min(low, h[q]); high = Math.max(high, h[q]); } } return high - low < 0.4; };
+    const fills: number[] = []; for (let k = far; k < role.length - far; k++) if (wide[k] && !role[k] && disc.every(d => wide[k + d]) && even(k)) fills.push(k);
+    for (const k of fills) pave(k);
+  }
 
   // Racks stand level at the mean of their ground
   for (const ring of area.pads) {
@@ -213,6 +236,12 @@ export function walkGrade(area: WalkArea, world: WorldData, parking: ParkingLot[
   }
 
   // It holds a hair beyond its edge, which leaves every part that did not move exactly as it was
+  // The lawn beside a flight stays below its treads, or it would cover their corners
+  if (area.flush) for (const { x, z, dx, dz, width, run = 0, top, foot, flare = 0, closed } of area.stairs) {
+    if (closed || foot === undefined || run < 0.6 || !close([[x, z]], 20)) continue;
+    const w = width / 2 + flare + 0.5, spot = (s: number, side: number): Vec2 => [x + dx * s - dz * side, z + dz * s + dx * side];
+    fill([spot(0, -w), spot(run - 0.3, -w), spot(run - 0.3, w), spot(0, w)], k => { const s = (X0 + k % W * STEP - x) * dx + (Z0 + Math.floor(k / W) * STEP - z) * dz; change[k] = Math.min(change[k], top - lift - s / run * (top - foot) - 0.2 - old[k]); });
+  }
   return [{ ring: area.ring, holds: 1e-6, banks: "bed", level: (x, z, ground) => {
     const u = (x - X0) / STEP, v = (z - Z0) / STEP, i = Math.floor(u), j = Math.floor(v); if (i < 0 || j < 0 || i >= W - 1 || j >= D - 1) return ground;
     const s = u - i, t = v - j, k = j * W + i, wall = cut[k] || cut[k + 1] & 10 || cut[k + W] & 1; let by = 0, on = 0, flat = 0, all = 0;

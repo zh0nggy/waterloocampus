@@ -16,6 +16,10 @@ import { buildA13Landmarks } from "./a13Core";
 import { buildA14Landmarks } from "./a14Core";
 import { buildA15Landmarks } from "./a15Core";
 import { buildA16Landmarks } from "./a16Core";
+import { buildA19Landmarks } from "./a19Core";
+import { buildA18Landmarks } from "./a18Core";
+import { buildA17Landmarks } from "./a17Core";
+import { buildGuardRails } from "./guardRails";
 import { buildEastCampusLandmarks } from "./eastCampus";
 import { buildEngineeringLandmarks } from "./engineering";
 import { buildLesterColumbiaLandmarks } from "./lesterColumbia";
@@ -102,6 +106,9 @@ function createLandmarkPipeline(
     { weightMs: 340, run: () => merge(buildA13Landmarks(world, unclaimedParking(), pavement, terrain, maxAnisotropy), "southCampus") },
     { weightMs: 340, run: () => merge(buildA15Landmarks(world, unclaimedParking(), pavement, terrain, maxAnisotropy), "studentScience") },
     { weightMs: 340, run: () => merge(buildA16Landmarks(world, unclaimedParking(), pavement, terrain, maxAnisotropy), "northCampus") },
+    { weightMs: 300, run: () => merge(buildA19Landmarks(world, unclaimedParking(), pavement, terrain, maxAnisotropy), "residencesWest") },
+    { weightMs: 340, run: () => merge(buildA18Landmarks(world, unclaimedParking(), pavement, terrain, maxAnisotropy), "village") },
+    { weightMs: 380, run: () => merge(buildA17Landmarks(world, unclaimedParking(), pavement, terrain, maxAnisotropy), "universityColleges") },
     { weightMs: 260, run: () => merge(buildEastCampusLandmarks(world, unclaimedParking(), pavement, terrain, maxAnisotropy), "eastCampus") },
     {
       weightMs: 310,
@@ -129,6 +136,7 @@ function createLandmarkPipeline(
       },
     },
     { weightMs: 360, run: () => merge(buildRingRoadCoreLandmarks(world, unclaimedParking(), pavement, terrain, maxAnisotropy), "ringRoadCore") },
+    { weightMs: 5, run: () => merge(buildGuardRails(terrain, maxAnisotropy)) },
     {
       weightMs: 270,
       run: () => {
@@ -159,7 +167,9 @@ function createLandmarkPipeline(
       ...(obstaclesByKey.studentScience ?? []),
       ...(obstaclesByKey.southCampus ?? []),
       ...(obstaclesByKey.northCampus ?? []),
+      ...(obstaclesByKey.residencesWest ?? []),
       ...(obstaclesByKey.eastCampus ?? []),
+      ...(obstaclesByKey.universityColleges ?? []),
       ...(obstaclesByKey.colleges ?? []),
       ...(obstaclesByKey.phillip ?? []),
     ],

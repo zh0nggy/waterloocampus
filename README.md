@@ -135,9 +135,9 @@ The playable campus (`363.1 ha`, `744` buildings, `177` parking lots) is separat
 - [x] **A16 — Main Campus North (DC, BMH & Services)** (`12.2 ha`, 12 bldgs / 7 lots, `?pos=-62,362`) — Davis Centre (DC), M3, BMH, AHS Expansion, LHI, GSC, Central Services, Commissary, ERC (`ringRoadCore.ts`, `ringRoadCoreNW.ts`, `streetscape.ts`)
 
 ### University Colleges & West Residences (`A17–A19`)
-- [ ] **A17 — University Colleges & Health Services** (`16.9 ha`, 13 bldgs / 12 lots, `?pos=-271,-181`) — Conrad Grebel, United College (Green Wing & Grad Apts), St. Jerome's (SJ1/SJ2/Res), Renison, Health Services, Laurel Creek pond (`colleges.ts`, `streetscape.ts`)
-- [ ] **A18 — Village 1, Federation Hall & Univ Club** (`16.4 ha`, 48 bldgs / 6 lots, `?pos=-521,130`) — V1 Central Complex + North/South/East/West houses, Federation Hall (SW retaining-wall court), University Club (`westResidences.ts`, `streetscape.ts`)
-- [ ] **A19 — REV & MKV Residences** (`11.8 ha`, 8 bldgs / 5 lots, `?pos=-870,17`) — Ron Eydt Village (N/S/Central), Mackenzie King Village, Tutor's Houses, REV Rd Bridge & Laurel Creek west (`westResidences.ts`, `streetscape.ts`)
+- [x] **A17 — University Colleges & Health Services** (`16.9 ha`, 13 bldgs / 12 lots, `?pos=-271,-181`) — Conrad Grebel, United College (Green Wing & Grad Apts), St. Jerome's (SJ1/SJ2/Res), Renison, Health Services, Laurel Creek pond (`colleges.ts`, `streetscape.ts`)
+- [x] **A18 — Village 1, Federation Hall & Univ Club** (`16.4 ha`, 48 bldgs / 6 lots, `?pos=-521,130`) — V1 Central Complex + North/South/East/West houses, Federation Hall (SW retaining-wall court), University Club (`westResidences.ts`, `streetscape.ts`)
+- [x] **A19 — REV & MKV Residences** (`11.8 ha`, 8 bldgs / 5 lots, `?pos=-870,17`) — Ron Eydt Village (N/S/Central), Mackenzie King Village, Tutor's Houses, REV Rd Bridge & Laurel Creek west (`westResidences.ts`, `streetscape.ts`)
 
 ### North Campus, Columbia Lake & R&T Park (`A20–A23`)
 - [ ] **A20 — Columbia Lake & West Shoreline** (`21.4 ha`, 0 bldgs / 0 lots, `?pos=-952,489`) — Columbia Lake, island, north ponds, shoreline trails, Columbia St W west end (`columbiaNorth.ts`, `water.ts`)
