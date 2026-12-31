@@ -1,7 +1,12 @@
 import { MathUtils } from "three";
 import type { Motion, Player } from "./player";
 
-const keys = new Set(["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "ShiftLeft", "ShiftRight"]);
+const keys = new Set([
+  "KeyW", "KeyA", "KeyS", "KeyD",
+  "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
+  "ShiftLeft", "ShiftRight",
+  "Space", "KeyC",
+]);
 
 /** Keyboard and drag-to-look are always available; capture is an optional mouse shortcut. */
 export class ExplorerControls {
@@ -23,22 +28,32 @@ export class ExplorerControls {
     private paused: () => boolean,
     private onBike: () => void,
     private onView?: () => void,
+    private onGhost?: () => void,
   ) {
     addEventListener("keydown", e => {
       if (this.paused() || e.altKey || e.ctrlKey || e.metaKey) return;
-      if (keys.has(e.code)) {
-        e.preventDefault();
-        this.held.add(e.code);
-      } else if (e.code === "Space") {
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement
+      ) return;
+      if (e.code === "Space") {
         if (e.target instanceof HTMLButtonElement && e.target.matches(":focus-visible")) return;
         e.preventDefault();
+        this.held.add(e.code);
         if (!e.repeat) this.jump = true;
+      } else if (keys.has(e.code)) {
+        e.preventDefault();
+        this.held.add(e.code);
       } else if (e.code === "KeyB" && !e.repeat) {
         e.preventDefault();
         this.onBike();
       } else if (e.code === "KeyV" && !e.repeat) {
         e.preventDefault();
         this.onView?.();
+      } else if (e.code === "KeyG" && !e.repeat && this.onGhost) {
+        e.preventDefault();
+        this.onGhost();
       }
     });
     addEventListener("keyup", e => this.held.delete(e.code));
@@ -136,6 +151,7 @@ export class ExplorerControls {
     return {
       forward: (held("KeyW") || held("ArrowUp")) - (held("KeyS") || held("ArrowDown")) + this.forward,
       side: held("KeyD") - held("KeyA") + this.strafe,
+      vertical: this.paused() ? 0 : held("Space") - held("KeyC"),
       turn: held("ArrowRight") - held("ArrowLeft"),
       sprint: this.held.has("ShiftLeft") || this.held.has("ShiftRight") || this.fast,
       jump,

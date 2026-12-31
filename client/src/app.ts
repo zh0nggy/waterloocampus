@@ -154,6 +154,7 @@ export async function boot({ revisions, setProgress, finishLoading, showStartPro
     noticeTime = 2.5;
   }
 
+  let testTools: { sync(): void } | undefined;
   const walkTrail = showZones ? new WalkTrail() : undefined;
   const map = new CampusMap(
     world, collider, minimapEl,
@@ -180,6 +181,10 @@ export async function boot({ revisions, setProgress, finishLoading, showStartPro
         player.teleport(e, n, yaw);
         walkTrail?.breakStroke(player.position.x, -player.position.z);
         if (yaw !== undefined) player.pitch = -0.14;
+        if (import.meta.env.MODE === "test") {
+          testTools?.sync();
+          updateHud();
+        }
       },
       onOpen: () => controls.reset(),
       onTrailChange: (msg) => { notify(msg); updateHud(); },
@@ -189,11 +194,24 @@ export async function boot({ revisions, setProgress, finishLoading, showStartPro
     walkTrail,
   );
   const paused = (): boolean => document.body.classList.contains("loading") || map.open;
+  const handleToggleGhost = import.meta.env.MODE === "test"
+    ? () => {
+        player.toggleGhost();
+        walkTrail?.breakStroke(player.position.x, -player.position.z);
+        testTools?.sync();
+        updateHud();
+        notify(player.ghost ? "Ghost mode ON (G exit · Space/C up/down)" : "Ghost mode OFF");
+      }
+    : undefined;
   const controls = new ExplorerControls(
     canvas,
     player,
     paused,
     () => {
+      if (import.meta.env.MODE === "test" && player.ghost) {
+        notify("Exit Ghost mode to ride a bike");
+        return;
+      }
       if (!player.toggleBike()) notify("Find some open ground to switch");
       updateHud();
     },
@@ -202,6 +220,7 @@ export async function boot({ revisions, setProgress, finishLoading, showStartPro
       notify(player.firstPerson ? "First person" : "Third person");
       updateHud();
     },
+    handleToggleGhost,
   );
 
   // Start on the Arts Quad path with the sign in view. Preserve the original
@@ -243,11 +262,22 @@ export async function boot({ revisions, setProgress, finishLoading, showStartPro
       trailAllBtn.blur();
     };
   }
+  if (import.meta.env.MODE === "test" && handleToggleGhost) {
+    const { mountTestTools } = await import("./testTools");
+    testTools = mountTestTools({
+      player,
+      paused,
+      onToggleGhost: handleToggleGhost,
+      notify,
+    });
+  }
   function updateHud(): void {
     const { x: e, z } = player.position, n = -z;
     placeEl.textContent = boundaryHintTimer > 0 ? "Campus boundary" :
       collider.nearestNamed(e, n, 45)?.name ?? "Waterloo Campus";
-    const activity = player.riding ? "Cycling" : player.speed > 2.9 ? "Running" : player.speed > 0.1 ? "Walking" : "On foot";
+    const activity = (import.meta.env.MODE === "test" && player.ghost)
+      ? "Ghost"
+      : player.riding ? "Cycling" : player.speed > 2.9 ? "Running" : player.speed > 0.1 ? "Walking" : "On foot";
     mode.textContent = "Waterloo  ·  " + activity;
     const zone = showZones ? zoneAt(e, n) : undefined;
     zoneEl.hidden = !zone;
@@ -266,7 +296,7 @@ export async function boot({ revisions, setProgress, finishLoading, showStartPro
       coordsEl.textContent = `${e.toFixed(0)} m E, ${n.toFixed(0)} m N` +
         (terrain.isFlat ? "" : `, ${terrain.elevationASL(e, n).toFixed(0)} m ASL`);
     }
-    jump.disabled = player.riding;
+    jump.disabled = player.riding || (import.meta.env.MODE === "test" && player.ghost);
   }
 
   let boundaryHintTimer = 0, hudTimer = 0;
@@ -279,7 +309,7 @@ export async function boot({ revisions, setProgress, finishLoading, showStartPro
     const east = player.position.x, north = -player.position.z;
     if (dt > 0) {
       stream?.update(east, north, player.yaw);
-      if (walkTrail?.record(east, north)) hudTimer = 0;
+      if (!(import.meta.env.MODE === "test" && player.ghost) && walkTrail?.record(east, north)) hudTimer = 0;
     }
     followSun(player.position);
     boundaryBarrier.update(east, north);

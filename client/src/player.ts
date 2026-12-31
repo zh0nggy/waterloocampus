@@ -5,6 +5,9 @@ import { Character } from "./character";
 import type { TerrainSurface } from "./runtimeTerrain";
 
 const WALK_SPEED = 1.85, RUN_SPEED = 5.35, RIDE_SPEED = 7.2;
+const GHOST_SPEED = 12, GHOST_SPRINT_SPEED = 30;
+const MIN_SPEED_MULTIPLIER = 0.25, MAX_SPEED_MULTIPLIER = 10;
+const MAX_MOVE_STEPS = 64;
 const RADIUS = 0.35, BIKE_RADIUS = 0.87;
 const WALL_MARGIN = BIKE_RADIUS + 0.1;
 const GRAVITY = 20, JUMP_SPEED = 6;
@@ -14,6 +17,7 @@ const angleDelta = (a: number, b: number) => Math.atan2(Math.sin(a - b), Math.co
 export interface Motion {
   forward?: number;
   side?: number;
+  vertical?: number;
   turn?: number;
   sprint?: boolean;
   jump?: boolean;
@@ -31,9 +35,12 @@ export class Player {
   hitBoundary = false;
   riding = false;
   speed = 0;
+  speedMultiplier = 1;
+  ghost = false;
   zoom = 3.8;
   private vy = 0;
   private velocity = new THREE.Vector2();
+  private ghostVel = new THREE.Vector3();
   private camDist = this.zoom;
   private camY = 0;
   private slope = 0;
@@ -54,12 +61,72 @@ export class Player {
 
   /** Don't materialize the rear wheel in a wall, or leave someone standing mid-jump. */
   toggleBike(): boolean {
+    if (this.ghost) return false;
     const p = this.position;
     if (!this.grounded || (!this.riding && this.collider.hit(p.x, -p.z, BIKE_RADIUS, p.y))) return false;
     this.riding = !this.riding;
     this.velocity.set(0, 0);
     this.slope = this.turn = this.speed = 0;
     return true;
+  }
+
+  setSpeedMultiplier(multiplier: number): number {
+    if (!Number.isFinite(multiplier)) return this.speedMultiplier;
+    this.speedMultiplier = Math.round(clamp(multiplier, MIN_SPEED_MULTIPLIER, MAX_SPEED_MULTIPLIER) * 100) / 100;
+    return this.speedMultiplier;
+  }
+
+  setGhost(enabled: boolean): boolean {
+    if (enabled === this.ghost) return this.ghost;
+    if (enabled) {
+      if (this.riding) {
+        this.riding = false;
+        this.slope = 0;
+      }
+      this.ghost = true;
+      this.grounded = false;
+      this.hitBoundary = false;
+      this.velocity.set(0, 0);
+      this.vy = 0;
+      this.ghostVel.set(0, 0, 0);
+      this.speed = 0;
+      this.turn = 0;
+      return this.ghost;
+    }
+
+    this.ghost = false;
+    this.ghostVel.set(0, 0, 0);
+    this.velocity.set(0, 0);
+    this.vy = 0;
+    this.speed = 0;
+    this.turn = 0;
+    this.hitBoundary = false;
+
+    const p = this.position;
+    const [ce, cn] = this.clampToBounds(p.x, -p.z);
+    const ground = this.terrain.surfaceHeightAt(ce, cn, p.y);
+    const outOfBounds = !this.insideBounds(p.x, -p.z);
+    const blocked = this.collider.hit(ce, cn, RADIUS, Math.max(p.y, ground)) ||
+      this.collider.hit(ce, cn, RADIUS, ground);
+    if (outOfBounds || blocked) {
+      const point = this.landingPoint(ce, cn);
+      if (point) p.set(...point);
+      else p.set(ce, ground, -cn);
+      this.grounded = true;
+      this.camY = p.y;
+    } else if (p.y <= ground + 0.1) {
+      p.y = ground;
+      this.grounded = true;
+      this.camY = p.y;
+    } else {
+      this.grounded = false;
+      this.vy = 0;
+    }
+    return this.ghost;
+  }
+
+  toggleGhost(): boolean {
+    return this.setGhost(!this.ghost);
   }
 
   private clampToBounds(east: number, north: number): [number, number] {
@@ -98,8 +165,9 @@ export class Player {
     if (!point) return;
     this.position.set(...point);
     this.velocity.set(0, 0);
+    this.ghostVel.set(0, 0, 0);
     this.vy = this.turn = this.slope = this.speed = 0;
-    this.grounded = true;
+    this.grounded = !this.ghost;
     if (yaw !== undefined) this.yaw = this.facing = yaw;
     this.camY = this.position.y;
     this.camDist = this.zoom;
@@ -107,16 +175,58 @@ export class Player {
 
   stop(): void {
     this.velocity.set(0, 0);
+    this.ghostVel.set(0, 0, 0);
     this.speed = 0;
   }
 
-  update(dt: number, { forward = 0, side = 0, turn = 0, sprint = false, jump = false }: Motion = {}): void {
+  update(dt: number, { forward = 0, side = 0, vertical = 0, turn = 0, sprint = false, jump = false }: Motion = {}): void {
+    if (this.ghost) {
+      this.yaw -= clamp(turn, -1, 1) * dt * 2.24;
+      this.pitch = clamp(this.pitch, -1.4, 1.4);
+      const oldFacing = this.facing;
+      const sinY = Math.sin(this.yaw), cosY = Math.cos(this.yaw);
+      const sinP = Math.sin(this.pitch), cosP = Math.cos(this.pitch);
+      const dx = -sinY * cosP * forward + cosY * side;
+      const dy = sinP * forward + vertical;
+      const dz = -cosY * cosP * forward - sinY * side;
+      const len = Math.hypot(dx, dy, dz);
+      const inv = len > 1 ? 1 / len : 1;
+      const targetSpeed = (sprint ? GHOST_SPRINT_SPEED : GHOST_SPEED) * this.speedMultiplier;
+      const tx = dx * inv * targetSpeed;
+      const ty = dy * inv * targetSpeed;
+      const tz = dz * inv * targetSpeed;
+      const response = len > 0.001 ? 12 : 18;
+      const gv = this.ghostVel;
+      gv.x = damp(gv.x, tx, response, dt);
+      gv.y = damp(gv.y, ty, response, dt);
+      gv.z = damp(gv.z, tz, response, dt);
+      if (gv.lengthSq() < 0.0009) gv.set(0, 0, 0);
+
+      const p = this.position;
+      p.addScaledVector(gv, dt);
+      this.grounded = false;
+      this.hitBoundary = false;
+      this.speed = gv.length();
+      this.facing += angleDelta(this.yaw, this.facing) * (1 - Math.exp(-dt * 16));
+      this.turn = damp(this.turn, dt ? clamp(angleDelta(this.facing, oldFacing) / dt / 2, -1, 1) : 0, 10, dt);
+
+      const c = this.character.root;
+      c.position.copy(p);
+      c.rotation.y = this.facing;
+      c.rotation.order = "YXZ";
+      this.character.animate(dt, this.speed, false, false, this.turn, 0);
+      this.updateCamera(dt);
+      c.visible = !this.firstPerson && this.camDist > 0.65;
+      return;
+    }
+
     const bike = this.riding;
     if (bike) { turn += side; side = 0; }
     this.yaw -= clamp(turn, -1, 1) * dt * (bike ? 1.82 : 2.24);
     const oldFacing = this.facing;
     const magnitude = Math.hypot(forward, side);
-    const target = bike ? (forward < 0 ? 2 : sprint ? 10.8 : RIDE_SPEED) : sprint ? RUN_SPEED : WALK_SPEED;
+    const baseTarget = bike ? (forward < 0 ? 2 : sprint ? 10.8 : RIDE_SPEED) : sprint ? RUN_SPEED : WALK_SPEED;
+    const target = baseTarget * this.speedMultiplier;
     const speed = target / Math.max(1, magnitude);
     if (magnitude > 0) {
       const direction = bike ? this.yaw : this.yaw + Math.atan2(-side, forward);
@@ -133,7 +243,7 @@ export class Player {
 
     const p = this.position, x = p.x, z = p.z;
     this.hitBoundary = false;
-    const steps = Math.ceil(v.length() * dt / 0.23);
+    const steps = Math.min(MAX_MOVE_STEPS, Math.ceil(v.length() * dt / 0.23));
     for (let i = 0; i < steps; i++) this.tryMove(v.x * dt / steps, v.y * dt / steps);
     this.speed = dt ? Math.hypot(p.x - x, p.z - z) / dt : 0;
     this.turn = damp(this.turn, dt ? clamp(angleDelta(this.facing, oldFacing) / dt / 2, -1, 1) : 0, 10, dt);
@@ -168,6 +278,24 @@ export class Player {
 
   private updateCamera(dt: number): void {
     const p = this.position;
+    if (this.ghost) {
+      this.camY = p.y;
+      this.pitch = clamp(this.pitch, -1.4, 1.4);
+      this.camera.rotation.set(this.pitch, this.yaw, 0, "YXZ");
+      if (this.firstPerson) {
+        this.camera.position.set(p.x, this.camY + 1.62, p.z);
+        return;
+      }
+      const sin = Math.sin(this.yaw), cos = Math.cos(this.yaw);
+      const cp = Math.cos(this.pitch);
+      const look = this.look.set(-sin * cp, Math.sin(this.pitch), -cos * cp);
+      const pivot = this.pivot.set(p.x, this.camY + 1.38, p.z);
+      const allowed = this.zoom + Math.min(0.34, this.speed * 0.046);
+      this.camDist = !dt ? allowed : damp(this.camDist, allowed, 7, dt);
+      this.camera.position.copy(pivot).addScaledVector(look, -this.camDist);
+      return;
+    }
+
     this.camY = !dt || Math.abs(p.y - this.camY) > 1.2 ? p.y : damp(this.camY, p.y, this.grounded ? 13 : 30, dt);
     this.pitch = clamp(this.pitch, -1.26, this.firstPerson ? 1.3 : 0.62);
     this.camera.rotation.set(this.pitch, this.yaw, 0, "YXZ");

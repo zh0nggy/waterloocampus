@@ -13,3 +13,4 @@ tools/.streetview_usage.json
 tools/.verify_scene.mjs
 .agents/
 .claude/
+/*.mjs
