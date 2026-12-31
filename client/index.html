@@ -21,7 +21,7 @@
       <div class="campus-info">
         <div class="clock-row">
           <time id="campus-clock"><span id="clock-digits"></span> <span id="clock-period"></span></time>
-          <button id="open-controls" aria-label="Settings and controls" aria-haspopup="dialog" aria-controls="controls-guide">
+          <button id="open-controls" aria-label="Settings and controls" title="Skins and controls" aria-haspopup="dialog" aria-controls="controls-guide">
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="M10.1 2.2h3.8l.6 2.6a8 8 0 0 1 2.4 1.4l2.6-.8 1.9 3.3-2 1.8a8 8 0 0 1 0 3l2 1.8-1.9 3.3-2.6-.8a8 8 0 0 1-2.4 1.4l-.6 2.6h-3.8l-.6-2.6a8 8 0 0 1-2.4-1.4l-2.6.8-1.9-3.3 2-1.8a8 8 0 0 1 0-3l-2-1.8 1.9-3.3 2.6.8a8 8 0 0 1 2.4-1.4Z"/>
               <circle cx="12" cy="12" r="3.4"/>
@@ -43,25 +43,42 @@
         </div>
       </div>
 
+      <div id="campus-location">
+        <div class="location-area"></div>
+        <div class="location-building"></div>
+      </div>
       <div class="bottom">
         <div id="notice" role="status" class="panel" hidden></div>
-        <div id="bike-prompt" role="status" class="panel" hidden><kbd>E</kbd> Mount bike</div>
+        <div id="bike-prompt" role="status" class="panel" hidden><kbd>E</kbd> <span id="mount-label">Mount bike</span></div>
       </div>
       <div id="stick" aria-label="Move joystick"><div></div></div>
       <button id="jump" aria-label="Jump"><svg viewBox="0 0 24 24"><path d="M12 18V4M5 11l7-7 7 7M6 21h12"/></svg></button>
     </div>
 
-    <dialog id="controls-guide" aria-labelledby="controls-title">
+    <dialog id="controls-guide" aria-label="Settings">
       <header>
-        <h2 id="controls-title">Controls</h2>
-        <form method="dialog"><button class="close" aria-label="Close controls">×</button></form>
+        <div role="tablist" aria-label="Settings">
+          <button id="skins-tab" role="tab" aria-controls="skins-panel" aria-selected="true">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 3-6 3-1 5 5 1v9h12v-9l5-1-1-5-6-3a4 4 0 0 1-8 0Z"/></svg>Skins
+          </button>
+          <button id="controls-tab" role="tab" aria-controls="controls-panel" aria-selected="false" tabindex="-1">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h10c3 0 4 4 5 11 .6 4-2.3 5-5.5 1.2L15.4 16H8.6l-1.1 1.2C4.3 21 1.4 20 2 16 3 9 4 5 7 5Z"/><path d="M6 11h4m-2-2v4m7-1h.1m2.4-2h.1"/></svg>Controls
+          </button>
+        </div>
+        <form method="dialog"><button class="close" aria-label="Close settings">×</button></form>
       </header>
+      <section id="skins-panel" role="tabpanel" aria-labelledby="skins-tab">
+        <div id="skin-grid"></div>
+        <p id="skin-status" role="status"></p>
+      </section>
+      <section id="controls-panel" role="tabpanel" aria-labelledby="controls-tab" hidden>
       <dl class="touch-controls">
         <div><dt>Move</dt><dd>Drag the joystick</dd></div>
         <div><dt>Run</dt><dd>Drag past its edge</dd></div>
         <div><dt>Look around</dt><dd>Drag the scene</dd></div>
-        <div><dt>Jump</dt><dd>Tap the up arrow</dd></div>
-        <div><dt>Campus map</dt><dd>Tap the minimap</dd></div>
+        <div><dt>Jump</dt><dd>Tap the up arrow, then tap again while it’s gold to front flip</dd></div>
+        <div><dt>Campus map</dt><dd>Tap the minimap to open, tap outside to close</dd></div>
+        <div><dt>Teleport</dt><dd>Tap a spot, then tap it again</dd></div>
       </dl>
       <details open>
         <summary>Keyboard and mouse</summary>
@@ -71,13 +88,18 @@
           <div><dt>Turn</dt><dd><kbd>←</kbd> <kbd>→</kbd></dd></div>
           <div><dt>Run / ride faster</dt><dd>Hold <kbd>Shift</kbd></dd></div>
           <div><dt>Jump on foot</dt><dd><kbd>Space</kbd></dd></div>
+          <div><dt>Front flip</dt><dd>Press <kbd>Space</kbd> again in the air</dd></div>
           <div><dt>Spawn bike</dt><dd><kbd>B</kbd></dd></div>
+          <div><dt>Spawn scooter</dt><dd><kbd>Q</kbd></dd></div>
           <div><dt>Mount / dismount</dt><dd><kbd>E</kbd></dd></div>
+          <div><dt>Change skin</dt><dd><kbd>C</kbd> or the gear icon</dd></div>
           <div><dt>Switch view</dt><dd><kbd>V</kbd></dd></div>
           <div><dt>Look around</dt><dd>Drag the scene</dd></div>
           <div><dt>Free look</dt><dd>Click the scene</dd></div>
           <div><dt>Zoom in third person</dt><dd>Scroll</dd></div>
           <div><dt>Campus map</dt><dd><kbd>M</kbd> or click minimap</dd></div>
+          <div><dt>Teleport</dt><dd>Click a spot twice or use the arrow keys and <kbd>Enter</kbd></dd></div>
+          <div><dt>Clear pin</dt><dd>Right-click or press <kbd>Esc</kbd></dd></div>
           <div><dt>Release mouse / close</dt><dd><kbd>Esc</kbd></dd></div>
         </dl>
       </details>
@@ -86,27 +108,23 @@
         <div><dt>Fly up / down</dt><dd><kbd>Space</kbd> <kbd>C</kbd></dd></div>
         <div><dt>Slower / faster</dt><dd><kbd>[</kbd> <kbd>]</kbd></dd></div>
       </dl>
+      </section>
     </dialog>
 
-    <dialog id="bigmap-back" aria-labelledby="map-title">
+    <dialog id="bigmap-back" aria-label="Campus map">
       <div class="bigmap">
-        <header>
-          <h2 id="map-title">Campus map</h2>
-          <button class="close" aria-label="Close map" data-close>×</button>
-        </header>
-        <canvas aria-label="Select a destination on the map"></canvas>
-        <div class="bigmap-trail" hidden>
-          <span class="bigmap-trail-label">Walked path</span>
-          <select data-trail-select aria-label="Choose an area to reset"></select>
-          <button class="btn" data-trail-clear-zone disabled>Reset area</button>
-          <button class="btn" data-trail-clear-all disabled>Reset all</button>
+        <canvas tabindex="0" aria-label="Click a spot or use arrow keys to place a pin. Click again or press Enter to teleport. Right-click or press Escape to clear. Press M to close."></canvas>
+        <div class="bigmap-tip" role="status" aria-atomic="true" hidden>
+          <div class="bigmap-name"></div>
+          <div class="bigmap-hint"></div>
         </div>
-        <div class="bigmap-foot">
-          <div class="bigmap-name" aria-live="polite"></div>
-          <div class="bigmap-btns">
-            <button class="btn solid" data-go disabled>Teleport</button>
-          </div>
-        </div>
+        <a class="bigmap-credit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>
+      </div>
+      <div class="bigmap-trail" hidden>
+        <span class="bigmap-trail-label">Walked path</span>
+        <select data-trail-select aria-label="Choose an area to reset"></select>
+        <button class="btn" data-trail-clear-zone disabled>Reset area</button>
+        <button class="btn" data-trail-clear-all disabled>Reset all</button>
       </div>
     </dialog>
 

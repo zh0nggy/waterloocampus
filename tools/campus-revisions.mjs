@@ -6,6 +6,7 @@ import { resolve } from "node:path";
 export const RUNTIME_ONLY = new Set([
   "main.ts", "app.ts", "campusStream.ts", "tileWorker.ts", "runtimeTerrain.ts", "lighting.ts", "procedural.ts",
   "devBinary.ts", "walkTrail.ts", "map.ts", "controls.ts", "character.ts", "guide.ts", "player.ts",
+  "skins.ts", "settings.ts", "poseContinuity.ts", "scooter.ts",
   "zones.ts", "zoneStatus.ts", "paths.worker.ts",
   "solarLighting.ts", "weatherData.ts", "environmentStore.ts",
 ]);

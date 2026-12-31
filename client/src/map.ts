@@ -1,4 +1,4 @@
-import type { WorldData } from "@wc/shared";
+import type { Building, WorldData } from "@wc/shared";
 import type { MapBounds } from "./bounds";
 import type { FootprintCollider } from "./collision";
 import type { WalkTrail } from "./walkTrail";
@@ -35,7 +35,6 @@ const COLORS = {
 const BAKE_SCALE = 1.5; // bake-canvas pixels per metre (minimap source image)
 const PAD_M = 60;
 const MINI_RADIUS_M = 105; // metres from the centre to the minimap's edge
-const BIG_MARGIN_PX = 0;
 
 // Label centres in percentages of the north-up map, based on docs/campus_areas_delimited.png.
 // Compact placements give the smaller University Plaza and academic labels room to wrap.
@@ -62,10 +61,11 @@ const AREA_LABELS: AreaLabel[] = [
 ];
 
 interface Bounds { minX: number; minY: number; maxX: number; maxY: number }
+interface MapPin { x: number; y: number; building: Building | null; loading: boolean }
 
 export interface MapCallbacks {
   prepareTeleport?(east: number, north: number): Promise<void>;
-  /** Called with local (east, north) metres when the user presses Teleport. */
+  /** Called with local (east, north) metres when the user confirms the pin. */
   onTeleport(east: number, north: number, yaw?: number): void;
   onOpen(): void;
   onTrailChange?(message: string): void;
@@ -103,8 +103,7 @@ export class CampusMap {
 
   private dirty = true;
   private requestedMapFonts = false;
-  private marker: { x: number; y: number } | null = null;
-  private mapSession = 0;
+  private marker: MapPin | null = null;
   private player = { x: 0, y: 0, yaw: 0 };
   private lastTrailVersion = -1;
 
@@ -116,9 +115,9 @@ export class CampusMap {
       back: HTMLDialogElement;
       open: HTMLButtonElement;
       canvas: HTMLCanvasElement;
+      tip: HTMLElement;
       name: HTMLElement;
-      go: HTMLButtonElement;
-      close: HTMLButtonElement;
+      hint: HTMLElement;
       trailBar?: HTMLElement;
       trailSelect?: HTMLSelectElement;
       trailClearZone?: HTMLButtonElement;
@@ -210,10 +209,12 @@ export class CampusMap {
     if (!document.body.classList.contains("loading")) this.scheduleBackgroundBake();
 
     ui.open.addEventListener("click", () => this.setOpen(true));
-    ui.close.addEventListener("click", () => this.setOpen(false));
-    ui.go.addEventListener("click", () => this.teleport());
-    ui.back.addEventListener("pointerdown", (e) => { if (e.target === ui.back) this.setOpen(false); });
-    ui.back.addEventListener("cancel", () => this.setOpen(false));
+    ui.back.addEventListener("click", (e) => { if (e.target === ui.back) this.setOpen(false); });
+    ui.back.addEventListener("cancel", (e) => {
+      e.preventDefault();
+      if (this.marker) this.clearPin();
+      else this.setOpen(false);
+    });
     addEventListener("keydown", (e) => {
       if (document.body.classList.contains("loading") || e.repeat || e.ctrlKey || e.altKey || e.metaKey) return;
       if (e.code === "KeyM" && (this.open || !document.querySelector("dialog[open]"))) {
@@ -253,21 +254,22 @@ export class CampusMap {
   setOpen(open: boolean): void {
     if (open === this.open) return;
     this.open = open;
-    this.mapSession++;
     if (open) {
       this.cb.onOpen();
       this.ui.back.showModal();
       if (!this.requestedMapFonts) {
         this.requestedMapFonts = true;
         // Canvas text needs a repaint once the web fonts replace the system fallbacks.
-        for (const font of ['650 16px "Source Sans 3"', 'italic 640 16px Lora']) {
+        for (const font of ['650 16px "Source Sans 3"', 'italic 640 16px Lora', '400 10px Inter']) {
           document.fonts.load(font).then(() => { this.dirty = true; }).catch(() => { /* Keep the fallback. */ });
         }
       }
-      this.resize();
-      this.updateFooter();
       this.syncTrailUi(zoneAt(this.player.x, this.player.y));
-    } else this.ui.back.close();
+      this.resize();
+    } else {
+      this.clearPin();
+      this.ui.back.close();
+    }
   }
 
   /** Call once per frame with the player's position and the camera heading. */
@@ -545,9 +547,8 @@ export class CampusMap {
   /** Scale and offset that fit the whole campus inside the canvas, centred. */
   private bigTransform(): { s: number; tx: number; ty: number } {
     const w = this.ui.canvas.width, h = this.ui.canvas.height;
-    const m = BIG_MARGIN_PX * this.dpr;
     const { minX, minY, maxX, maxY } = this.bounds;
-    const s = Math.min((w - m * 2) / (maxX - minX), (h - m * 2) / (maxY - minY));
+    const s = Math.min(w / (maxX - minX), h / (maxY - minY));
     const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
     return { s, tx: w / 2 - s * cx, ty: h / 2 + s * cy };
   }
@@ -558,20 +559,8 @@ export class CampusMap {
     const { s, tx, ty } = this.bigTransform();
     const u = this.dpr;
     g.setTransform(1, 0, 0, 1, 0, 0);
-    g.fillStyle = COLORS.outOfBounds;
-    g.fillRect(0, 0, w, h);
-
-    // Clip campus map strictly to the playable map bounds and frame the border.
-    const bx = s * this.bounds.minX + tx;
-    const by = -s * this.bounds.maxY + ty;
-    const bw = s * (this.bounds.maxX - this.bounds.minX);
-    const bh = s * (this.bounds.maxY - this.bounds.minY);
-    g.save();
-    g.beginPath();
-    g.rect(bx, by, bw, bh);
-    g.clip();
     g.fillStyle = COLORS.grass;
-    g.fillRect(bx, by, bw, bh);
+    g.fillRect(0, 0, w, h);
     this.paint(g, s, tx, ty);
     if (this.walkTrail?.hasAny()) {
       g.save();
@@ -579,27 +568,52 @@ export class CampusMap {
       this.drawTrail(g, s);
       g.restore();
     }
-    g.restore();
-
-    g.strokeStyle = COLORS.borderStroke;
-    g.lineWidth = 1.5 * u;
-    g.strokeRect(bx, by, bw, bh);
 
     const px = s * this.player.x + tx, py = -s * this.player.y + ty;
-    g.fillStyle = COLORS.cone;
+    const arrowSize = Math.max(11 * u, Math.min(13 * u, w * 0.0155));
     g.save();
     g.translate(px, py);
     g.rotate(-this.player.yaw);
+    const radius = arrowSize * 1.85;
+    const cone = g.createRadialGradient(0, 0, 0, 0, 0, radius);
+    cone.addColorStop(0.18, "#fffefa96");
+    cone.addColorStop(1, "#fffefa00");
+    g.fillStyle = cone;
     g.beginPath();
     g.moveTo(0, 0);
-    g.arc(0, 0, 40 * u, -Math.PI / 2 - 0.55, -Math.PI / 2 + 0.55);
+    g.arc(0, 0, radius, -Math.PI * 2 / 3, -Math.PI / 3);
     g.closePath();
     g.fill();
     g.restore();
-    drawAreaLabels(g, bx, by, bw, bh, u);
-    drawArrow(g, px, py, this.player.yaw, u * 1.15);
 
-    if (this.marker) drawPin(g, s * this.marker.x + tx, -s * this.marker.y + ty, u * 1.2);
+    const pin = this.marker && { x: s * this.marker.x + tx, y: ty - s * this.marker.y };
+    const tip = pin && this.positionTip(pin.x, pin.y);
+    drawAreaLabels(g, w, h, u, pin, tip);
+    drawArrow(g, px, py, this.player.yaw, arrowSize / 18);
+    if (pin) {
+      g.beginPath();
+      g.arc(pin.x, pin.y, 2.75 * u, 0, Math.PI * 2);
+      g.strokeStyle = "#ffd46161";
+      g.lineWidth = 4 * u;
+      g.stroke();
+      g.fillStyle = "#ffd461";
+      g.fill();
+      g.strokeStyle = "#17293b";
+      g.lineWidth = u;
+      g.stroke();
+    }
+  }
+
+  // Position text in CSS pixels and return canvas bounds for label placement.
+  private positionTip(x: number, y: number): Bounds {
+    const { canvas, tip } = this.ui;
+    const u = this.dpr;
+    const w = tip.offsetWidth, h = tip.offsetHeight;
+    const left = Math.max(5, Math.min(x / u - w / 2, canvas.clientWidth - w - 5));
+    const top = y / u < h + 13 ? y / u + 8 : y / u - h - 8;
+    tip.style.left = `${left}px`;
+    tip.style.top = `${top}px`;
+    return { minX: left * u, minY: top * u, maxX: (left + w) * u, maxY: (top + h) * u };
   }
 
   private resize(): void {
@@ -610,14 +624,10 @@ export class CampusMap {
     // Size the big map to the playable area's aspect ratio so nothing outside the border is shown.
     const { minX, minY, maxX, maxY } = this.bounds;
     const aspect = (maxX - minX) / (maxY - minY);
-    // On short landscape screens the controls sit beside the map to keep the names legible.
-    const sidePanel = innerWidth >= 560 && innerHeight <= 480;
-    this.ui.back.classList.toggle("map-landscape", sidePanel);
-    const maxW = sidePanel ? innerWidth - 248 : Math.min(innerWidth - (innerWidth <= 640 ? 52 : 64), 880);
-    const trailExtra = this.walkTrail ? 52 : 0;
-    const reserved = sidePanel ? 56 : (innerWidth <= 640 ? 218 : 174) + trailExtra;
-    const maxH = Math.max(220, Math.min(innerHeight - reserved, 700));
-    const cssW = Math.min(maxW, maxH * aspect);
+    const trailHeight = this.ui.trailBar?.offsetHeight ?? 0;
+    const inset = Math.max(16, Math.min(28, Math.round(Math.min(innerWidth, innerHeight) * 0.04)));
+    const maxH = Math.max(1, innerHeight - 2 * inset - trailHeight);
+    const cssW = Math.max(1, Math.min(innerWidth - 2 * inset, maxH * aspect));
     c.style.width = `${Math.round(cssW)}px`;
     c.style.height = `${Math.round(cssW / aspect)}px`;
     const w = Math.round(c.clientWidth * this.dpr), h = Math.round(c.clientHeight * this.dpr);
@@ -629,24 +639,76 @@ export class CampusMap {
 
   private bindBigMapInput(): void {
     const c = this.ui.canvas;
-    c.addEventListener("pointerdown", (e) => {
+    c.addEventListener("click", (e) => {
       if (e.button !== 0) return;
       const r = c.getBoundingClientRect();
-      const x = (e.clientX - r.left) * this.dpr, y = (e.clientY - r.top) * this.dpr;
       const { s, tx, ty } = this.bigTransform();
-      const rawX = (x - tx) / s;
-      const rawY = (ty - y) / s;
-      this.marker = {
-        x: Math.max(this.bounds.minX + 1, Math.min(this.bounds.maxX - 1, rawX)),
-        y: Math.max(this.bounds.minY + 1, Math.min(this.bounds.maxY - 1, rawY)),
-      };
-      this.updateFooter();
-      if (this.walkTrail && this.marker) {
-        const clickedZone = zoneAt(this.marker.x, this.marker.y);
-        if (clickedZone && this.walkTrail.hasZone(clickedZone)) this.syncTrailUi(clickedZone);
-      }
-      this.dirty = true;
+      const x = ((e.clientX - r.left) * c.width / r.width - tx) / s;
+      const y = (ty - (e.clientY - r.top) * c.height / r.height) / s;
+      const touch = "pointerType" in e && e.pointerType === "touch";
+      this.selectPoint(x, y, touch ? "touch" : "mouse");
     });
+    c.addEventListener("pointerdown", (e) => {
+      if (e.button === 2) this.clearPin();
+    });
+    c.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      this.clearPin();
+    });
+    c.addEventListener("keydown", (e) => {
+      if (e.altKey || e.ctrlKey || e.metaKey) return;
+      const { x, y } = this.marker ?? this.player;
+      const step = (e.shiftKey ? 18 : 3) * this.dpr / this.bigTransform().s;
+      switch (e.key) {
+        case "ArrowLeft": this.selectPoint(x - step, y, "keyboard"); break;
+        case "ArrowRight": this.selectPoint(x + step, y, "keyboard"); break;
+        case "ArrowUp": this.selectPoint(x, y + step, "keyboard"); break;
+        case "ArrowDown": this.selectPoint(x, y - step, "keyboard"); break;
+        case "Enter":
+        case " ":
+          if (!e.repeat) {
+            if (this.marker) void this.teleport();
+            else this.selectPoint(x, y, "keyboard");
+          }
+          break;
+        default: return;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+    });
+  }
+
+  private selectPoint(east: number, north: number, input: "mouse" | "touch" | "keyboard"): void {
+    const x = Math.max(this.bounds.minX + 1, Math.min(this.bounds.maxX - 1, east));
+    const y = Math.max(this.bounds.minY + 1, Math.min(this.bounds.maxY - 1, north));
+    const building = this.collider.buildingAt(x, y) ?? this.collider.nearestNamed(x, y, 10);
+    const previous = this.marker;
+    if (previous && input !== "keyboard") {
+      // Confirm the original point even after a pause, allowing for a little finger drift.
+      const distance = Math.hypot(x - previous.x, y - previous.y) * this.bigTransform().s / this.dpr;
+      if (distance <= (input === "touch" ? 15 : 7) &&
+          (!building?.name || !previous.building?.name || building === previous.building)) {
+        void this.teleport();
+        return;
+      }
+    }
+
+    this.marker = { x, y, building, loading: false };
+    this.ui.name.textContent = building?.name ?? "";
+    this.ui.hint.textContent = input === "keyboard" ? "Press Enter to teleport here"
+      : input === "touch" ? "Tap again to teleport here" : "Click again to teleport here";
+    this.ui.tip.hidden = false;
+    if (this.walkTrail) {
+      const zone = zoneAt(x, y);
+      if (zone && this.walkTrail.hasZone(zone)) this.syncTrailUi(zone);
+    }
+    this.dirty = true;
+  }
+
+  private clearPin(): void {
+    this.marker = null;
+    this.ui.tip.hidden = true;
+    this.dirty = true;
   }
 
   private syncTrailUi(preferZone?: string): void {
@@ -684,53 +746,35 @@ export class CampusMap {
     trailClearZone.textContent = zone ? `Reset ${zone}` : "Reset area";
   }
 
-  private updateFooter(): void {
-    const { name, go } = this.ui;
-    go.disabled = !this.marker;
-    if (!this.marker) {
-      name.textContent = "Click the map to drop a marker";
-      name.classList.add("hint");
-      return;
-    }
-    const { x, y } = this.marker;
-    const inside = this.collider.buildingAt(x, y);
-    let label: string;
-    if (inside) label = inside.name ?? "Unnamed building";
-    else {
-      const near = this.collider.nearestNamed(x, y, 30);
-      label = near ? `Near ${near.name}` : "Open ground";
-    }
-    name.textContent = label;
-    name.classList.remove("hint");
-  }
-
   private async teleport(): Promise<void> {
     const marker = this.marker;
-    if (!marker) return;
+    if (!marker || marker.loading) return;
     if (this.cb.prepareTeleport) {
-      const session = this.mapSession;
-      this.ui.go.disabled = true;
-      this.ui.name.textContent = "Loading destination…";
+      marker.loading = true;
+      this.ui.hint.textContent = "Loading destination…";
+      this.dirty = true;
       try {
         await this.cb.prepareTeleport(marker.x, marker.y);
       } catch (error) {
         console.warn("Could not load destination:", error);
-        if (session === this.mapSession && marker === this.marker) {
-          this.ui.name.textContent = "Couldn't load destination. Try again.";
-          this.ui.go.disabled = false;
+        if (marker === this.marker) {
+          marker.loading = false;
+          this.ui.hint.textContent = "Couldn't load destination. Try again.";
+          this.dirty = true;
         }
         return;
       }
-      if (session !== this.mapSession || marker !== this.marker) return;
+      // A new selection, clearing the pin or closing the map cancels a pending jump.
+      if (marker !== this.marker) return;
     }
     this.cb.onTeleport(marker.x, marker.y);
-    this.marker = null;
     this.setOpen(false);
   }
 }
 
 function drawAreaLabels(
-  g: CanvasRenderingContext2D, left: number, top: number, width: number, height: number, dpr: number,
+  g: CanvasRenderingContext2D, width: number, height: number, dpr: number,
+  pin: { x: number; y: number } | null, tip: Bounds | null,
 ): void {
   const cssWidth = width / dpr;
   // Ease back to the geographic centres as more room becomes available.
@@ -763,8 +807,12 @@ function drawAreaLabels(
       style === "park" || name === "Columbia Tech Corridor");
     const lines = (wrap ? name.replace(/ (\S+)$/, "\n$1") : name).split("\n");
     const halfWidth = Math.max(...lines.map(line => g.measureText(line).width)) / 2 + g.lineWidth;
-    const px = left + Math.max(halfWidth, Math.min(width - halfWidth, width * cx / 100));
-    const py = top + height * cy / 100;
+    const px = Math.max(halfWidth, Math.min(width - halfWidth, width * cx / 100));
+    const py = height * cy / 100;
+    const halfHeight = size * 0.51 * lines.length;
+    if (tip && px - halfWidth < tip.maxX && px + halfWidth > tip.minX &&
+        py - halfHeight < tip.maxY && py + halfHeight > tip.minY) continue;
+    if (pin && Math.abs(pin.x - px) < halfWidth + 4 * dpr && Math.abs(pin.y - py) < halfHeight + 3 * dpr) continue;
     for (const [i, line] of lines.entries()) {
       const baseline = py + (i - (lines.length - 1) / 2) * size * 1.04;
       g.strokeText(line, px, baseline);

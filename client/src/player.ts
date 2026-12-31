@@ -2,6 +2,7 @@ import * as THREE from "three";
 import type { MapBounds } from "./bounds";
 import type { FootprintCollider } from "./collision";
 import { HALF_WHEELBASE } from "./bicycle";
+import { SCOOTER_HALF_BASE } from "./scooter";
 import { Character } from "./character";
 import type { TerrainSurface } from "./runtimeTerrain";
 
@@ -15,7 +16,7 @@ const GRAVITY = 20, JUMP_SPEED = 6;
 const { clamp, damp } = THREE.MathUtils;
 const angleDelta = (a: number, b: number) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
 
-const MOUNT_DURATION = 1.18;
+const MOUNT_DURATION = 1.48;
 
 interface BikeTransfer {
   side: number;
@@ -32,7 +33,10 @@ export interface Motion {
   vertical?: number;
   turn?: number;
   sprint?: boolean;
+  /** A held button from a continuous input source. */
   jump?: boolean;
+  /** A discrete press, even if the previous frame also saw a tap. */
+  jumpPressed?: boolean;
 }
 
 /** Feet in world metres, with yaw 0 facing north (-Z). Also used for the network snapshot. */
@@ -47,11 +51,15 @@ export class Player {
   hitBoundary = false;
   riding = false;
   private transfer?: BikeTransfer;
+  private approachDelta = new THREE.Vector3();
   speed = 0;
   speedMultiplier = 1;
   ghost = false;
   zoom = 3.8;
   private vy = 0;
+  private airJumpReady = false;
+  private jumpHeld = false;
+  private facingRate = 0;
   private velocity = new THREE.Vector2();
   private ghostVel = new THREE.Vector3();
   private camDist = this.zoom;
@@ -69,17 +77,18 @@ export class Player {
     private bounds?: MapBounds,
   ) {
     this.character = new Character();
-    scene.add(this.character.root, this.character.bike);
+    scene.add(this.character.root, this.character.bike, this.character.scooter);
   }
 
   get ready(): Promise<void> {
-    return Promise.all([this.character.ready, this.character.bike.ready]).then(() => {});
+    return Promise.all([this.character.ready, this.character.bike.ready, this.character.scooter.ready]).then(() => {});
   }
 
   get switchingBike(): boolean { return !!this.transfer; }
+  get canDoubleJump(): boolean { return this.airJumpReady; }
 
   get bikeNearby(): boolean {
-    const bike = this.character.bike;
+    const bike = this.character.vehicle;
     return bike.visible && !this.ghost && !this.riding && !this.transfer && this.grounded &&
       Math.abs(this.position.y - bike.position.y) < 0.45 && this.position.distanceToSquared(bike.position) <= 1.65 ** 2;
   }
@@ -92,16 +101,20 @@ export class Player {
     return new THREE.Vector3(x, y, z);
   }
 
-  private bikeSlope(point: THREE.Vector3, yaw: number): number {
-    const e = Math.sin(yaw) * HALF_WHEELBASE, n = Math.cos(yaw) * HALF_WHEELBASE;
+  private bikeSlope(point: THREE.Vector3, yaw: number, scooter = this.character.scooter.visible): number {
+    const base = scooter ? SCOOTER_HALF_BASE : HALF_WHEELBASE;
+    const e = Math.sin(yaw) * base, n = Math.cos(yaw) * base;
     const { x, y, z } = point;
     const rise = this.terrain.surfaceHeightAt(x - e, -z + n, y) - this.terrain.surfaceHeightAt(x + e, -z - n, y);
-    return Math.atan2(rise, 2 * HALF_WHEELBASE);
+    return Math.atan2(rise, 2 * base);
   }
 
-  /** B places the same free-standing bike each time. Never move it on a failed placement. */
-  spawnBike(): boolean {
-    const bike = this.character.bike;
+  spawnBike(): boolean { return this.spawnVehicle(false); }
+  spawnScooter(): boolean { return this.spawnVehicle(true); }
+
+  /** Switch the parked vehicle only after finding a clear approach. */
+  private spawnVehicle(scooter: boolean): boolean {
+    const bike = scooter ? this.character.scooter : this.character.bike;
     if (this.ghost || !this.grounded || this.riding || this.transfer || bike.failed) return false;
     const sin = Math.sin(this.yaw), cos = Math.cos(this.yaw);
     // Try either side, then sites farther in front if next to a wall.
@@ -109,21 +122,23 @@ export class Player {
       const spot = this.groundPoint(this.position.x + right * cos - forward * sin,
         this.position.z - right * sin - forward * cos, BIKE_RADIUS);
       if (!spot) continue;
-      const slope = this.bikeSlope(spot, this.yaw);
-      if (Math.abs(slope) > 0.32 || !this.standingPoint(spot, this.yaw, -Math.sign(right))) continue;
+      const slope = this.bikeSlope(spot, this.yaw, scooter);
+      if (Math.abs(slope) > 0.32 || !this.standingPoint(spot, this.yaw, -Math.sign(right), scooter)) continue;
       bike.position.copy(spot);
       bike.rotation.set(slope, this.yaw, 0, "YXZ");
-      bike.visible = true;
+      this.character.scooter.visible = scooter;
+      this.character.bike.visible = !scooter;
+      if (scooter) this.character.scooter.pose(0, 0, 0);
       return true;
     }
     return false;
   }
 
   /** Check the approach as well as the space beside the saddle. */
-  private standingPoint(bike: THREE.Vector3, yaw: number, side: number): THREE.Vector3 | undefined {
+  private standingPoint(bike: THREE.Vector3, yaw: number, side: number, scooter = this.character.scooter.visible): THREE.Vector3 | undefined {
     const sin = Math.sin(yaw), cos = Math.cos(yaw);
-    const end = this.groundPoint(bike.x + side * 0.46 * cos + 0.15 * sin,
-      bike.z - side * 0.46 * sin + 0.15 * cos, RADIUS);
+    const x = side * (scooter ? 0.335 : 0.46), z = scooter ? 0.085 : 0.15;
+    const end = this.groundPoint(bike.x + x * cos + z * sin, bike.z - x * sin + z * cos, RADIUS);
     if (!end || Math.abs(end.y - bike.y) > 0.22) return;
     const count = Math.ceil(this.position.distanceTo(end) / 0.18);
     for (let i = 1; i < count; i++) {
@@ -133,38 +148,44 @@ export class Player {
     return end;
   }
 
-  /** E mounts a nearby parked bike or steps off the current one. */
+  /** E mounts the nearby parked vehicle or steps off the current one. */
   toggleBike(): boolean {
     if (this.transfer || this.ghost || !this.grounded || (!this.riding && !this.bikeNearby)) return false;
-    const bike = this.character.bike;
+    const bike = this.character.vehicle;
     const { position: center } = bike;
     const yaw = bike.rotation.y;
     if (!this.riding && this.collider.hit(center.x, -center.z, BIKE_RADIUS, center.y)) return false;
     const dx = this.position.x - center.x, dz = this.position.z - center.z;
     let side = dx * Math.cos(yaw) - dz * Math.sin(yaw) > 0 ? 1 : -1;
+    const scooter = this.character.scooter;
+    if (this.riding && scooter.visible) side = scooter.stanceSide;
     let stand = this.standingPoint(center, yaw, side);
-    if (!stand && this.riding) {
+    if (!stand && this.riding && !scooter.visible) {
       side = -side;
       stand = this.standingPoint(center, yaw, side);
     }
     if (!stand) return false;
+    if (scooter.visible) scooter.stanceSide = side;
     this.stop();
     this.turn = 0;
     bike.rotation.z = 0;
+    const distance = this.position.distanceTo(stand);
+    const turnTime = Math.abs(angleDelta(yaw, this.facing)) / 5;
     this.transfer = {
       side, stand, start: this.position.clone(), facing: this.facing, elapsed: 0,
-      approach: this.riding ? 0 : Math.max(0.18, this.position.distanceTo(stand) / 2.25),
+      approach: this.riding ? 0 : Math.max(turnTime, Math.min(0.46, distance * 2), distance / 1.85),
     };
     return true;
   }
 
   private updateTransfer(dt: number, move: BikeTransfer): void {
-    const bike = this.character.bike;
+    const bike = this.character.vehicle;
     const { stand, approach, start, side } = move;
     move.elapsed += dt;
     this.hitBoundary = false;
     const aligning = move.elapsed < approach;
-    const phase = clamp((move.elapsed - approach) / MOUNT_DURATION, 0, 1);
+    const duration = this.character.scooter.visible ? 1.16 : MOUNT_DURATION;
+    const phase = clamp((move.elapsed - approach) / duration, 0, 1);
     const progress = this.riding ? 1 - phase : phase;
     const weight = THREE.MathUtils.smoothstep(progress, 0.27, 0.82);
     this.facing = move.facing + angleDelta(bike.rotation.y, move.facing) *
@@ -178,11 +199,17 @@ export class Player {
     c.position.copy(this.position);
     c.rotation.set(0, this.facing, 0, "YXZ");
     if (aligning) {
-      const stride = start.distanceTo(stand) / approach;
-      this.character.animate(dt, stride * (1 - THREE.MathUtils.smoothstep(move.elapsed / approach, 0.5, 1)), true);
+      const u = move.elapsed / approach;
+      const delta = this.approachDelta.subVectors(stand, start).applyAxisAngle(THREE.Object3D.DEFAULT_UP, -this.facing);
+      if (delta.length() <= (this.character.scooter.visible ? 0.59 : 0.52) && Math.abs(angleDelta(bike.rotation.y, move.facing)) < 0.3) {
+        this.character.animate(dt, 0, true);
+        this.character.stepToBike(delta, u);
+      } else {
+        this.character.animate(dt, 6 * u * (1 - u) * delta.length() / approach, true);
+      }
     } else {
       this.slope = bike.rotation.x * weight;
-      this.character.animate(dt, 0, true, true, 0, this.slope, 0, { side, progress });
+      this.character.animate(dt, 0, true, true, 0, this.slope, 0, { side, progress, groundOffset: stand.y - bike.position.y });
     }
     if (phase === 1) {
       this.riding = !this.riding;
@@ -200,9 +227,13 @@ export class Player {
 
   setGhost(enabled: boolean): boolean {
     if (enabled === this.ghost) return this.ghost;
+    this.airJumpReady = false;
+    this.facingRate = 0;
+    this.character.resetMotion();
     if (enabled) {
       this.transfer = undefined;
-      this.character.bike.rotation.z = 0;
+      this.character.vehicle.rotation.z = 0;
+      this.character.scooter.pose(0, 0, 0);
       if (this.riding) {
         this.riding = false;
         this.slope = 0;
@@ -287,6 +318,10 @@ export class Player {
   teleport(east: number, north: number, yaw?: number): void {
     const point = this.landingPoint(east, north);
     if (!point) return;
+    this.airJumpReady = false;
+    this.facingRate = 0;
+    this.character.resetMotion();
+    if (this.transfer) this.character.scooter.pose(0, 0, this.riding ? 1 : 0);
     this.transfer = undefined;
     this.position.set(...point);
     this.velocity.set(0, 0);
@@ -304,7 +339,9 @@ export class Player {
     this.speed = 0;
   }
 
-  update(dt: number, { forward = 0, side = 0, vertical = 0, turn = 0, sprint = false, jump = false }: Motion = {}): void {
+  update(dt: number, { forward = 0, side = 0, vertical = 0, turn = 0, sprint = false, jump = false, jumpPressed = false }: Motion = {}): void {
+    const pressed = jumpPressed || (jump && !this.jumpHeld);
+    this.jumpHeld = jump;
     if (this.ghost) {
       this.yaw -= clamp(turn, -1, 1) * dt * 2.24;
       this.pitch = clamp(this.pitch, -1.4, 1.4);
@@ -358,9 +395,20 @@ export class Player {
     const baseTarget = bike ? (forward < 0 ? 2 : sprint ? 10.8 : RIDE_SPEED) : sprint ? RUN_SPEED : WALK_SPEED;
     const target = baseTarget * this.speedMultiplier;
     const speed = target / Math.max(1, magnitude);
-    if (magnitude > 0) {
-      const direction = bike ? this.yaw : this.yaw + Math.atan2(-side, forward);
-      this.facing += angleDelta(direction, this.facing) * (1 - Math.exp(-dt * (bike ? 9 : 16)));
+    if (bike) {
+      this.facingRate = 0;
+      if (magnitude > 0) this.facing += angleDelta(this.yaw, this.facing) * (1 - Math.exp(-dt * 9));
+    } else if (magnitude > 0) {
+      // Critically damped heading with a turn-rate limit for reversals.
+      const targetYaw = this.yaw + Math.atan2(-side, forward);
+      const error = angleDelta(targetYaw, this.facing);
+      const omega = 24, decay = Math.exp(-omega * dt);
+      const v = this.facingRate - omega * error;
+      const step = error + (v * dt - error) * decay;
+      this.facingRate = clamp((this.facingRate - omega * v * dt) * decay, -12, 12);
+      this.facing += clamp(step, -12 * dt, 12 * dt);
+    } else {
+      this.facingRate = 0;
     }
     const yaw = bike ? this.facing : this.yaw;
     const mx = (-Math.sin(yaw) * forward + Math.cos(yaw) * side) * speed;
@@ -379,7 +427,10 @@ export class Player {
     this.turn = damp(this.turn, dt ? clamp(angleDelta(this.facing, oldFacing) / dt / 2, -1, 1) : 0, 10, dt);
 
     const ground = this.terrain.surfaceHeightAt(p.x, -p.z, p.y);
-    if (!bike && jump && this.grounded) {
+    const secondJump = !bike && pressed && !this.grounded && this.airJumpReady;
+    if (!bike && pressed && (this.grounded || secondJump)) {
+      // Only a deliberate takeoff grants one more impulse. Stepping off a ledge does not.
+      this.airJumpReady = !secondJump;
       this.vy = JUMP_SPEED;
       this.grounded = false;
     }
@@ -389,7 +440,7 @@ export class Player {
       this.vy -= GRAVITY * dt;
       if (p.y <= ground) this.grounded = true;
     }
-    if (this.grounded) { p.y = ground; this.vy = 0; }
+    if (this.grounded) { p.y = ground; this.vy = 0; this.airJumpReady = false; }
 
     if (bike) {
       this.slope = damp(this.slope, clamp(this.bikeSlope(p, this.facing), -0.37, 0.37), 14, dt);
@@ -399,7 +450,8 @@ export class Player {
     c.rotation.y = this.facing;
     c.rotation.order = "YXZ";
     const backwards = bike && (p.x - x) * Math.sin(yaw) + (p.z - z) * Math.cos(yaw) > 0;
-    this.character.animate(dt, backwards ? -this.speed : this.speed, this.grounded, bike, this.turn, this.slope, this.vy);
+    this.character.animate(dt, backwards ? -this.speed : this.speed, this.grounded, bike,
+      this.turn, this.slope, this.vy, undefined, secondJump);
     this.updateCamera(dt);
     c.visible = !this.firstPerson && this.camDist > 0.65;
   }

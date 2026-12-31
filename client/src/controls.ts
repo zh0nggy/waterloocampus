@@ -26,7 +26,7 @@ export class ExplorerControls {
     private canvas: HTMLCanvasElement,
     private player: Player,
     private paused: () => boolean,
-    private onBike: (action: "spawn" | "interact") => void,
+    private onBike: (action: "spawn" | "scooter" | "interact") => void,
     private onView?: () => void,
     private onGhost?: () => void,
   ) {
@@ -45,9 +45,9 @@ export class ExplorerControls {
       } else if (keys.has(e.code)) {
         e.preventDefault();
         this.held.add(e.code);
-      } else if ((e.code === "KeyB" || e.code === "KeyE") && !e.repeat) {
+      } else if ((e.code === "KeyB" || e.code === "KeyQ" || e.code === "KeyE") && !e.repeat) {
         e.preventDefault();
-        this.onBike(e.code === "KeyB" ? "spawn" : "interact");
+        this.onBike(e.code === "KeyB" ? "spawn" : e.code === "KeyQ" ? "scooter" : "interact");
       } else if (e.code === "KeyV" && !e.repeat) {
         e.preventDefault();
         this.onView?.();
@@ -154,7 +154,7 @@ export class ExplorerControls {
       vertical: this.paused() ? 0 : held("Space") - held("KeyC"),
       turn: held("ArrowRight") - held("ArrowLeft"),
       sprint: this.held.has("ShiftLeft") || this.held.has("ShiftRight") || this.fast,
-      jump,
+      jumpPressed: jump,
     };
   }
 

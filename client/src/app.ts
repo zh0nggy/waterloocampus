@@ -8,6 +8,7 @@ import { Character } from "./character";
 import { Player } from "./player";
 import { CampusMap } from "./map";
 import { ExplorerControls } from "./controls";
+import { setupSettings } from "./settings";
 import { destinations } from "./walkways";
 import { WalkTrail } from "./walkTrail";
 import { areaName, createZoneBorders, STATUS_COLOR, zoneAt } from "./zones";
@@ -28,8 +29,7 @@ function bindAreaTitle() {
   let since = 0;
   let fade: Animation | undefined;
 
-  function update(zone: string | undefined, e: number, n: number) {
-    const next = zone && areaName(zone, e, n);
+  function update(zone: string | undefined, next: string | undefined) {
     // Ignore brief crossings, and never replay for a change of survey zone alone.
     if (next !== pending) {
       pending = next;
@@ -48,6 +48,25 @@ function bindAreaTitle() {
     ], 4000);
   }
   return { update, dismiss: () => fade?.cancel() };
+}
+
+function bindLocation(collider: FootprintCollider) {
+  const areaEl = document.querySelector(".location-area")!;
+  const buildingEl = document.querySelector(".location-building")!;
+  let lastE: number | undefined, lastN: number | undefined;
+
+  return (area: string | undefined, e: number, n: number) => {
+    if (e === lastE && n === lastN) return;
+    lastE = e;
+    lastN = n;
+    // The location HUD covers a wider neighbourhood than a precise map click.
+    const at = collider.buildingAt(e, n);
+    const near = at ? undefined : collider.nearestNamed(e, n, 30);
+    const building = at?.name || (near?.name ? `Near ${near.name}` : "");
+    const label = area ?? "Waterloo";
+    if (areaEl.textContent !== label) areaEl.textContent = label;
+    if (buildingEl.textContent !== building) buildingEl.textContent = building;
+  };
 }
 
 function bindCampusInfo(environment: CampusEnvironmentStore): void {
@@ -268,8 +287,10 @@ export async function boot({ revisions, setProgress, finishLoading, showStartPro
 
   bindCampusInfo(environment);
   const areaTitle = bindAreaTitle();
+  const updateLocation = bindLocation(collider);
   const notice = document.getElementById("notice")!;
   const bikePrompt = document.getElementById("bike-prompt")!;
+  const mountLabel = document.getElementById("mount-label")!;
   let noticeTime = 0;
   function notify(text: string): void {
     notice.textContent = text;
@@ -285,9 +306,9 @@ export async function boot({ revisions, setProgress, finishLoading, showStartPro
       back: bigmapBack,
       canvas: bigmapBack.querySelector("canvas")!,
       open: document.querySelector("#open-map")!,
+      tip: bigmapBack.querySelector(".bigmap-tip")!,
       name: bigmapBack.querySelector(".bigmap-name")!,
-      go: bigmapBack.querySelector("[data-go]")!,
-      close: bigmapBack.querySelector("[data-close]")!,
+      hint: bigmapBack.querySelector(".bigmap-hint")!,
       trailBar: bigmapBack.querySelector<HTMLElement>(".bigmap-trail") ?? undefined,
       trailSelect: bigmapBack.querySelector<HTMLSelectElement>("[data-trail-select]") ?? undefined,
       trailClearZone: bigmapBack.querySelector<HTMLButtonElement>("[data-trail-clear-zone]") ?? undefined,
@@ -304,10 +325,8 @@ export async function boot({ revisions, setProgress, finishLoading, showStartPro
         player.teleport(e, n, yaw);
         walkTrail?.breakStroke(player.position.x, -player.position.z);
         if (yaw !== undefined) player.pitch = -0.14;
-        if (import.meta.env.MODE === "test") {
-          testTools?.sync();
-          updateHud();
-        }
+        testTools?.sync();
+        updateHud();
       },
       onOpen: () => { controls.reset(); areaTitle.dismiss(); },
       onTrailChange: (msg) => { notify(msg); updateHud(); },
@@ -333,19 +352,22 @@ export async function boot({ revisions, setProgress, finishLoading, showStartPro
     action => {
       if (player.switchingBike) return;
       notice.hidden = true;
+      const scooter = action === "scooter" || (action === "interact" && player.character.scooter.visible);
+      const vehicle = scooter ? player.character.scooter : player.character.bike;
+      const name = scooter ? "scooter" : "bike";
       if (player.ghost) {
-        notify("Exit Ghost mode to ride a bike");
+        notify("Exit Ghost mode to ride");
       } else if (!player.grounded) {
-        notify("Land first to use the bike");
-      } else if (player.character.bike.failed) {
-        notify("Bike model failed to load");
-      } else if (action === "spawn") {
+        notify("Land first to use the " + name);
+      } else if (vehicle.failed) {
+        notify("Could not load the " + name);
+      } else if (action !== "interact") {
         if (player.riding) notify("Press E to dismount");
-        else if (!player.spawnBike()) notify("Find open ground for the bike");
+        else if (!(scooter ? player.spawnScooter() : player.spawnBike())) notify("Find open ground for the " + name);
       } else if (!player.riding && !player.bikeNearby) {
-        notify(player.character.bike.visible ? "Move closer to the bike" : "Press B to spawn a bike");
+        notify(vehicle.visible ? "Move closer to the " + name : "B for bike · Q for scooter");
       } else if (!player.toggleBike()) {
-        notify("Find more space beside the bike");
+        notify("Find more space beside the " + name);
       }
       updateHud();
     },
@@ -357,12 +379,6 @@ export async function boot({ revisions, setProgress, finishLoading, showStartPro
     handleToggleGhost,
   );
 
-  document.getElementById("open-controls")!.onclick = () => {
-    controls.reset();
-    areaTitle.dismiss();
-    guide.querySelector("details")!.open = !matchMedia("(pointer: coarse)").matches;
-    guide.showModal();
-  };
   guide.addEventListener("click", event => {
     if (event.target !== guide) return;
     const rect = guide.getBoundingClientRect();
@@ -422,7 +438,9 @@ export async function boot({ revisions, setProgress, finishLoading, showStartPro
   function updateHud(): void {
     const { x: e, z } = player.position, n = -z;
     const zone = zoneAt(e, n);
-    if (!paused()) areaTitle.update(zone, e, n);
+    const area = zone && areaName(zone, e, n);
+    updateLocation(area, e, n);
+    if (!paused()) areaTitle.update(zone, area);
     zoneEl.hidden = !showZones || !zone;
     if (showZones && zone) {
       const state = zoneStatus?.get(zone);
@@ -441,6 +459,8 @@ export async function boot({ revisions, setProgress, finishLoading, showStartPro
     }
     jump.disabled = player.riding || player.switchingBike || (import.meta.env.MODE === "test" && player.ghost);
     bikePrompt.hidden = !player.bikeNearby;
+    const prompt = player.character.scooter.visible ? "Mount scooter" : "Mount bike";
+    if (mountLabel.textContent !== prompt) mountLabel.textContent = prompt;
   }
 
   let boundaryHintTimer = 0, hudTimer = 0;
@@ -453,7 +473,11 @@ export async function boot({ revisions, setProgress, finishLoading, showStartPro
   function draw(dt: number, updateMap = true): void {
     const wasRiding = player.riding;
     player.update(dt, controls.read());
-    if (!wasRiding && player.riding) notify("W to pedal · E to dismount");
+    if (jump.classList.contains("air-ready") !== player.canDoubleJump) {
+      jump.classList.toggle("air-ready", player.canDoubleJump);
+      jump.setAttribute("aria-label", player.canDoubleJump ? "Front flip" : "Jump");
+    }
+    if (!wasRiding && player.riding) notify(player.character.scooter.visible ? "W to ride · E to step off" : "W to pedal · E to dismount");
     const east = player.position.x, north = -player.position.z;
     if (dt > 0) {
       stream?.update(east, north, player.yaw);
@@ -475,6 +499,10 @@ export async function boot({ revisions, setProgress, finishLoading, showStartPro
   // Position camera & sun, then compile shaders asynchronously on GPU threads (KHR_parallel_shader_compile)
   // so frame 0 never stalls the loading screen animations.
   await player.ready;
+  await setupSettings(guide, player, paused, () => {
+    controls.reset();
+    areaTitle.dismiss();
+  }, () => renderer.render(scene, camera));
   player.update(0, controls.read());
   skyRig.follow(player.position);
   boundaryBarrier.update(player.position.x, -player.position.z);

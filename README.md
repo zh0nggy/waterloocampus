@@ -56,17 +56,21 @@ students follow the same campus paths.
 | Action | Controls |
 | --- | --- |
 | Walk or take over from Auto walk | WASD or arrow keys |
-| Run / jump | Hold Shift / press Space |
+| Run / jump | Hold Shift / press Space. Press Space again in the air for a front flip. |
 | Look around / zoom | Drag or click to capture the mouse (Esc to release) / scroll |
 | Switch between third and first person | V |
-| Spawn or recall the bike | B |
-| Mount or dismount | E near the bike, then W to pedal and A/D to steer |
-| Change and save your outfit on this device | C |
-| Choose a destination or drop a pin, then walk or teleport | M |
+| Spawn or recall a ride | B for the bike or Q for the scooter |
+| Mount or dismount | E near the vehicle, then W to ride and A/D to steer |
+| Change and save your outfit on this device | Gear icon → Skins, or press C |
+| Open or close the campus map | M |
+| Pin a destination / teleport | Click or tap a spot, then select it again to teleport. Arrow keys move the pin and Enter teleports. |
+| Clear the pin | Right-click or Esc |
 | Show controls | / |
 
 On touchscreens, drag the stick to walk, push it past the rim to run, swipe to look around
-and tap the arrow to jump.
+and tap the arrow to jump. Tap again while the arrow is gold for a front flip.
+
+See [character movement](docs/character-motion.md) for animation details, controls, tests and motion credits.
 
 ## Ring Road details
 
