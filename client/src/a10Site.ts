@@ -1,4 +1,4 @@
-import type { Building, ParkingLot, Path, PathSurface, Vec2, WorldData } from "@wc/shared";
+import type { Building, ParkingLot, Path, PathSurface, Vec2, WaterBody, WorldData } from "@wc/shared";
 import type { BayRow } from "./a02Lots";
 import { plotPoint, type Plot, type Volume } from "./a04Site";
 import { joinSidewalk } from "./a05Access";
@@ -215,6 +215,8 @@ export const fieldPoint = ({ home, way }: Diamond, u: number, v: number): Vec2 =
 export const FENCE: Vec2[] = [[-17.6, 10.6], [-50.2, 46], [-44, 53], [-37, 59.4], [-26, 65.4], [-14, 69], [-1, 70.6], [10, 69.8], [21, 68], [35, 63], [47, 56], [55, 48.4], [19, 10.6]];
 /** The fence, the dugouts and the ground behind home plate. */
 export const FIELD_PAD: Vec2[] = [...FENCE.slice(1, -1), [22, 9], [15.6, -8], [6, -10.6], [-6, -10.6], [-15, -8], [-21, 9]];
+/** The old arm of Laurel Creek, a pond that the map data only has as a thin stream. In plot metres. */
+export const OLD_ARM: Vec2[] = [[541, 682], [547, 684], [553, 690], [558, 694], [561, 702], [564, 709], [569, 714], [573, 721], [577, 730], [571, 731], [562, 727], [553, 723], [546, 717], [540, 709], [537.5, 699], [538, 688]];
 export const SOCCER: Vec2[] = [[645, -198.6], [622.4, -229], [684, -275], [719, -231.6], [680.6, -199.4]];
 export const PLAYGROUND: Vec2[] = [[950.6, -361.6], [956, -357], [EDGE, -363], [EDGE, -377.4], [962, -380.4], [951, -378.6], [947.8, -371]];
 
@@ -280,8 +282,11 @@ export function withA10Access(source: WorldData): WorldData {
   const parking: ParkingLot[] = (world.parking ?? []).filter(l => !A10_LOT_IDS.has(l.id) && l.id !== "w709513125");
   for (const [id, footprint] of Object.entries(LOTS)) parking.push({ ...(world.parking ?? []).find(l => l.id === id), id, footprint, holes: undefined, surveyed: true, ...(A10_ROAD_LOTS.has(id) ? { road: true } : {}) } as ParkingLot);
   // A ditch beside the tracks that neither the satellite view nor the Hanzpo map shows as open water
-  const waterways = world.waterways?.filter(({ points }) => !near(points[0], [747, -202], 1.5) && !near(points[0], [768, -225], 1.5));
-  return { ...world, buildings, parking, waterways, paths: [...paths.map(p => p.kind === "sidewalk" ? joinSidewalk(p, joins) : p), ...extra] };
+  const waterways = world.waterways?.filter(({ points }) => !near(points[0], [747, -202], 1.5) && !near(points[0], [768, -225], 1.5))
+    // In Waterloo Park, Laurel Creek is eight metres wide on the satellite picture, twice as wide as further up
+    .map(w => !w.tunnel && !near(w.points[0], site(565, 659.9), 1.5) && w.points.every(p => { const [x, z] = toSite(...p); return x > -50 && z > 590; }) ? { ...w, kind: "river" as const } : w);
+  const water: WaterBody[] = [...(world.water ?? []), { id: "a10-old-arm", footprint: OLD_ARM.map(p => site(...p)).reverse() }];
+  return { ...world, buildings, parking, water, waterways, paths: [...paths.map(p => p.kind === "sidewalk" ? joinSidewalk(p, joins) : p), ...extra] };
 }
 
 // Each lot is one gently tilted plane.

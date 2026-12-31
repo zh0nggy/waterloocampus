@@ -1,6 +1,6 @@
 import type { Vec2 } from "@wc/shared";
 import { box, DECK, DECK_EDGE, DECK_RING, RAMP, TOWER_TOP, TOWERS } from "../a23Plans";
-import { DECK_ROWS, DECK_TOWER } from "../a23Site";
+import { DECK_ROWS, DECK_TOWER, hatching } from "../a23Site";
 import type { Obstacle } from "../collision";
 import { fillLot, type OpenBay } from "../parkedCars";
 import { LOT_CARS, LOT_WHITE } from "./aCoreShared";
@@ -75,7 +75,7 @@ export function buildDeck(m: Park): Obstacle[] {
   for (const { from, to, bays, deep, high, hatched = [] } of DECK_ROWS) if (high !== false) for (let i = 0; i <= bays; i++) {
     const head: Vec2 = [from[0] + (to[0] - from[0]) * i / bays, from[1] + (to[1] - from[1]) * i / bays]; let s0 = 0; while (s0 < 0.4 && !bare([head[0] + deep[0] * s0, head[1] + deep[1] * s0])) s0 += 0.01; stripe([head[0] + deep[0] * s0, head[1] + deep[1] * s0], [head[0] + deep[0], head[1] + deep[1]]); if (i === bays) break;
     const step: Vec2 = [(to[0] - from[0]) / bays, (to[1] - from[1]) / bays], c: Vec2 = [head[0] + step[0] / 2 + deep[0] / 2, head[1] + step[1] / 2 + deep[1] / 2], k = seed++;
-    if (hatched.includes(i)) { for (let s = 0.2; s < 0.95; s += 0.16) stripe([head[0] + deep[0] * s, head[1] + deep[1] * s], [head[0] + step[0] + deep[0] * (s - 0.12), head[1] + step[1] + deep[1] * (s - 0.12)]); continue; }
+    if (hatched.includes(i)) { const s = 0.06, near: Vec2 = [head[0] + deep[0] * s, head[1] + deep[1] * s]; for (const [p, q] of hatching([near, [near[0] + step[0], near[1] + step[1]], [head[0] + deep[0], head[1] + deep[1]], 1.15, 0.8])) stripe(p, q); continue; }
     const [e, n] = m.at(...c), [e1, n1] = m.at(c[0] + deep[0], c[1] + deep[1]); open.push({ at: [e, n], park: () => addCar(b.car, e, n, y(DECK.top) + 0.005, Math.atan2(n1 - n, e1 - e), LOT_CARS[(k * 3) % 8]) });
   }
   fillLot(DECK_TOWER, open);

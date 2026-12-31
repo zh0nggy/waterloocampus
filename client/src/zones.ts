@@ -55,6 +55,28 @@ export function zoneAt(e: number, n: number): string | undefined {
   }
 }
 
+/** Player-facing areas in docs/campus_areas_delimited.png. Several survey zones share a name. */
+const AREAS: Record<string, string> = {
+  A01: "South Village", A03: "East Campus", A04: "Columbia Tech Corridor",
+  A05: "Northdale", A06: "Northdale", A07: "Northdale", A08: "Northdale",
+  A10: "Waterloo Park", A11: "Waterloo Park", A12: "Waterloo Park",
+  A13: "Arts & Environment", A14: "Engineering & Physics",
+  A15: "SLC / Math & Science", A16: "Davis Centre + Health",
+  A17: "The Colleges", A18: "West Village", A19: "West Village",
+  A20: "Columbia Lake", A21: "North Campus", A22: "North Campus", A23: "Research + Tech Park",
+  A24: "Beechwood", A25: "Beechwood", A26: "Beechwood", A27: "Beechwood", A28: "Beechwood",
+};
+
+export function areaName(zone: string, e: number, n: number): string | undefined {
+  // Two zones straddle named boundaries. Approximate the additional edges in local metres.
+  if (zone === "A02") return n < 181 + (e - 244) * 0.52 ? "University Plaza" : "East Campus";
+  if (zone === "A09") {
+    const seagram = Math.max(-197 - (e - 317) * 0.35, -269 + (e - 523) * 1.06);
+    return n < seagram ? "Waterloo Park" : "South Village";
+  }
+  return AREAS[zone];
+}
+
 /** Every border between two areas, once each. The outer edge of the campus is left out. */
 export function zoneBorders(): [Vec2, Vec2][] {
   const seen = new Set<string>();

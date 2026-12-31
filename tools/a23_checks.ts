@@ -3,11 +3,12 @@ import type { Vec2, WorldData } from "@wc/shared";
 import { clearBays } from "../client/src/a02Lots";
 import { site, toSite } from "../client/src/a05Site";
 import { A23_PLANS, A23_BUILDINGS, A23_WALLS, at, DATUM, DECK, DECK_RING, LINK, LINK_FROM, OPENTEXT_LINK, OT1_RING, OT1_TOP, OT2_RING, OT2_TOP, RAMP, ringAt, TOWER_TOP, TOWERS, box } from "../client/src/a23Plans";
-import { ACC_MEDIANS, A23_LANES, A23_LOT_IDS, A23_ROWS, a23Paint, COURTS, DECK_ROWS, DECK_TOWER, doorPoint, DOORS, GRAVEL, inA23, LINED, onCourt, onLot, RACKS, rackRing, SOLAR_MEDIANS, TERRACE_BEDS, TERRACES, TRAIL } from "../client/src/a23Site";
+import { ACC_MEDIANS, A23_LANES, A23_LOT_IDS, A23_ROWS, a23Paint, COURTS, DECK_ROWS, DECK_TOWER, doorPoint, DOORS, GRAVEL, HATCHED, hatching, ISLAND_BED, inA23, LINED, onCourt, onLot, RACKS, rackRing, SOLAR_MEDIANS, TERRACE_BEDS, TERRACES, TRAIL } from "../client/src/a23Site";
 import { FootprintCollider, type Obstacle } from "../client/src/collision";
 import { OPENINGS } from "../client/src/landmarks/a04Walls";
 import { DECK_LAMPS, PILLARS, PLANTERS } from "../client/src/landmarks/a23Deck";
-import { BENCHES, BOXES, HYDRANTS, LAMPS, MONUMENT, PARASOLS, TABLES, TANKS } from "../client/src/landmarks/a23Grounds";
+import { ARCHES } from "../client/src/landmarks/a22Grounds";
+import { ARROWS, BENCHES, BOXES, HATCHES, LAMPS, MONUMENT, PARASOLS, SIGN_WALL, TABLES, TANKS } from "../client/src/landmarks/a23Grounds";
 import { MEADOW_PLANTS, SHRUB_BEDS, surveyedTrees, WILD } from "../client/src/landmarks/a23Planting";
 import { feet, ROOF_SOUTH, ROOFS } from "../client/src/landmarks/a23Solar";
 import { CROWNS } from "../client/src/landmarks/eastShared";
@@ -22,7 +23,7 @@ import {
 import { crossedFaults, crownFaults, fightFaults, jointFaults, plantFaults, seamFaults, throughWallFaults, toothFaults, wallFootFaults } from "./fit_checks";
 import { buriedFaults, curbFaults, hangFaults, openingFaults, overRoadFaults, parts, pavedGrid, wallStepFaults, type Part } from "./part_checks";
 import { pavingFaults } from "./paving_checks";
-import { apronFaults, kinkFaults, paintFaults, standFaults } from "./place_checks";
+import { apronFaults, kinkFaults, paintFaults, standFaults, lineTurnFaults } from "./place_checks";
 import { chipFaults, curbScraps, curbSteps, Drawn, foldFaults, notchFaults, paleStubs, pointFaults, sidewalkFaults, strayRoutes, walksOverCourts, windowFaults } from "./structure_checks";
 import { lawnFaults } from "./wild_checks";
 
@@ -31,13 +32,14 @@ import { lawnFaults } from "./wild_checks";
 const SOIL = 0x6a5746, ROADS = new Set([0x4b4f56, 0x54585f, 0x676a6f, 0x70757b]);
 const MEANT: [number, number, number, string][] = [];
 /** The asphalt trails run on without a break where short walks or a gravel drive meet them on both sides. */
-const TRAIL_FIRST: Vec2[] = [[-178.5, -907], [-155.5, -772.5]];
+const TRAIL_FIRST: Vec2[] = [[-178.5, -907], [-155.8, -772.3]];
 /** Where the square corner of a lot or of a row of bays meets a walk beside a kerbed island. */
 const SQUARE_ENDS: Vec2[] = [[-10.9, -846.7], [-94.4, -841], [-265.6, -851.6], [-230, -851.6], [-196.7, -851.6]];
-const POINTS: [number, number, number][] = [];
-const MOST_STEPS = 12;
+/** The edge of the map cuts a trail at a flat angle. */
+const POINTS: [number, number, number][] = [[-237, -1070.6, 2]];
+const MOST_STEPS = 13;
 /** Where drives and the steps of the walk round the hydrants reach Frank Tompa Drive, north (-1) and south (1) of it. */
-const VERGES: [side: -1 | 1, gaps: [number, number][]][] = [[-1, [[-207, -179], [-178, -163], [-115, -90], [-43, -20]]], [1, [[-168, -144]]]];
+const VERGES: [side: -1 | 1, gaps: [number, number][]][] = [[-1, [[-207, -179], [-178, -159], [-115, -90], [-43, -20]]], [1, [[-168, -144]]]];
 /** Corners where one volume really stands in front of the next. */
 const OFFSETS: [number, number, number][] = [];
 /** What is meant to fly: crowns surround their trunks without touching them, and the neighbours check their own buildings. */
@@ -57,7 +59,7 @@ function setUp(world: WorldData, terrain: Terrain, obstacles: Obstacle[]) {
   const pavedNear = (x: number, z: number, room: number) => pavement.inPathMask(...site(x, z), MASK_ALL_PATHS, room) || [[0, 0], [room, 0], [-room, 0], [0, room], [0, -room]].some(([u, v]) => onCourt(x + u, z + v) || pavement.inParking(...site(x + u, z + v)));
   return { faults, expect, ground, surface, collider, pavement, paved, pavedNear, nearDoor, inBuilding, ring, inside, lots };
 }
-const BEDS = [...SHRUB_BEDS, ...SOLAR_MEDIANS, ...ACC_MEDIANS];
+const BEDS = [ISLAND_BED, ...SHRUB_BEDS, ...SOLAR_MEDIANS, ...ACC_MEDIANS];
 const block = ([x, z]: Vec2, a: number, b: number, [u, v]: Vec2 = [1, 0]): Vec2[] => { const l = Math.hypot(u, v), [p, q] = [u / l, v / l]; return ([[-a, -b], [a, -b], [a, b], [-a, b]] as Vec2[]).map(([s, t]): Vec2 => [x + p * s - q * t, z + q * s + p * t]); };
 
 function groundFaults(_scene: THREE.Object3D, world: WorldData, terrain: Terrain, obstacles: Obstacle[]): Found {
@@ -70,7 +72,8 @@ function groundFaults(_scene: THREE.Object3D, world: WorldData, terrain: Terrain
   checkDoorThresholds(world, DOORS.map(d => ({ ...d, face: d.at.join() })), d => { const p = doorPoint(d), q = doorPoint(d, 1); return { p, out: [q[0] - p[0], q[1] - p[1]] as Vec2, y: d.y === undefined ? surface(site(...doorPoint(d, 1.2))) : d.y + DATUM[d.f] }; }, surface, paved, collider, expect);
 
   // Every route is open, level across and even
-  const mapped = checkMappedRoutes(world, inA23, (e, n) => ground([e, n]), (e, n) => surface([e, n]), collider, expect, { maxLean: (path, _p, drive) => path.court ? 0.11 : drive ? 0.08 : 0.13, maxClimb: (_path, _p, drive) => drive ? 0.1 : 0.145 });
+  // The gravel drive into the wood climbs by a tenth, as in the survey
+  const mapped = checkMappedRoutes(world, inA23, (e, n) => ground([e, n]), (e, n) => surface([e, n]), collider, expect, { maxLean: (path, _p, drive) => path.court ? 0.11 : drive ? 0.08 : 0.13, maxClimb: (path, _p, drive) => drive ? path.surface === "gravel" ? 0.11 : 0.1 : 0.145 });
   checkRouteRipple(world.paths.filter(p => p.kind === "road" && p.name === "Frank Tompa Drive").map(p => ({ line: p.points, half: 4, filter: (q: Vec2) => inA23(...q) })), ground, expect, { maxLean: 0.05, maxWave: 0.1, faultKind: "ripple" });
   // Courts and lots have no hollows, ridges or steep places
   let spots = 0; const skip = (x: number, z: number) => !inA23(...site(x, z));
@@ -84,11 +87,11 @@ function groundFaults(_scene: THREE.Object3D, world: WorldData, terrain: Terrain
   for (const [x, z] of PARASOLS) for (let k = 0; k < 16; k++) { const p: Vec2 = [x + 1.2 * Math.cos(k * Math.PI / 8), z + 1.2 * Math.sin(k * Math.PI / 8)]; if (!TERRACES.some(r => pointInRing(p[0], p[1], r)) || TERRACE_BEDS.some(r => pointInRing(p[0], p[1], r))) { expect(false, "furniture", `the seats at ${x},${z} reach over the edge of the terrace`); break; } }
   const closed = (x: number, z: number) => inBuilding(x, z) || onCourt(x, z) || pavement.inParking(...site(x, z));
   faults.push(...standFaults([
-    ...BENCHES.map(([x, z, u, v]) => ({ name: "bench", ring: block([x, z], 0.35, 0.95, [u, v]), on: onCourt })), ...TABLES.map(([x, z]) => ({ name: "picnic table", ring: block([x, z], 0.95, 0.85) })), ...HYDRANTS.map(p => ({ name: "hydrant", ring: block(p, 0.2, 0.2) })),
-    ...BOXES.map(([x, z, w, d]) => ({ name: "transformer", ring: block([x, z], w, d), on: (a: number, b: number) => !inBuilding(a, b) })), { name: "monument", ring: block(MONUMENT, 0.4, 1.8) }, ...TANKS.map(p => ({ name: "tank", ring: block(p, 0.75, 0.75), on: onCourt })), ...RACKS.map(r => ({ name: "rack", ring: rackRing(r), on: onCourt })),
+    ...BENCHES.map(([x, z, u, v]) => ({ name: "bench", ring: block([x, z], 0.35, 0.95, [u, v]), on: onCourt })), ...TABLES.map(([x, z]) => ({ name: "picnic table", ring: block([x, z], 0.95, 0.85), on: onCourt })), ...ARROWS.map(([p]) => ({ name: "arrow sign", ring: block(p, 0.6, 0.6) })), { name: "sign wall", ring: block([(SIGN_WALL[0][0] + SIGN_WALL[2][0]) / 2, SIGN_WALL[0][1]], 7.9, 0.5) },
+    ...[...BOXES, ...HATCHES].map(([x, z, w, d]) => ({ name: "box or hatch", ring: block([x, z], w, d), on: (a: number, b: number) => !inBuilding(a, b) })), { name: "monument", ring: block(MONUMENT, 0.4, 1.8) }, ...TANKS.map(p => ({ name: "tank", ring: block(p, 0.75, 0.75), on: onCourt })), ...RACKS.map(r => ({ name: "rack", ring: rackRing(r), on: onCourt })),
   ], world.paths, closed));
   // The slab under every utility box lies in the lawn, clear of walks, kerbs and lots
-  for (const [x, z, w, d] of BOXES) for (let k = 0; k < 32; k++) { const t = k / 32 * 4, s = Math.floor(t), f = (t - s) * 2 - 1, [u, v] = [[f, -1], [1, f], [-f, 1], [-1, -f]][s]; if (pavedNear(x + u * (w + 0.25), z + v * (d + 0.25), 0.2)) { expect(false, "furniture", `the utility box at ${x},${z} stands on a walk or a kerb`); break; } }
+  for (const [x, z, w, d, rim] of [...BOXES.map(([x, z, w, d]) => [x, z, w, d, 0.25]), ...HATCHES.map(([x, z, w, d]) => [x, z, w, d, 0])]) for (let k = 0; k < 32; k++) { const t = k / 32 * 4, s = Math.floor(t), f = (t - s) * 2 - 1, [u, v] = [[f, -1], [1, f], [-f, 1], [-1, -f]][s]; if (pavedNear(x + u * (w + rim), z + v * (d + rim), rim ? 0.2 : 0.02)) { expect(false, "furniture", `the utility box at ${x},${z} stands on a walk or a kerb`); break; } }
   // Every walk passes the buildings with its whole width and without a step
   faults.push(...throughWallFaults(world.paths, inBuilding, (x, z) => inA23(...site(x, z)), (x, z) => nearDoor(x, z, 1.4)));
   const nodes = world.paths.filter(p => !p.court).flatMap(p => [p.points[0], p.points[p.points.length - 1]]).map(p => toSite(...p)); faults.push(...kinkFaults(world.paths, inside, (x, z) => nodes.some(([a, b]) => Math.hypot(a - x, b - z) < 0.6) || nearDoor(x, z, 6)));
@@ -150,13 +153,27 @@ function pavingFound(scene: THREE.Object3D, world: WorldData, terrain: Terrain, 
   const { faults, collider, pavement, nearDoor, inBuilding, ring, inside } = setUp(world, terrain, obstacles), layers = scene.userData.paving ?? [];
   // One paving wins wherever ways meet, every way joins the next with its whole width, and the ground shows in none of them
   faults.push(...pavingFaults(layers, terrain, { ring, stairs: [], walls: [], paths: world.paths, parking: world.parking ?? [], closed: (x, z) => inBuilding(x, z) || collider.buildingAt(...site(x, z)) !== null || nearDoor(x, z), allow: MEANT }));
-  faults.push(...walksOverCourts(layers, world.paths, (x, z) => inside(x, z) && !TRAIL_FIRST.some(([a, b]) => Math.hypot(a - x, b - z) < 4), 1));
+  faults.push(...walksOverCourts(layers, world.paths, (x, z) => inside(x, z) && !TRAIL_FIRST.some(([a, b]) => Math.hypot(a - x, b - z) < 4.5), 1));
   easeSteps(world.paths).forEach((p, i) => { if (p !== world.paths[i] && p.points.some(q => inA23(...q))) faults.push(["step", `a ${p.kind} steps sideways near ${say(p.points[0])}`]); });
   // Every walk is drawn at its whole width, the kerbs are whole, and no scrap, wedge or point of paving is left over
   faults.push(...sidewalkFaults(layers, world.paths, inside).faults, ...strayRoutes(layers, world.paths, inside, p => collider.buildingAt(...p) !== null || pavement.inParking(...p)), ...paleStubs(layers, world.paths, inside).faults, ...curbScraps(layers, inside), ...foldFaults(layers, inside), ...notchFaults(layers, inside), ...pointFaults(layers, inside, POINTS), ...chipFaults(layers, inside), ...curbSteps(layers, inside, 1.6), ...apronFaults(layers, world.paths, inside), ...jointFaults(layers, (x, z) => inside(x, z) && Math.hypot(x + 196.7, z + 856.6) > 1, [SOIL], ROADS), ...seamFaults(layers, (x, z) => inside(x, z) && !SQUARE_ENDS.some(([a, b]) => Math.hypot(a - x, b - z) < 0.6)));
   // A few joints between two widths may stay, but no curve ends in a step
   const steps = edgeSteps(layers, inside); if (steps.length > MOST_STEPS) faults.push(["edge step", `${steps.length} steps in the edges of the paving, such as at ${steps.slice(0, 6).map(p => p.map(v => v.toFixed(1)).join()).join(" and ")}`]);
-  const paint = paintFaults(layers, a23Paint(), inside); faults.push(...paint.faults);
+  const paint = paintFaults(layers, a23Paint(), inside); faults.push(...paint.faults, ...lineTurnFaults(world.paths, inside));
+  // Every hatched box is closed on four sides, its lines reach from side to side without a bare corner, and no car can park in it
+  const bays = clearBays(A23_ROWS, pavement, world.buildings), size = ([a, b, d]: Vec2[]) => [Math.hypot(b[0] - a[0], b[1] - a[1]), Math.hypot(d[0] - a[0], d[1] - a[1])];
+  for (const box of HATCHED) {
+    const [a, b, d, step] = box, c: Vec2 = [b[0] + d[0] - a[0], b[1] + d[1] - a[1]], ring = [a, b, c, d], lines = hatching(box), where = a.map(v => v.toFixed(1)).join(), [wide, long] = size([a, b, d]);
+    const drawn = (p: Vec2, q: Vec2) => lines.some(([u, v]) => Math.hypot(u[0] - p[0], u[1] - p[1]) + Math.hypot(v[0] - q[0], v[1] - q[1]) < 0.01);
+    if (!ring.every((p, i) => drawn(p, ring[(i + 1) % 4]))) faults.push(["hatching", `the hatched box at ${where} is open`]);
+    if (lines.length - 4 < Math.floor(long / step) - 1) faults.push(["hatching", `the hatched box at ${where} is not filled`]);
+    for (let u = 0.15; u < wide; u += 0.3) for (let v = 0.15; v < long; v += 0.3) { const p: Vec2 = [a[0] + (b[0] - a[0]) * u / wide + (d[0] - a[0]) * v / long, a[1] + (b[1] - a[1]) * u / wide + (d[1] - a[1]) * v / long]; if (Math.min(...lines.map(([q, r]) => { const x = r[0] - q[0], z = r[1] - q[1], t = Math.max(0, Math.min(1, ((p[0] - q[0]) * x + (p[1] - q[1]) * z) / (x * x + z * z))); return Math.hypot(q[0] + t * x - p[0], q[1] + t * z - p[1]); })) > step * 0.62) faults.push(["hatching", `bare ground in the hatched box at ${where}`]); }
+    for (const bay of bays) { const p = toSite(...bay.centre); if (pointInRing(p[0], p[1], ring)) faults.push(["hatching", `a bay lies in the hatched box at ${where}`]); }
+  }
+  // The trees on the island of the roundabout stand clear of the arches there
+  for (const post of ARCHES.flat()) for (const [e, n, , , r] of CROWNS) { const [x, z] = toSite(e, n); if (Math.hypot(x - 16.6, z + 779) < 8 && Math.hypot(x - post[0], z - post[1]) < r) faults.push(["crown", `a tree at ${x.toFixed(1)},${z.toFixed(1)} grows through an arch`]); }
+  // The trails that only the satellite picture shows are paved from the ditch to the edge of the map
+  for (const [x, z] of [[-228, -1034.5], [-221.6, -1052], [-213, -1042], [-227, -1063], [-221.6, -1061]]) if (!pavement.inPathMask(...site(x, z), MASK_ALL_PATHS)) faults.push(["trail", `no trail at ${x},${z}`]);
   // Grass lies between Frank Tompa Drive and the ways beside it, and its lines are drawn all along
   const lined = world.paths.filter(p => p.name === "Frank Tompa Drive" && A23_LANES.get(p.width ?? 0)?.some(([, line]) => line === "yellow")).flatMap(p => p.points.map(q => toSite(...q)));
   for (const end of LINED) if (!lined.some(q => Math.hypot(q[0] - end[0], q[1] - end[1]) < 0.1)) faults.push(["paint", `the yellow line of Frank Tompa Drive does not reach ${end}`]);

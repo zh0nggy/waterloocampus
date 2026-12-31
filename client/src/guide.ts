@@ -24,7 +24,7 @@ export class WalkGuide {
     const p = this.player;
     const path = this.paths.route(p.position.x, -p.position.z, e, n);
     if (!path || !p.grounded) return false;
-    if (p.riding) p.toggleBike();
+    if (p.switchingBike || (p.riding && !p.toggleBike())) return false;
     this.route = path;
     this.label = label;
     this.stuck = 0;
@@ -37,7 +37,7 @@ export class WalkGuide {
   }
 
   steer(dt: number, input: Motion): Motion {
-    if (!this.active) return input;
+    if (!this.active || this.player.switchingBike) return input;
     const player = this.player;
     const { x, z } = player.position;
     this.stuck = player.speed < 0.1 ? this.stuck + dt : 0;

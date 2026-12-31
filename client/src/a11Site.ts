@@ -241,7 +241,9 @@ export function withA11Access(world: WorldData): WorldData {
   const added = Object.entries(A11_ADDED).map(([id, { ring, height, name }]): Building => ({ id, name: name ?? null, kind: "other", height, footprint: trimSouth(ring) }));
   // The creek ends at the curb of the court, where it goes underground
   // Only a puddle of it would show again at the edge of the map
-  const waterways = world.waterways?.filter(w => !near(w.points[0], [91.6, -956.5], 2)).map(w => { const [a] = w.points, b = w.points[w.points.length - 1], mouth: Vec2 = [202, -842]; return near(a, mouth, 2) ? { ...w, points: [A11_CREEK[0][0], ...w.points.slice(1)] } : near(b, mouth, 2) ? { ...w, points: [...w.points.slice(0, -1), A11_CREEK[0][0]] } : w; });
+  // At the other end its open bed stops just before the sidewalk. Drawn up to the culvert, a thin tip of water lay on the lawn.
+  const CULVERT: Vec2 = [241.56, -782.88];
+  const waterways = world.waterways?.filter(w => !near(w.points[0], [91.6, -956.5], 2)).map(w => { const [a] = w.points, b = w.points[w.points.length - 1], mouth: Vec2 = [202, -842]; if (!w.tunnel && near(b, CULVERT, 1)) w = { ...w, points: [...w.points.slice(0, -1), [240, -784.75]] }; return near(a, mouth, 2) ? { ...w, points: [A11_CREEK[0][0], ...w.points.slice(1)] } : near(b, mouth, 2) ? { ...w, points: [...w.points.slice(0, -1), A11_CREEK[0][0]] } : w; });
   return { ...world, waterways, buildings: [...world.buildings, ...added], paths: [...joined, ...walks], parking: lots };
 }
 

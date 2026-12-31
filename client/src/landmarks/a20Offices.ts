@@ -1,7 +1,7 @@
 import type * as THREE from "three";
 import type { Vec2 } from "@wc/shared";
 import { site, toSite } from "../a05Site";
-import { ANNEX, ANNEX_TOP, A20_PLANS, BOX, EAST, FLOOR, GLASS_BOX, PLANT, PLANT_TOP, TOP, TOWER_TOP, TOWERS, WEST } from "../a20Plans";
+import { ANNEX, ANNEX_TOP, A20_PLANS, BOX, EAST, FLOOR, GLASS_BOX, PLANT, PLANT_TOP, RAISED, RAISED_TOP, TOP, TOWER_TOP, TOWERS, WEST } from "../a20Plans";
 import { DOORS, doorPoint, PATIO_WEST } from "../a20Site";
 import type { Obstacle } from "../collision";
 import type { Terrain } from "../terrain";
@@ -15,7 +15,7 @@ import type { EastBuckets } from "./eastShared";
 // The three offices at the end of Wes Graham Way (A20), after Street View and the satellite picture: beige precast walls with two
 // long bands of windows over a glazed ground floor, glass corners, a glass stair tower, and a glass box that stands out in the west.
 
-const LAWN = color(0x7fa35a), EARTH = color(0x5f6b56), PRECAST = color(0xc2b6a3), JOINT = color(0xa99d8b), ROOF = color(0xb9b7b0), PLANT_WALL = color(0xa9a79f), COPING = color(0xe4e2dc), MULLION = color(0xe6e6e2), TINT = color(0x3f5160), MIRROR = color(0x7f9fb2), SOFFIT = color(0xd8d5cc), CANOPY = color(0xeceae4);
+const PRECAST = color(0xc2b6a3), JOINT = color(0xa99d8b), ROOF = color(0xb9b7b0), PLANT_WALL = color(0xa9a79f), COPING = color(0xe4e2dc), MULLION = color(0xe6e6e2), TINT = color(0x3f5160), MIRROR = color(0x7f9fb2), SOFFIT = color(0xd8d5cc), CANOPY = color(0xeceae4);
 /** Bands of windows of the upper floors, above the ground floor. */
 const BANDS: [number, number][] = [[4.95, 7], [9, 11.05]];
 const GROUND: [number, number] = [0.45, 3.35];
@@ -60,42 +60,11 @@ function tower(m: North, id: string): void {
   f.glaze(0.25, len - 0.25, y, TOP - 0.35, { panes: 4, bars: [2.6, 4.2, 6.2, 8.2, 10.2], frame: MULLION, glass: MIRROR });
 }
 
-/** The annex and the east offices reach past the end of the map, so a strip of the lawn goes on below and round them. */
-function lawnPastEdge(b: EastBuckets, terrain: Terrain, id: string, room = 3): void {
-  const wall = A20_PLANS[id].ring.map(([x, z]): Vec2 => site(x, z)), n = wall.length, turn = Math.sign(wall.reduce((sum, p, i) => { const q = wall[(i + 1) % n]; return sum + p[0] * q[1] - q[0] * p[1]; }, 0));
-  // Every corner moves out by `room` along both of its walls
-  const ring = wall.map((p, i): Vec2 => {
-    const [a, c] = [wall[(i + n - 1) % n], wall[(i + 1) % n]], out = ([u, v]: Vec2, [s, t]: Vec2): Vec2 => { const l = Math.hypot(s - u, t - v); return [(t - v) / l * turn, (u - s) / l * turn]; }, [x, y] = out(a, p), [u, v] = out(p, c), k = room / Math.max(0.35, 1 + x * u + y * v);
-    return [p[0] + (x + u) * k, p[1] + (y + v) * k];
-  });
-  // Past its last row the ground keeps the height of that row. Those are the lines between its cells, and between the finer ones inside them
-  const lines = (t: Terrain): number[] => Array.from({ length: t.cols }, (_, c) => c).flatMap(c => { const finer = t.refinedCells.get((t.rows - 2) * t.cols + c); return [t.meta.minE + c * t.stepE, ...finer ? lines(finer) : []]; });
-  const all = [...new Set(lines(terrain).map(e => Math.round(e * 1e4) / 1e4))].sort((a, c) => a - c), from = terrain.meta.maxN - 0.02, deep = terrain.meta.minY - 10;
-  const ground = ([e, m]: Vec2): [number, number, number] => [e, terrain.heightAt(e, m) + 0.01, -m];
-  /** The part of an outline on one side of a line across `axis`. */
-  const cut = (shape: Vec2[], axis: 0 | 1, at: number, side: 1 | -1): Vec2[] => shape.flatMap((p, i): Vec2[] => {
-    const q = shape[(i + 1) % shape.length], a = (p[axis] - at) * side, c = (q[axis] - at) * side, t = a / (a - c), mid: Vec2 = [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t];
-    return a >= 0 ? c >= 0 ? [p] : [p, mid] : c >= 0 ? [mid] : [];
-  });
-  // Only the ground outside the walls is laid. It is cut along the cells of the ground, so that it follows them exactly
-  wall.forEach((p, i) => {
-    const j = (i + 1) % n, band = cut(turn > 0 ? [p, ring[i], ring[j], wall[j]] : [wall[j], ring[j], ring[i], p], 1, from, 1); if (band.length < 3) return;
-    const across = (points: Vec2[]) => { const es = points.map(q => q[0]), lo = Math.min(...es), hi = Math.max(...es); return [lo, ...all.filter(e => e > lo + 1e-3 && e < hi - 1e-3), hi]; };
-    for (const [k, e] of across(band).slice(1).entries()) {
-      const piece = cut(cut(band, 0, across(band)[k], 1), 0, e, -1);
-      for (let i = 2; i < piece.length; i++) b.paint.triXYZ(...ground(piece[0]), ...ground(piece[i - 1]), ...ground(piece[i]), LAWN.r, LAWN.g, LAWN.b);
-    }
-    // The map ends in a side of earth, and so does the strip
-    const [u, v] = turn > 0 ? [ring[i], ring[j]] : [ring[j], ring[i]], at = (t: number): Vec2 => [u[0] + (v[0] - u[0]) * t, u[1] + (v[1] - u[1]) * t], stops = [0, 1, (from - u[1]) / (v[1] - u[1]), ...across([u, v]).map(e => (e - u[0]) / (v[0] - u[0]))].filter(t => t >= 0 && t <= 1).sort((a, c) => a - c);
-    for (let k = 1; k < stops.length; k++) { const [q, r] = [at(stops[k - 1]), at(stops[k])]; if (stops[k] - stops[k - 1] > 1e-6 && (q[1] + r[1]) / 2 > from) b.trim.quad([q[0], deep, -q[1]], [r[0], deep, -r[1]], ground(r), ground(q), EARTH); }
-  });
-}
-
 export function buildA20Offices(b: EastBuckets, group: THREE.Group, terrain: Terrain): Obstacle[] {
   const make = (id: string) => new North(b, group, terrain, FLOOR[id]), west = make(WEST), east = make(EAST), annex = make(ANNEX), obstacles: Obstacle[] = [];
   walls(west, WEST, TOP, BANDS); walls(east, EAST, TOP, BANDS); walls(annex, ANNEX, ANNEX_TOP, [BANDS[0]]);
   for (const [m, id] of [[west, WEST], [east, EAST]] as const) { tower(m, id); m.solid(b.panel, PLANT[id], TOP - 0.05, PLANT_TOP, PLANT_WALL, { roof: ROOF, coping: COPING, rise: 0.12 }); }
-  for (const id of [EAST, ANNEX]) lawnPastEdge(b, terrain, id);
+  annex.solid(b.panel, RAISED, ANNEX_TOP - 0.05, RAISED_TOP, COPING, { roof: CANOPY });
   // Machines in a row beside the plant room
   west.units(TOP, Array.from({ length: 9 }, (_, i): [number, number, number, number, number] => { const t = (i + 0.6) / 9.2; return [...toSite(-1013.6 + 13.4 * t + 2.2, 886.7 - 27.3 * t + 1.1), 1.7, 2.1, 1.3]; }));
   // The glass box over the ground floor

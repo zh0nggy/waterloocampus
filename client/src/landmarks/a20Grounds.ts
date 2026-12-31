@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import type { Vec2, WorldData } from "@wc/shared";
 import { toSite } from "../a05Site";
+import { SHORES } from "../a20Shore";
 import { onCourt } from "../a20Site";
 import type { Obstacle } from "../collision";
 import type { PavementIndex } from "../pavement";
@@ -10,11 +11,11 @@ import { makeGroundsCtx } from "./aCoreShared";
 import { addDrapedStripe, addFlatCap, addLamppost, addRingWalls, type EastBuckets } from "./eastShared";
 import { chance } from "./meadowKit";
 import { DetailFrame } from "./ringRoadDetails";
-import { bench, bikeRack } from "./ringRoadFurniture";
+import { bench, bikeRack, picnicTable } from "./ringRoadFurniture";
 
 // Seats, signs, outlets, stone and the pole line round Columbia Lake and at the end of Wes Graham Way (A20), in local metres.
 
-const CONCRETE = color(0xc9c5ba), GRAVEL = color(0xb6aea0), TIMBER = color(0x6d5641), METAL = color(0x7d8386), WIRE = color(0x26292c), PALE = color(0xe6e4dc), STONE = [0xa9a294, 0x97917f, 0xb7b0a2].map(color), IRON = color(0x33383d), RUST = color(0x8a4b35), POST = color(0x7c6a50);
+const CONCRETE = color(0xc9c5ba), GRAVEL = color(0xb6aea0), TIMBER = color(0x6d5641), METAL = color(0x7d8386), WIRE = color(0x26292c), PALE = color(0xe6e4dc), STONE = [0xa9a294, 0x97917f, 0xb7b0a2].map(color), IRON = color(0x33383d), RUST = color(0x8a4b35), POST = color(0x7c6a50), BARK = color(0x57483a), BARE = color(0x8d7d63), ASHES = color(0x34312e);
 
 /** Slabs in the lawn, some with a bench: middle, half length and width, the way the long side runs, and the way the bench looks. */
 export const PADS: { at: Vec2; half: Vec2; way: Vec2; bench?: Vec2 }[] = [
@@ -22,9 +23,22 @@ export const PADS: { at: Vec2; half: Vec2; way: Vec2; bench?: Vec2 }[] = [
   { at: [-940, 605.7], half: [1.5, 0.9], way: [0.85, -0.53], bench: [0.53, 0.85] }, { at: [-931.4, 585.4], half: [1.5, 0.9], way: [0.95, -0.3], bench: [0.3, 0.95] }, { at: [-849.4, 371.3], half: [2.5, 1.4], way: [0.28, 0.96], bench: [-0.96, 0.28] },
   { at: [-1080.8, 754.6], half: [1.5, 0.9], way: [0.8, 0.6], bench: [0.45, -0.89] }, { at: [-1077.6, 616.9], half: [1.1, 0.7], way: [1, 0.15], bench: [0.15, -1] }, { at: [-1049.2, 652.9], half: [1.7, 1], way: [0.45, -0.89], bench: [0.89, 0.45] },
   { at: [-1077.6, 669.6], half: [1.9, 0.9], way: [0.35, -0.94], bench: [0.94, 0.35] },
+  { at: [-897.4, 548.9], half: [1.05, 0.7], way: [0.1, 1], bench: [-1, 0.1] }, { at: [-905.2, 607], half: [1.1, 0.65], way: [0.95, -0.3] },
 ];
 /** Benches without a slab of their own: place and the way they look. */
-export const BENCHES: [e: number, n: number, de: number, dn: number][] = [[-951.6, 889.8, -0.9, -0.44]];
+export const BENCHES: [e: number, n: number, de: number, dn: number][] = [[-951.6, 889.8, -0.9, -0.44], [-981.9, 598.1, 0.7, -0.7], [-927.1, 660.8, 0.17, -0.98]];
+/** The two fire pits that the university lets for campfires, "Columbia Lake 1" and "Columbia Lake 2". */
+export const PITS: Vec2[] = [[-816.9, 367.6], [-857.6, 514.3]];
+/** Picnic tables on the lawns round the pits: place and the way the long side runs. */
+export const PICNIC: { at: Vec2; way: Vec2 }[] = [{ at: [-819, 387.6], way: [1, -0.3] }, { at: [-813.4, 379.6], way: [0.6, 0.8] }, { at: [-862, 517.4], way: [0.9, 0.45] }];
+/** Tree stumps to sit on beside the pits. */
+export const STUMPS: Vec2[] = [[-818.2, 370.3], [-815.5, 365.6], [-857.6, 518.9], [-853.6, 519.9], [-853.8, 517.8], [-858.6, 517.4]];
+/** Felled trunks: middle, half the length and the way they lie. The last one reaches from the bank into the lake. */
+export const LOGS: { at: Vec2; half: number; way: Vec2; wet?: true }[] = [{ at: [-819.4, 368.2], half: 1.2, way: [0.58, -0.81] }, { at: [-853.2, 369.7], half: 0.85, way: [1, -0.25] }, { at: [-859.6, 372.4], half: 2.7, way: [1, 0.03], wet: true }];
+/** A post with a square lid on the bank of the lake. */
+export const POST_AT: Vec2 = [-846.2, 381.3];
+/** A row of stones across the west end of the big pond, just above the water. */
+export const ROW: Vec2[] = [[-945.2, 754], [-946.7, 766.7], [-949.5, 783.3], [-950.4, 787.6]];
 /** Round tables on the terrace of the east offices. */
 export const TABLES: Vec2[] = [[-963.6, 880.2], [-955.4, 887.2], [-955.2, 883], [-966.5, 883.2]];
 /** Lamps: place and the way the arm points. */
@@ -32,9 +46,11 @@ export const LAMPS: [e: number, n: number, de: number, dn: number][] = [[-924.35
 /** Signs on two posts, without lettering: middle, the way they face, width, height of the board and its colour. */
 export const SIGNS: { at: Vec2; face: Vec2; width: number; high: number; low: number; col: number }[] = [{ at: [-941.6, 635], face: [0.86, -0.5], width: 1.7, high: 1.75, low: 0.75, col: 0x6b5a44 }, { at: [-907.6, 895.2], face: [0.45, -0.89], width: 1.3, high: 1.5, low: 0.25, col: 0x2b2e31 }];
 /** Round lids and outlets of the ponds: place, radius and height. */
-export const OUTLETS: [e: number, n: number, r: number, h: number][] = [[-902.6, 691.7, 0.95, 0.1], [-941.7, 671, 0.8, 0.9], [-1051.9, 664, 1, 0.6]];
+export const OUTLETS: [e: number, n: number, r: number, h: number][] = [[-902.6, 691.7, 0.95, 0.1], [-941.7, 671, 0.8, 0.9], [-1052, 668.4, 0.9, 0.6]];
 /** Loose stone in the drains between the ponds and along their banks: from, to and half the width. */
-export const RIPRAP: [Vec2, Vec2, number][] = [[[-992.8, 725.4], [-1000.4, 710.4], 1], [[-951.6, 702.2], [-964.4, 684], 1], [[-1065.6, 625], [-1074.5, 604.6], 1.2], [[-989.6, 757.7], [-985.4, 758.3], 1.6], [[-1052, 747], [-1053.5, 739], 2.2], [[-1006, 760], [-990, 763], 1.4]];
+export const RIPRAP: [Vec2, Vec2, number][] = [[[-992.8, 725.4], [-1000.4, 710.4], 1], [[-951.6, 702.2], [-964.4, 684], 1], [[-1065.6, 625], [-1074.5, 604.6], 1.2], [[-989.6, 757.7], [-985.4, 758.3], 1.6], [[-1052, 747], [-1053.5, 739], 2.2], [[-1006, 760], [-990, 763], 1.4],
+  // Stone between the shrubs on the bank along Columbia Street
+  [[-1055, 101], [-1052.2, 105.4], 1.4], [[-1065.6, 98.6], [-1062, 101.6], 1.8], [[-1088, 87.6], [-1082.6, 90.6], 1.5]];
 /** The gravel spillway between the wetland and the trail. */
 export const SPILLWAY: [Vec2, Vec2, number] = [[-984.4, 701.8], [-971.4, 688.4], 1.5];
 /** Wooden poles with the wires and lamps of Columbia Street, right behind the sidewalk on the side of the lake: metres east. */
@@ -76,6 +92,21 @@ export function buildA20Grounds(b: EastBuckets, world: WorldData, pavement: Pave
     block(turned(at, [width / 2, 0.04], s), y + low, y + high, color(col)); addFlatCap(b.trim, turned(at, [width / 2, 0.04], s), y + low, color(col), [], false); obstacles.push({ footprint: turned(at, [width / 2 + 0.05, 0.1], s), maxY: y + high });
   }
   for (const [e, n, r, h] of OUTLETS) { const y = lawn(e, n); addPrism(b.trim, e, n, y - 1.2, y + h, r, r, 18, CONCRETE); if (h > 0.3) { addPrism(b.trim, e, n, y + h, y + h + 0.05, r * 0.72, r * 0.72, 14, IRON); obstacles.push({ footprint: turned([e, n], [r * 0.85, r * 0.85], [1, 0]), maxY: y + h }); } }
+
+  // Fire pits: a ring of stones round the ashes, on ground worn bare by the people who sit there
+  const disc = (e: number, n: number, r: number, up: number, col: THREE.Color) => { const at = (k: number, w: number): [number, number, number] => { const t = k / 18 * Math.PI * 2, p = e + w * Math.cos(t), q = n + w * Math.sin(t); return [p, lawn(p, q) + up, -q]; };
+    for (let k = 0; k < 18; k++) for (const [w0, w1] of [[0, r / 2], [r / 2, r]]) { if (w0) b.paint.triXYZ(...at(k, w0), ...at(k + 1, w1), ...at(k + 1, w0), col.r, col.g, col.b); b.paint.triXYZ(...at(k, w0), ...at(k, w1), ...at(k + 1, w1), col.r, col.g, col.b); } };
+  for (const [e, n] of PITS) {
+    disc(e, n, 2.1, 0.03, BARE); disc(e, n, 0.8, 0.05, ASHES);
+    for (let k = 0; k < 11; k++) { const t = k / 11 * Math.PI * 2, j = chance(e, n, k), p = e + 0.92 * Math.cos(t), q = n + 0.92 * Math.sin(t), y = lawn(p, q); addPrism(b.trim, p, q, y - 0.15, y + 0.2 + j * 0.1, 0.24, 0.17, 6, STONE[Math.floor(j * 3)]); }
+    obstacles.push({ footprint: turned([e, n], [0.95, 0.95], [1, 0]), maxY: lawn(e, n) + 0.3 });
+  }
+  for (const { at, way: [u, v] } of PICNIC) { picnicTable(new DetailFrame(b.trim, ...at, lawn(...at), Math.atan2(v, u))); obstacles.push({ footprint: turned(at, [0.95, 0.85], [u, v]), maxY: lawn(...at) + 0.8 }); }
+  for (const [e, n] of STUMPS) { const y = lawn(e, n); addPrism(b.trim, e, n, y - 0.2, y + 0.42, 0.24, 0.21, 9, BARK, false); addPrism(b.trim, e, n, y + 0.42, y + 0.43, 0.21, 0.21, 9, TIMBER); obstacles.push({ footprint: turned([e, n], [0.2, 0.2], [1, 0]), maxY: y + 0.43 }); }
+  for (const { at, half, way, wet } of LOGS) { const y = wet ? SHORES.r224955.level - 0.1 : lawn(...at); block(turned(at, [half, 0.17], way), y - 0.3, y + 0.3, BARK, !wet); }
+  { const y = lawn(...POST_AT); addPrism(b.trim, ...POST_AT, y - 0.3, y + 1.2, 0.06, 0.06, 6, TIMBER); block(turned(POST_AT, [0.3, 0.3], [1, -0.2]), y + 1.2, y + 1.26, PALE); addFlatCap(b.trim, turned(POST_AT, [0.3, 0.3], [1, -0.2]), y + 1.2, PALE, [], false); obstacles.push({ footprint: turned(POST_AT, [0.3, 0.3], [1, 0]), maxY: y + 1.3 }); }
+  const { level } = SHORES.w176107742;
+  ROW.slice(1).forEach((q, i) => { const p = ROW[i], len = Math.hypot(q[0] - p[0], q[1] - p[1]); for (let s = 0; s < len; s += 0.95) { const j = chance(s, p[0], 5), k = chance(s, p[1], 6), e = p[0] + (q[0] - p[0]) * s / len + (j - 0.5) * 0.9, n = p[1] + (q[1] - p[1]) * s / len; addPrism(b.trim, e, n, level - 0.9, level + 0.1 + k * 0.22, 0.42 + j * 0.2, 0.24 + j * 0.12, 6, STONE[Math.floor(k * 3)]); } });
 
   // Loose stone, larger in the middle, half sunk into the ground
   for (const [p, q, half] of RIPRAP) {

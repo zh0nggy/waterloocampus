@@ -2,14 +2,15 @@ import type { Vec2 } from "@wc/shared";
 import { site, toSite } from "../a05Site";
 import { plantsA20 } from "../a20Site";
 import { A21_WALLS, at, box, HOUSE, ringAt } from "../a21Plans";
-import { a21Fields, DOORS, doorPoint, ISLAND, ISLAND_RING, onCourt, onLot, RACKS } from "../a21Site";
+import { a21Fields, DOORS, doorPoint, ISLAND, ISLAND_RING, onCourt, onLot, RACKS, STRIP } from "../a21Site";
 import { MASK_ALL_PATHS, pointInRing as inside, type PavementIndex } from "../pavement";
 import type { Terrain } from "../terrain";
 import { addLeafyShrub } from "./a05Buildings";
 import { color } from "./a05Shell";
-import { CIRCLE, GARDEN } from "./a21Brubacher";
-import { BENCHES, CONTAINERS, LAMPS } from "./a21Grounds";
+import { GARDEN } from "./a21Brubacher";
+import { BENCHES, LAMPS } from "./a21Grounds";
 import { FENCES, STANDING } from "./a21Stadium";
+import { POLES, SILO, UNITS } from "./a21Yard";
 import type { EastBuckets, SurveyedTree, TreeKind } from "./eastShared";
 import { chance, drawMeadowPlant, MEADOW_FROM, MEADOW_STEP, waves } from "./meadowKit";
 
@@ -23,7 +24,7 @@ const LEAVES = [0x4c6b34, 0x5b7a37, 0x6d8140, 0x425f35, 0x74893f].map(color), WA
 type Spot = [x: number, z: number, kind: "b" | "p" | "s", h: number];
 export const TREES: Spot[] = [
   // Round Brubacher House
-  [-381.9, -775.4, "b", 6.5], [-386.8, -774, "b", 8], [-392.6, -771.4, "b", 12], [-398.3, -769.3, "b", 9], [-391.4, -741.6 - 3.6, "b", 12.5], [-366, -748.4, "b", 5], [-358.6, -743.6, "b", 9.5], [-350.6, -744.4, "b", 9], [-346.6, -757.6, "b", 6.5], [-354.6, -767.6, "b", 8.5], [-362, -757.6, "b", 8.5], [-363.4, -772.6, "s", 9],
+  [-381.9, -775.4, "b", 6.5], [-386.8, -774, "b", 8], [-392.6, -771.4, "b", 12], [-398.3, -769.3, "b", 9], [-391.4, -741.6 - 3.6, "b", 12.5], [-366, -748.4, "b", 5], [-358.6, -743.6, "b", 9.5], [-350.6, -744.4, "b", 9.5], [-346.6, -757.6, "b", 6.5], [-354.6, -767.6, "b", 8.5], [-362, -757.6, "b", 8.5], [-363.4, -772.6, "s", 9],
   // South of its car park
   [-426.4, -741.6, "b", 12], [-414.4, -744.4, "b", 8.5],
   // Row along the east side of the gravel drive
@@ -39,12 +40,12 @@ export const TREES: Spot[] = [
   // Pines south of the third gym
   [-69.4, -555, "s", 6.5], [-65, -548.6, "s", 6], [-57.8, -549.2, "s", 7.5], [-70.6, -546.4, "s", 3.6],
   // Forecourt and the lawns north of it
-  [-43.6, -599.6, "b", 5.5], [-73.2, -633.6, "b", 8.5], [-11.6, -624.6, "b", 9], [-166.4, -672.4, "s", 12], [-157.8, -680.2, "s", 12], [-162.4, -680.8, "s", 13],
+  [-45, -600.8, "b", 5.5], [-73.2, -633.6, "b", 8.5], [-11.6, -624.6, "b", 9], [-166.4, -672.4, "s", 12], [-157.8, -680.2, "s", 12], [-162.4, -680.8, "s", 13],
   // West lawns up to the lake trail: pines beside the small field, willows and spruces north of the rugby field
   ...[[-494.4, -742, 9], [-493, -735, 8], [-492.4, -727, 9.5], [-491.6, -716, 9], [-491, -706, 10], [-491.6, -696, 9.5], [-492, -688, 10], [-493, -679, 9], [-494, -668.6, 9.5], [-494.6, -658.6, 10]].map(([x, z, h]): Spot => [x, z, "p", h]),
   [-507.4, -650.6, "b", 10], [-513.4, -653.4, "b", 9], [-489.6, -624.6, "b", 6.5], [-480.4, -617, "b", 6], [-478.4, -603.2, "s", 6.5], [-463.6, -571, "s", 11], [-457.8, -570, "s", 9], [-448.6, -573, "s", 10.5],
   [-558, -600, "b", 10], [-568, -580, "b", 7], [-558.4, -578, "b", 7], [-552, -587, "b", 6], [-550, -570.8, "s", 11], [-544.8, -571.4, "s", 12], [-534.8, -570.4, "s", 12], [-539.4, -581, "b", 11], [-531.4, -584.6, "b", 11.5], [-519, -590.4, "b", 9], [-512.4, -574, "s", 11.5], [-506.4, -571.4, "s", 12.5], [-499, -571.6, "s", 11.5], [-504.6, -581.6, "b", 12], [-497, -588, "b", 12.5],
-  [-594, -560.4, "b", 7.5], [-609.6, -497.4, "b", 10.5], [-473.4, -749.4, "b", 8], [-456.8, -766.4, "b", 9], [-463, -770.4, "b", 8.5], [-489, -761.4, "b", 4],
+  [-594, -560.4, "b", 7.5], [-609.6, -497.4, "b", 10.5], [-473.4, -749.4, "b", 8], [-456.8, -766.4, "b", 9], [-461.4, -755.6, "b", 9],
   // North of the lane to the lake
   [-446.4, -789, "b", 13], [-437.6, -800, "b", 13], [-427.4, -790.4, "b", 9], [-447.6, -799.4, "b", 11], [-411, -793.4, "b", 3.6], [-397.6, -787.6, "b", 9.5], [-386, -789.6, "b", 12.5], [-369.8, -787.2, "s", 12],
   // The wood north of the arena, below the part that belongs to Frank Tompa Drive
@@ -57,6 +58,8 @@ export const WILD: Record<string, { ring: Vec2[]; /** Share of shrubs among the 
   rough: { ring: [[-368.6, -549.4], [-358, -551.6], [-353.6, -546], [-351, -520], [-350.6, -492.4], [-360, -490.6], [-371.6, -490], [-367.4, -505], [-367.6, -530]], shrubs: 0.14, tall: 1 },
   verge: { ring: [[-457, -488.4], [-374, -488], [-358, -487], [-356.6, -481.4], [-457, -481.6]], shrubs: 0.06, tall: 0.9 },
   wood: { ring: [[-122, -692.6], [-88.6, -692.6], [-87.6, -668.4], [-99, -665], [-117.6, -666.4], [-121.4, -676], [-123.6, -688]], shrubs: 0.45, tall: 1.4 },
+  // Weeds between the log rails in the large gravel lot
+  strip: { ring: box(STRIP), shrubs: 0.1, tall: 0.7 },
 };
 /** Flower bed along the front of Brubacher House. */
 export const FRONT_BED: Vec2[] = ringAt("brh", box([HOUSE[0] + 0.4, HOUSE[1] - 1.1, HOUSE[2] - 0.2, HOUSE[1]]));
@@ -69,7 +72,7 @@ export function buildA21Planting(b: EastBuckets, pavement: PavementIndex, terrai
   MEADOW_PLANTS.length = 0;
   const stems = trunks.map(p => toSite(...p)), fields = a21Fields().map(r => r.map(p => toSite(...p))), wall = (x: number, z: number, room: number) => A21_WALLS.every(r => !inside(x, z, r) && edge(x, z, r) >= room);
   const paved = (x: number, z: number, room: number) => pavement.inPathMask(...site(x, z), MASK_ALL_PATHS, room) || onCourt(x, z) || onLot(x, z) || Array.from({ length: 8 }, (_, k): Vec2 => [x + room * Math.cos(k * Math.PI / 4), z + room * Math.sin(k * Math.PI / 4)]).some(q => onCourt(...q) || onLot(...q) || pavement.inParking(...site(...q)));
-  const doors = DOORS.map(d => ({ p: doorPoint(d), q: doorPoint(d, 3.4), half: d.width / 2 + 0.6 })), spots: [number, number, number][] = [...LAMPS.map(([x, z]): [number, number, number] => [x, z, 0.5]), ...BENCHES.map(([x, z]): [number, number, number] => [x, z, 1.4]), ...RACKS.map(([[x, z]]): [number, number, number] => [x, z, 3]), ...CONTAINERS.map(([x, z]): [number, number, number] => [x, z, 6.4]), ...GARDEN.map(([x, z]): [number, number, number] => [x, z, 2.2]), [...CIRCLE, 2.3], ...STANDING];
+  const doors = DOORS.map(d => ({ p: doorPoint(d), q: doorPoint(d, 3.4), half: d.width / 2 + 0.6 })), spots: [number, number, number][] = [...LAMPS.map(([x, z]): [number, number, number] => [x, z, 0.5]), ...BENCHES.map(([x, z]): [number, number, number] => [x, z, 1.4]), ...RACKS.map(([[x, z]]): [number, number, number] => [x, z, 3]), ...UNITS.map(({ x, z, w, d }): [number, number, number] => [x, z, Math.hypot(w, d) + 0.3]), ...GARDEN.map(([x, z]): [number, number, number] => [x, z, 2.2]), [...SILO.at, SILO.r + 0.3], ...POLES.map(([x, z]): [number, number, number] => [x, z, 0.5]), ...STANDING];
   const kept = (x: number, z: number, r: number) => spots.some(([u, v, w]) => Math.hypot(u - x, v - z) < w + r) || doors.some(({ p, q, half }) => away(x, z, p, q) < half + r) || FENCES.some(f => f.line.slice(1).some((q, i) => away(x, z, f.line[i], q) < r + 0.15)) || fields.some(f => inside(x, z, f) || edge(x, z, f) < r);
   const grid = new Map<string, [number, number, number][]>(), key = (x: number, z: number) => `${Math.floor(x / 3)},${Math.floor(z / 3)}`;
   const fits = (x: number, z: number, r: number, tight: number) => {

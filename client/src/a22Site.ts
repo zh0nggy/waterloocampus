@@ -60,6 +60,8 @@ const TAPERS: Record<string, Vec2[]> = {
 };
 const round = (x: number, z: number, r: number, from: number, to: number): Vec2[] => Array.from({ length: 13 }, (_, i): Vec2 => { const t = (from + (to - from) * i / 12) * Math.PI / 180; return [x + r * 0.98 * Math.cos(t), z + r * Math.sin(t)]; });
 const curve = (a: Vec2, corner: Vec2, b: Vec2, steps = 10): Vec2[] => Array.from({ length: steps + 1 }, (_, i): Vec2 => { const t = i / steps, w = 1 - t; return [w * w * a[0] + 2 * w * t * corner[0] + t * t * b[0], w * w * a[1] + 2 * w * t * corner[1] + t * t * b[1]]; });
+/** The trail from the pond and its line curve into the trail beside the railway. */
+export const TRAIL_BEND: Vec2[] = curve([327.6, -777.3], [339.26, -777.3], [337.78, -765.7], 14);
 /** Columbia Street: middle lines of its carriageways up to the railway, and the paving that joins them. */
 const WESTBOUND = { road: [[312, -458], [298.63, -458.4], [290, -458.7], [230, -460.5], [210, -461.15], [170, -461.6], [130, -461.85], [106, -462.3]] as Vec2[], narrowing: [[106, -462.3], [78, -462.05]] as Vec2[], turning: [[78, -462.05], [38.23, -462.1], [29.6, -462.2]] as Vec2[] };
 const EASTBOUND: Vec2[] = [[28.86, -448.57], [38.31, -448.72], [130, -448.5], [219.67, -448.35], [240, -448.2], [298.35, -446.75], [312, -446.4]];
@@ -90,6 +92,8 @@ const bed = (a: number, b: number, c: number, d: number, r = 1.6): Vec2[] => eas
 /** Planted islands in the car park of innoTECH, and the strip between it and the bays east of the building. */
 export const INNO_ISLANDS: Vec2[][] = [bed(78.8, -904.2, 85.8, -893.4), bed(78.2, -886.8, 85.8, -876), bed(78.6, -870, 85.8, -859.2), bed(131, -903.8, 138.2, -893), bed(130.9, -886.6, 138.2, -876), bed(131, -869.8, 138.2, -859)];
 export const INNO_STRIP: Vec2[] = eased([[125.2, -845.5, 0], [159.2, -845.5, 0], [159.2, -850.4, 1.6], [162, -850.4, 2], [164.3, -846.5, 2.5], [164.3, -838.5, 2.5], [161.8, -835.2, 1.8], [159, -835.2, 1.2], [159, -840.7, 0.6], [125.2, -840.7, 0]], 1);
+/** Curbed beds that reach into the lot north of innoTECH: between the bays and beside the door, from east to west. */
+export const INNO_FRONT: [west: number, east: number][] = [[122.8, 124.3], [114.5, 116.4], [87.3, 91.2], [78.2, 82.2]];
 const INNO_NIB: Vec2[] = eased([[159, -828.6, 1.6], [161.4, -828.6, 2], [164.3, -825.2, 2], [164.3, -818, 1.4], [159, -818, 1.4]], 1);
 /** The strip opens to the lawn beside the building, so the edge of the lot runs round it. */
 const withStrip = (ring: Vec2[]): Vec2[] => { const i = ring.findIndex(p => near(p, [125.2, -845.5], 0.05)); return [...ring.slice(0, i), ...[...INNO_STRIP].reverse(), ...ring.slice(i + 1)]; };
@@ -97,7 +101,7 @@ const FLARE_X = 163.8;
 export const A22_LOTS: Record<string, Lot> = {
   // Lot X. Both halves meet in the lane between them.
   w133946121: { ring: eased([
-    [48.8, -727.6, 7], [115, -727.6, 7], [123.8, -696.2, 3], [127.3, -687.2, 6.5], [142.6, -687.2, 8], [142.6, -707.5, 0], [150.8, -707.5, 0], [150.8, -687.2, 10], [FLARE_X, -687.2, 0],
+    [48.8, -727.6, 5], [115, -727.6, 4.5], [123.8, -696.2, 3], [127.3, -687.2, 6.5], [142.6, -687.2, 8], [142.6, -707.5, 0], [150.8, -707.5, 0], [150.8, -687.2, 10], [FLARE_X, -687.2, 0],
     [FLARE_X, -676.4, 0], [131.4, -676.4, 7], [131.4, -667, 3], [136.6, -653, 3], [136.6, -641.4, 8], [92.6, -641.4, 5], [91.2, -634.5, 0], [83.3, -634.5, 0], [82.2, -641.4, 5], [48.8, -641.4, 8],
   ], 3) },
   w133946119: { ring: eased([
@@ -105,10 +109,11 @@ export const A22_LOTS: Record<string, Lot> = {
     [180, -659.8, 7], [178.6, -668, 2], [176, -676.4, 5], [FLARE_X, -676.4, 0],
   ], 3) },
   w133946120: { ring: eased([[214.4, -591, 1], [300.3, -589.4, 1.5], [294.9, -539.6, 0.6], [289.7, -539.5, 0.6], [289.6, -533.6, 0.6], [227.3, -533.4, 0.8], [226.6, -540.6, 3], [212, -540.6, 0], [212, -549.4, 0], [222.6, -549.4, 4]], 1) },
-  w133946118: { ring: eased([[231.4, -521.8, 0.8], [284, -521.5, 0.6], [284.1, -515.6, 0.6], [291.4, -515.4, 1], [288.3, -489.6, 0.8], [281.4, -489.6, 0.6], [281, -484, 0.6], [241.2, -484, 0.6], [241, -490.6, 1], [237.4, -499.6, 5], [220, -499.6, 0], [220, -507.9, 0], [231.4, -507.9, 4]], 1) },
+  w133946118: { ring: eased([[231.4, -521.8, 0.8], [284, -521.5, 0.6], [284.1, -515.6, 0.6], [291.4, -515.4, 1], [288.3, -489.6, 0.8], [281.4, -489.6, 0.6], [281, -484, 0.6], [241.2, -484, 0.6], [239.4, -485.9, 1.5], [236.6, -491, 3], [235.6, -499.6, 5], [220, -499.6, 0], [220, -507.9, 0], [231.4, -507.9, 4]], 1) },
   // innoTECH, up to the north edge of the map and down to the turning circle at the end of the lane
   w270412007: { ring: onMap(withStrip(eased([
     [44, -916, 0.8], [173.4, -915.7, 0.6], [173.4, -909.7, 0.6], [178.2, -909.7, 0.6], [177.7, -811, 1], [172.6, -811, 1], [172.4, -798, 0], [164.3, -798, 0], [164.4, -811, 1], [161.6, -811, 1], [161.6, -805.7, 0.6], [128.7, -805.7, 0], [128.7, -828.6, 0], [125.2, -828.6, 0], [125.2, -845.5, 0],
+    ...[INNO_FRONT[0], INNO_FRONT[1], [INNO_FRONT[3][0], INNO_FRONT[2][1]]].flatMap(([x0, x1]): [number, number, number][] => { const r = Math.min(0.8, (x1 - x0) / 2 - 0.05); return [...curve([x1 - r, -845.5], [x1, -845.5], [x1, -845.5 - r], 5).map(([x, z]): [number, number, number] => [x, z, 0]), [x1, -851.3, 0.85], [x0, -851.3, 0.85], ...curve([x0, -845.5 - r], [x0, -845.5], [x0 + r, -845.5], 5).map(([x, z]): [number, number, number] => [x, z, 0])]; }),
     [45, -845.5, 0], [45, -851.3, 0.6], [38, -851.4, 0], [38, -859.6, 0], [44, -859.6, 4],
   ], 1))), holes: [...INNO_ISLANDS, INNO_NIB] },
   // Bright Starts
@@ -129,29 +134,35 @@ export const onLot = (x: number, z: number): boolean => lotTests.some(l => l.on(
 const row = (first: Vec2, last: Vec2, bays: number, depth: Vec2, extra: Partial<BayRow> = {}): BayRow => ({ first, last, bays, depth, ...extra });
 /** Rows on both sides of a line from west to east. */
 const level = (z: number, a: number, b: number, bays: number, extra: Partial<BayRow> = {}, below = extra): BayRow[] => [row([a, z], [b, z], bays, [0, -5.3], extra), row([a, z], [b, z], bays, [0, 5.3], below)];
-/** Bays of innoTECH for visitors, with two for wheelchairs beside the walk to the door. */
-const VISIT = 2.72;
+/** Rows measured on the painted lines of the satellite picture. On both sides of a line the rows can start and end one bay apart. */
 export const A22_ROWS: BayRow[] = [
-  row([52.6, -727.5], [108.15, -727.5], 21, [0, 5.3]), ...level(-708.9, 57.6, 109.6, 20, {}, { hatched: [12, 13] }), ...level(-690.6, 57.6, 117.4, 23), ...level(-672.4, 57.6, 120, 24), ...level(-653.9, 57.6, 125.2, 26),
-  row([168.6, -763.9], [268.4, -763.8], 38, [0, 5.3]), ...level(-744.1, 168.5, 271.7, 39), ...level(-726, 173.3, 274.6, 39, { hatched: [20] }), ...level(-708.1, 178.2, 277.2, 38), ...level(-689.6, 183.6, 279.6, 37), ...level(-671.8, 188.4, 282, 36),
-  row([231.2, -589.9], [288.4, -589.3], 22, [0, 5.2]), ...level(-572, 231.2, 288.4, 22), ...level(-553.8, 231.2, 288.4, 22), row([231.2, -533.9], [288.4, -533.9], 22, [0, -5.2]),
-  row([235.4, -521.4], [282.2, -521.4], 18, [0, 5.2]), ...level(-503.7, 242.8, 276.6, 13), row([242.6, -484.4], [279, -484.4], 14, [0, -5.2]),
-  // Bright Starts, with room for wheelchairs before the entrance
-  row([220.6, -614], [286.6, -614], 25, [0, 5.2], { reserved: [1, 3], hatched: [2] }), row([214.5, -597.7], [285.9, -597.7], 27, [0, -5.2]),
+  // Lot X, west half
+  row([54.55, -727.5], [109.05, -727.5], 21, [0, 5.3]), ...level(-708.9, 57.05, 109.05, 20, {}, { hatched: [12, 13] }), ...level(-690.6, 57.05, 116.85, 23), ...level(-672.4, 57.05, 119.45, 24), ...level(-653.9, 57.05, 124.65, 26),
+  // Its east half, where each row leans with the lanes at its ends
+  row([168.35, -763.9], [268.6, -763.8], 39, [0, 5.3]),
+  row([165.25, -744.1], [271.85, -744.1], 41, [0, -5.3]), row([167.8, -744.1], [274.4, -744.1], 41, [0, 5.3]), row([170.35, -726], [274.35, -726], 40, [0, -5.3], { hatched: [21] }), row([172.9, -726], [276.9, -726], 40, [0, 5.3], { hatched: [20] }),
+  row([175.5, -708.1], [276.9, -708.1], 39, [0, -5.3]), row([178.05, -708.1], [279.45, -708.1], 39, [0, 5.3]), row([180.65, -689.6], [279.45, -689.6], 38, [0, -5.3]), row([183.2, -689.6], [282, -689.6], 38, [0, 5.3]),
+  row([185.75, -671.8], [281.95, -671.8], 37, [0, -5.3], { reserved: [0] }), row([188.3, -671.8], [281.9, -671.8], 36, [0, 5.3]),
+  // South of Bright Starts and on Columbia Street
+  row([231.2, -589.9], [288.4, -589.3], 22, [0, 5.2]), row([226.55, -572], [287.04, -572], 23, [0, -5.3]), row([229.18, -572], [287.04, -572], 22, [0, 5.3]), row([226.7, -553.8], [286.96, -553.8], 23, [0, -5.3]), row([229.32, -553.8], [286.96, -553.8], 22, [0, 5.3]), row([231.2, -533.9], [288.4, -533.9], 22, [0, -5.2]),
+  row([233.1, -521.4], [283.45, -521.4], 19, [0, 5.2]), row([240.9, -503.7], [275.35, -503.7], 13, [0, -5.3]), row([243.45, -503.7], [275.25, -503.7], 12, [0, 5.3]), row([243.35, -484.4], [280.31, -484.4], 14, [0, -5.2]),
+  // Bright Starts: two broad bays and one for wheelchairs before the entrance
+  row([221.3, -614], [229.1, -614], 2, [0, 5.2]), row([229.1, -614], [233.1, -614], 1, [0, 5.2], { reserved: [0] }), row([233.1, -614], [284.97, -614], 19, [0, 5.2]), row([214.02, -597.7], [284.95, -597.7], 26, [0, -5.2]),
   row([166.6, STRIP[0] - 0.05], [192.1, STRIP[0] - 0.05], 10, [0, -5.2]), row([166.6, STRIP[1] + 0.05], [192.1, STRIP[1] + 0.05], 10, [0, 5.2]),
   // innoTECH: only what lies on the map
-  row([44.4, -915.7], [70, -915.7], 10, [0, 5.3]), row([50.9, -899], [78.5, -899], 11, [0, -5.3]), row([50.9, -899], [78.5, -899], 11, [0, 5.3]), row([86.1, -899], [91.4, -899], 2, [0, -5.3]), row([86.1, -899], [102, -899], 6, [0, 5.3]),
-  ...level(-881.9, 50.9, 77.9, 11), row([86.1, -881.9], [125.8, -881.9], 15, [0, -5.3]), row([86.1, -881.9], [130.7, -881.9], 17, [0, 5.3]),
-  ...level(-864.7, 50.9, 78.4, 11), ...level(-864.7, 86.1, 130.7, 17), row([138.5, -864.7], [158.8, -864.7], 8, [0, -5.3]), row([138.5, -864.7], [165.4, -864.7], 10, [0, 5.3]), row([177.8, -860.2], [177.65, -819.4], 15, [-5.3, 0]),
-  row([INNO_X - 15.1 - VISIT * 9, -845.6], [INNO_X - 15.1, -845.6], 9, [0, -5.1]), row([INNO_X + 15.1, -845.6], [INNO_X + 15.1 + VISIT * 9, -845.6], 9, [0, -5.1]),
-  row([INNO_X - 15.1, -845.6], [INNO_X - 11.33, -845.6], 1, [0, -5.1], { reserved: [0] }), row([INNO_X + 11.33, -845.6], [INNO_X + 15.1, -845.6], 1, [0, -5.1], { reserved: [0] }), row([INNO_X - 11.33, -845.6], [INNO_X - 9.87, -845.6], 1, [0, -5.1], { hatched: [0] }), row([INNO_X + 9.87, -845.6], [INNO_X + 11.33, -845.6], 1, [0, -5.1], { hatched: [0] }),
-  row([125.5, -845.6], [158.9, -845.6], 13, [0, -5.1]), row([131, -840.5], [158.7, -840.5], 11, [0, 5.1]), ...level(-823.2, 128.9, 158.8, 12), row([128.9, -805.9], [161.4, -805.9], 13, [0, -5.1]),
+  row([44.2, -915.7], [74, -915.7], 11, [0, 5.3]), ...level(-899, 50.95, 78.4, 10), row([85.86, -899], [91.54, -899], 2, [0, -5.3]), row([85.86, -899], [102.9, -899], 6, [0, 5.3]),
+  ...level(-881.9, 50.87, 78.2, 10), row([85.9, -881.9], [127.98, -881.9], 15, [0, -5.3]), row([85.84, -881.9], [130.8, -881.9], 16, [0, 5.3]),
+  row([50.7, -864.7], [78, -864.7], 10, [0, -5.3]), row([85.9, -864.7], [130.7, -864.7], 16, [0, -5.3]), row([138.32, -864.7], [165.5, -864.7], 10, [0, -5.3]), row([138.32, -864.7], [165.45, -864.7], 10, [0, 5.3]), row([177.79, -860.33], [177.64, -813.92], 17, [-5.3, 0]),
+  // Before its north door, with two broad bays and six for wheelchairs
+  row([50.7, -864.7], [66.9, -864.7], 6, [0, 5.3]), row([66.9, -864.7], [74.1, -864.7], 2, [0, 5.3]), row([74.1, -864.7], [78.1, -864.7], 1, [0, 5.3], { reserved: [0] }), row([85.9, -864.7], [97, -864.7], 3, [0, 5.3], { reserved: [0, 1, 2] }), row([97, -864.7], [130.6, -864.7], 12, [0, 5.3]),
+  row([47.4, -845.6], [74.4, -845.6], 8, [0, -5.3]), row([74.4, -845.6], [78.1, -845.6], 1, [0, -5.3], { reserved: [0] }), row([91.3, -845.6], [94.8, -845.6], 1, [0, -5.3], { reserved: [0] }), row([94.8, -845.6], [114.4, -845.6], 7, [0, -5.3]),
+  row([124.4, -845.6], [158.9, -845.6], 12, [0, -5.1]), row([130.64, -840.5], [158.74, -840.5], 10, [0, 5.1]), ...level(-823.2, 128.75, 158.75, 12), row([128.7, -805.9], [161.2, -805.9], 13, [0, -5.1]),
 ];
 
 // ---- Entrances ----
 export interface Door { b: string; /** Middle of the doorway and the way out. */ at: Vec2; out: Vec2; width: number; /** Threshold above sea level. */ y: number; /** Slab in the lawn. */ slab?: true; /** How far the level ground reaches, 2 m if not given. */ landing?: number; kind: "glass" | "plain" }
 const S = OPTOMETRY, B = BRIGHT_STARTS, low = VALLEY + 0.26, mid = VALLEY + 3.92;
-export const UPPER = 13.65, HALFWAY = 11.82;
+export const UPPER = 13.65;
 export const DOORS: Door[] = [
   // The school: towards Columbia Street, the west entrance, the one at the head of the stairs, north, the terrace in the north-east, and both at the loop
   { b: S, at: [118.89, WING.hall[3]], out: [0, 1], width: 2.3, y: low, kind: "glass" }, { b: S, at: [WING.limb[0], -513.51], out: [-1, 0], width: 2.24, y: mid, kind: "glass", landing: 1.6 }, { b: S, at: [BLOCK.over[0], -522.47], out: [-1, 0], width: 2.2, y: UPPER, kind: "glass" },
@@ -166,18 +177,22 @@ export const doorPoint = ({ at: [u, v], out: [p, q] }: Door, out = 0, along = 0)
 const doorRing = (d: Door, reach: number, half = d.width / 2 + 0.4): Vec2[] => [doorPoint(d, -0.15, -half), doorPoint(d, reach, -half), doorPoint(d, reach, half), doorPoint(d, -0.15, half)];
 
 // ---- Stairs ----
-/** From the corner of Columbia Street up to the walk, and in two flights along the wing to the upper door. */
+/** Paving up to the landing of the stair at the corner, with a square end that runs 5 cm in under it. */
+const HEAD_PAVING: Vec2[] = [[-0.5, -1.2], [-1.6, -1.2], [-1.6, 1.2], [-0.5, 1.2]].map(([s, w]): Vec2 => [43.3 - 0.786 * s - 0.618 * w, -481.8 + 0.618 * s - 0.786 * w]);
+/** Middle of each flight along the wing, and the level below the flight with this number. */
+export const WING_STEPS = [72.1, 76.1, 80, 84, 88, 92, 95.95], wingLevel = (i: number) => mid + (UPPER - mid) * i / WING_STEPS.length;
+/** From the corner of Columbia Street up to the walk, and in seven short flights along the wing to the upper door. */
 export const a22Flights: FlightSpec[] = [
-  { x: 43.3, z: -481.8, dx: -0.786, dz: 0.618, width: 2.2, landing: 0.5, top: 9.01, foot: 8.05, run: 1.8 },
-  { x: 80.5, z: -521.32, dx: -1, dz: 0, width: 3.11, landing: 0.6, top: HALFWAY, foot: mid, run: 5.5 }, { x: 99.5, z: -521.32, dx: -1, dz: 0, width: 3.11, landing: 0.6, top: UPPER, foot: HALFWAY, run: 5.5 },
+  { x: 43.3, z: -481.8, dx: -0.786, dz: 0.618, width: 2.6, landing: 0.55, top: 9.01, foot: 8.05, run: 1.8 },
+...WING_STEPS.map((x, i): FlightSpec => ({ x: x + 0.4, z: -521.32, dx: -1, dz: 0, width: 3.11, landing: 0.45, top: wingLevel(i + 1), foot: wingLevel(i), run: 0.8, risers: 3 })),
 ];
 /** Walls that part the walk from lower ground: beside the stairs, and in the west down to the lawn on Columbia Street. */
-export const STAIR_WALL: Vec2[] = [[75, -519.6], [103.61, -519.6], [103.61, -516.57]];
+export const STAIR_WALL: Vec2[] = [[71.4, -519.6], [103.61, -519.6], [103.61, -516.57]];
 export const WEST_WALL: Vec2[] = [[71.25, -490.2], [59.4, -477.4]];
 /** The upper walk ends at this wall above the sunken court. */
 export const COURT_WALL: Vec2[] = [[103.61, -517.46], [108.78, -517.46]];
 /** Sunken strip between the stairs and the wing, at the level of the west entrance. */
-export const STRIP_YARD: Vec2[] = [[75, -518.2], [102.6, -518.2], [102.6, -516.57], [75, -516.57]];
+export const STRIP_YARD: Vec2[] = [[71.4, -518.2], [102.6, -518.2], [102.6, -516.57], [71.4, -516.57]];
 export const WALLS: [Vec2, Vec2][] = [STAIR_WALL, WEST_WALL, COURT_WALL].flatMap(line => line.slice(1).map((b, i): [Vec2, Vec2] => [line[i], b]));
 
 // ---- Courts ----
@@ -190,7 +205,13 @@ const loopWalk: Turn[] = [[166, -481.4, 0], [202, -481.4, 0], [206.4, -481.2, 2.
 /** Fence round the hut beside the light rail, clear of the trail. */
 export const STATION_YARD: Vec2[] = [[309, -525.2], [315.4, -523.8], [312, -494.4], [306.4, -495.4]];
 /** Boxes for electricity: middle, half width, half depth, height. */
-export const BOXES: [x: number, z: number, w: number, d: number, h: number][] = [[274.6, -473.6, 1.3, 1.2, 1.7], [279.9, -473.6, 1.3, 1.2, 1.7], [60.4, -790.4, 1.3, 1, 1.5], [68.4, -763, 0.9, 0.8, 1.2]];
+export const BOXES: [x: number, z: number, w: number, d: number, h: number][] = [[68.4, -763, 0.9, 0.8, 1.2], [200, -769.5, 0.65, 0.65, 1.5], [271.75, -474.7, 0.7, 0.45, 1.5], [294.6, -468.25, 0.32, 0.3, 1.5], [294.6, -467.35, 0.42, 0.38, 1.7]];
+/** Steel hatches on a low rim of concrete, and flat concrete covers in the lawn (Street View, 2025-05): middle, half width, half depth and height. */
+export const HATCHES: [x: number, z: number, w: number, d: number, h: number][] = [[274.55, -473.15, 1.5, 1.6, 0.12], [280.15, -473.05, 1.45, 1.6, 0.12], [61.5, -789.95, 1.45, 1.35, 0.18], [277.65, -473.95, 0.35, 0.5, 0.04], [292.3, -468.3, 0.6, 0.6, 0.04], [56.4, -785.6, 0.8, 0.5, 0.04]];
+/** Boards with the map of the trail on a wooden post, and which way each one spans. */
+export const TRAIL_SIGNS: [at: Vec2, across: Vec2][] = [[[200.2, -774.4], [0, 1]], [[296.7, -470.5], [1, 0]]];
+/** The Laurel Trail has one unbroken line here, from Columbia Street past the pond and beside the railway. */
+export const onA22Trail = (e: number, n: number): boolean => { const [x, z] = toSite(e, n); return x > 44 && x < 345 && z > -800 && z < -461; };
 /** Raised kerbs of the forecourt, round planting. */
 export const PLANTERS: [x: number, z: number, r: number][] = [[182.86, -518.3, 2.2], [186.05, -518.34, 1.3], [152.6, -515.4, 1.1]];
 export const COURTS: Court[] = [
@@ -201,8 +222,8 @@ export const COURTS: Court[] = [
   // The terrace in the north-east, and the paving before the north entrance
   { ring: rect(151, -573.41, 158.71, -569.19) }, { ring: [[106.6, -601.9], [107.3, -592.77], [107.3, -590.36], [113.88, -590.36], [113.88, -592.77], [114.6, -601.9]] },
   // Landings along the stairs to the upper door, and the paving at their foot
-  { ring: rect(73.4, -522.88, 75.1, -519.76) },
-  { ring: rect(66.87 - 4, -516.4, 66.87, -510.7) }, { ring: rect(80.3, -522.88, 94.2, -519.76) }, { ring: [[99.3, -522.88], [103.7, -522.88], [103.7, -524], [108.78, -524], [108.78, -517.46], [103.75, -517.46], [103.75, -519.76], [99.3, -519.76]] },
+  { ring: rect(69.9, -522.88, 71.75, -519.76) }, { ring: HEAD_PAVING }, ...WING_STEPS.slice(1).map((x, i) => ({ ring: rect(WING_STEPS[i] + 0.8, -522.88, x - 0.35, -519.76) })),
+  { ring: rect(66.87 - 4, -516.4, 66.87, -510.7) }, { ring: [[96.75, -522.88], ...curve([101.4, -522.88], [104.1, -522.88], [104.16, -525.7], 8), [105.4, -525.7], [105.4, -524], [108.78, -524], [108.78, -517.46], [103.75, -517.46], [103.75, -519.76], [96.75, -519.76]] },
   // The corner of Columbia Street and Hagey Boulevard
   { ring: eased([[26.3, -484.6, 0], [26.35, -480, 0], ...curve([26.35, -480], [27, -470.8], [36, -467.2]).map(([x, z]): Turn => [x, z, 0]), [46, -467.42, 0], [46, -470.95, 0], [43.6, -473.4, 1], [42.35, -480.05, 0], [41.2, -481.55, 0], [36.5, -481.6, 1.5], [32.2, -484.4, 0]], 1) },
   // Its west side up to the kerb, beside the paving of A21
@@ -212,14 +233,16 @@ export const COURTS: Court[] = [
   // Before Bright Starts, with the racks, at its north doors, and the yard for the bins
   { ring: [[227.5, -622.88], [234.91, -622.88], [234.91, -619.66], [241, -619.66], [241, -616.4], [221.6, -616.4], [222.4, -619.2], [226.96, -619.66], [227.5, -619.66]] }, { ring: rect(214.4, -619.9, 219.4, -616.4) }, { ring: rect(238.6, -659.8, 264, -654.9) }, { ring: rect(232.3, -659.8, 234.7, -653.29) },
   ...YARDS.map((ring, i): Court => ({ ring, color: YARD_GREEN, lawns: [TRACKS[i].ring] })), ...TRACKS.map(({ ring, lawn }): Court => ({ ring, color: TRACK, lawns: [lawn] })), ...TRACKS.map(({ lawn }): Court => ({ ring: lawn, color: YARD_GREEN })),
+  // Rounded corner between the trail from the pond and the one beside the railway
+  { ring: [[327.6, -778.69], ...curve([331, -778.68], [337.95, -778.68], [338.45, -782.4], 8), [339.9, -782.4], [339.26, -777.3], ...[...TRAIL_BEND].reverse()], color: 0x5d666c },
   // Pad of the side door of Bright Starts, where the walk to the entrance begins
   { ring: rect(202.8, -630.5, 204.4, -628.25) },
   // innoTECH: the walk along the front and under the porch, the west door, and the slabs beside the bays in the east
-  { ring: [[40, -845.3], [45, -845.5], [125.2, -845.5], [125.2, -842.8], [122.04, -842.8], [122.04, -838.45], [47.34, -838.45], [45, -843.3], [40, -843.3]] }, { ring: rect(43, -827.4, 47.34, -823) }, { ring: rect(122.04, -828.6, 128.7, -805.7) }, { ring: [[125.1, -845.5], [159.2, -845.5], [163.9, -845.5], [164.32, -843.7], [125.1, -843.7]] },
+  { ring: [[40, -845.3], [45, -845.5], [125.2, -845.5], [125.2, -842.8], [122.04, -842.8], [122.04, -838.45], [47.34, -838.45], [45, -843.3], [40, -843.3]] }, { ring: rect(INNO_FRONT[3][1], -851.35, INNO_FRONT[2][0], -845.4) }, { ring: rect(43, -827.4, 47.34, -823) }, { ring: rect(122.04, -828.6, 128.7, -805.7) }, { ring: [[125.1, -845.5], [159.2, -845.5], [163.9, -845.5], [164.32, -843.7], [125.1, -843.7]] },
   // Splayed paving before the door on Columbia Street
   { ring: [[107.9, WING.hall[3]], [106.9, -485.6], [117.3, -486.4], [121, -485.2], [120.9, WING.hall[3]]] },
   // Fenced gravel round the hut beside the light rail
-  { ring: STATION_YARD, color: 0x9b958a }, { ring: [[304.75, -495.2], [301.15, -467.2], [301.1, -466.4], [306.8, -466.4], [304.4, -470.6], [303.8, -480], [305.2, -487], [309.4, -494.8], [306.4, -495.3]], color: 0x9b958a },
+  { ring: STATION_YARD, color: 0x9b958a },
 ];
 for (const door of DOORS) if (door.slab) COURTS.push({ ring: doorRing(door, 3.1) });
 /** Middle of the lane from the drive down to Columbia Street, and the place of its kerb: -1 for the west side, 1 for the east. */
@@ -257,13 +280,13 @@ COURTS.push(
   { ring: [[52.4, -774], [54.5, -774], [52.6, -771.2], [50.5, -771.2]] }, { ring: [[51.4, -786.4], [54.2, -786.4], [56.4, -784], [53.6, -784]] },
 );
 
-/** Round beds of soil with a small tree in each, before the wing on Columbia Street: middle and radius. */
-export const ROUND_BEDS: [x: number, z: number, r: number][] = [[82.04, -480.03, 2.06], [89.88, -483.25, 1.23], [100.98, -479.5, 1.43], [110.47, -483.46, 1.37], [125.45, -482.18, 1.06], [137.83, -482.18, 1.27]];
+/** Round beds of soil with a small tree in each, between the wing and Columbia Street, as the satellite picture shows them: middle and radius. */
+export const ROUND_BEDS: [x: number, z: number, r: number][] = [[51.1, -485.8, 1.9], [65.8, -479.2, 1.9], [67.9, -487.4, 1.7], [79.5, -484, 2.5], [95, -478.8, 2.4], [103.4, -484, 1.8], [109.6, -479.6, 1.9], [117.8, -482.3, 1.8], [125.5, -477.8, 2.5], [127.5, -484.1, 1.9], [140, -482, 2.2]];
 export const A22_BEDS: Vec2[][] = ROUND_BEDS.map(([x, z, r]) => round(x, z, r, 0, 330));
 const paving = COURTS.map(({ ring, lawns, road }) => { const has = ringTest(ring); return { road, on: (x: number, z: number) => has(x, z) && !lawns?.some(l => inside(x, z, l)) }; });
 export const onCourt = (x: number, z: number): boolean => paving.some(c => c.on(x, z));
 /** Bicycle racks: [place, way they face, loops]. Each stands on level ground. */
-export const RACKS: [Vec2, Vec2, number][] = [[[216.9, -618.2], [0, 1], 5], [[189.95, -519], [1, 0], 5], [[104.4, -600.5], [0, 1], 4]];
+export const RACKS: [Vec2, Vec2, number][] = [[[216.9, -618.2], [0, 1], 5], [[189.95, -519], [1, 0], 5], [[106.2, -600.5], [0, 1], 4]];
 export const rackRing = ([[x, z], [u, v], n]: (typeof RACKS)[number], by = 0): Vec2[] => { const w = n * 0.4 + by, d = 0.93 + by; return ([[-w, -d], [w, -d], [w, d], [-w, d]] as Vec2[]).map(([p, q]): Vec2 => [x - v * p + u * q, z + u * p + v * q]); };
 
 // ---- Routes ----
@@ -287,33 +310,33 @@ const ROUTES: [PathKind, Vec2[], Options?][] = [
   ["service", line([[197.2, -545], [212.2, -545]]), { width: 8.8 }], ["service", line([[206.7, -503.75], [220.2, -503.75]]), { width: 8.3 }], ["service", line([[146.7, -707.3], [146.89, -779.3]]), { width: 8.2 }], ["service", line([[23.4, -855.5], [38.2, -855.5]]), { width: 8.2 }],
   // Both sides of Hagey Boulevard. The walks round the roundabout are of concrete, and the trails that lead there of asphalt.
   ["footway", line([[30.24, -481.67], [29.8, -490.78], [29.68, -506]]), { width: 2.6 }], ["cycleway", line([[29.68, -506], [29.95, -527.12], [30.19, -548.59], [30.55, -600.13]])],
-  ["cycleway", line([[31, -616.09], [31.03, -618.23], [30.81, -632.27], [30.32, -740.15], [30.3, -745.37], [30.44, -747.4]])], ["footway", line([[30.44, -747.4], [30.7, -750.94]]), { width: 2.6 }],
+  ["cycleway", line([[31, -616.09], [31.01, -619.6], [30.81, -632.27], [30.32, -740.15], [30.3, -745.37], [30.44, -747.4]])], ["footway", line([[30.44, -747.4], [30.7, -750.94]]), { width: 2.6 }],
   ["footway", way(5, [30.7, -750.94, 0], [31.26, -758.92], [32.17, -762.19], [34.24, -765.39], [38.49, -768.27], [44.36, -770.11, 0]), { width: 2.6 }], ["footway", line([[44.36, -770.11], [46.8, -770.1]]), { width: 2.8 }],
   ["footway", way(5, [44.01, -787.18, 0], [39.67, -789.71], [34.27, -793.58], [32.07, -796.25], [31.25, -799.13], [30.89, -805.27, 0], [31.15, -809.2, 0]), { width: 2.4 }], ["cycleway", line([[31.15, -809.2], [31.39, -812.81], [31.42, -815.5], [31.84, -854.08], [32.55, -917.19], [32.72, -931.87], [33.15, -970.63], [33.46, -993.94], [32.86, -1011.99], [32.65, -1026.25], [33.04, -1039.91], [33.54, -1054.74]])],
-  ["footway", line([[2.06, -751.44], [1.75, -748.9]]), { ...asphalt, width: 2.4 }], ["sidewalk", way(8, [1.75, -748.9, 0], [1.2, -741], [0.9, -720], [0.85, -700], [0.7, -645], [0.45, -614.8], [-0.4, -605], [-0.97, -576.49, 0], [-1.46, -566.81, 0], [-2.9, -540], [-3.7, -512], [-4.06, -482.15]), { width: 1.9 }], ["footway", way(4, [30.32, -740.15], [33.4, -736.9], [49.2, -721.2]), { ...asphalt, width: 2.2 }], ["footway", way(5, [31.03, -618.23], [34.4, -620.8], [49.7, -631.5], [58.6, -641.2]), { ...asphalt, width: 2.4 }],
-  ["footway", way(6, [30.19, -548.59], [37, -553], [46, -556.8], [62, -557.2], [89.9, -557.6], [101.6, -557.2]), { ...asphalt, width: 2.2 }],
+  ["footway", line([[2.06, -751.44], [1.75, -748.9]]), { ...asphalt, width: 2.4 }], ["sidewalk", way(8, [1.75, -748.9, 0], [1.2, -741], [0.9, -720], [0.85, -700], [0.7, -645], [0.45, -614.8], [-0.5, -600], [-1.6, -578.7], [-1.72, -576.49, 0], [-2.34, -566.81, 0], [-2.9, -556.4], [-3.25, -545], [-3.7, -512], [-4.06, -482.15]), { width: 1.9 }], ["footway", way(4, [30.32, -740.15], [33.4, -736.9], [49.2, -721.2]), { ...asphalt, width: 2.2 }], ["footway", way(4, [31.01, -619.6], [35.6, -619.6], [41, -624.4], [52.6, -634.8], [60.6, -642.6]), { ...asphalt, width: 2.7 }],
+  ["footway", way(6, [30.19, -548.59], [37, -551.9], [46.5, -555.4], [54, -556.3], [63, -556], [76, -556.4], [90, -556.7], [102.3, -556.8]), { ...asphalt, width: 2.2 }],
   // The school: along its drive, down the west side to the upper door, and from the corner of Columbia Street to the west entrance and the stairs
   ["sidewalk", way(5, [30.5, -600.14], [35.6, -603.72], [87.2, -603.72], [165, -603.72], [175, -603.3], [181, -601.4], [187, -599.4]), { width: 3 }],
-  ["footway", way(8, [87.2, -603.6], [84.8, -597], [86, -584], [96.6, -567], [101.6, -557.2, 0], [104.6, -545], [105.2, -530], [105.4, -522.6]), { width: 2.4 }], ["footway", [site(105.4, -522.6), door(2)], court],
-  ["footway", line([[37.9, -468.8], [40.6, -478.4], [41.9, -480.7]]), court], ["footway", line([[37.9, -468.8], [46, -469.9]]), court], ["sidewalk", line([[46, -469.9], [53, -470.25], [85, -470.05], [106, -469.5], [130, -469.05], [160, -468.9], [185, -468.75], [215, -468.4], [240, -467.65], [267, -466.7], [290, -465.8], [299.24, -465.34]]), { width: 1.8 }], ["footway", way(5, [43.3, -481.8], [46.4, -485.2], [50.6, -489.8], [59.4, -491.6], [64.4, -497.4], [64.6, -513.51, 0], [64.6, -518.6], [66.4, -521.32], [75, -521.32]), { width: 2.6 }], ["footway", [site(64.6, -513.51), door(1)], court],
-  ["footway", line([[75, -521.32], [80.5, -521.32], [94, -521.32], [99.5, -521.32], [105.4, -522.6]]), court], ["footway", way(3, doorPoint(DOORS[0], 0.9), [118.9, -484], [126.8, -471.6], [126.8, -469.11]), { width: 2.4 }],
-  ["footway", [site(110.9, -603.6), door(3)], court], ["footway", way(5, [152.6, -603.6], [152.4, -592], [155.6, -573.2]), { width: 2 }], ["footway", [site(155.6, -573.2), door(4)], court],
+  ["footway", way(8, [81.8, -603.6], [83, -597], [84.6, -588], [88.6, -580.5], [95.2, -570.8], [98.6, -564], [102.3, -556.8, 0], [104.6, -546], [105.2, -530], [105.4, -522.6]), { width: 2.4 }], ["footway", [site(105.4, -522.6), door(2)], court],
+  ["footway", line([[37.9, -468.8], [40.6, -478.4], [41.9, -480.7]]), court], ["footway", line([[37.9, -468.8], [46, -469.9]]), court], ["sidewalk", line([[46, -469.9], [53, -470.25], [85, -470.05], [106, -469.5], [130, -469.05], [160, -468.9], [185, -468.75], [215, -468.4], [240, -467.65], [267, -466.7], [290, -465.8], [299.24, -465.34]]), { width: 1.8 }], ["footway", way(5, [44.09, -482.42], [45.3, -483.37], [47.2, -487.3], [50.4, -490.9], [59.6, -491.3], [64.4, -497.4], [64.6, -513.51, 0], [64.6, -518.6], [66.4, -521.32], [71.6, -521.32]), { width: 2.4 }], ["footway", [site(64.6, -513.51), door(1)], court],
+  ["footway", line([[71.6, -521.32], [96.9, -521.32], [99.5, -521.32], [105.4, -522.6]]), court],
+  ["footway", [site(110.9, -603.6), door(3)], court],
   // Round the loop, over its island, and past the Eye Institute
   ["footway", line([[195.3, -505.5], [195.3, -488.3]]), court], ["footway", line([[195.3, -520.4], [195.3, -512.4]]), court], ["footway", [site(195.3, -513.6), site(168.93, -513.6), door(6)], court], ["footway", [site(168.93, -513.6), site(146, -513.6), door(5)], court],
   ["footway", line([[146, -513.6], [150.4, -508.6], [149.3, -500], [149.4, -493], [152.4, -487.4], [160, -481.4], [168, -479.8], [195.3, -479.8], [203.6, -479.4], [207, -475], [207, -469.4]]), court], ["footway", line([[195.3, -481.2], [195.3, -479.8]]), court], ["footway", line([[207, -469.4], [207, -468.46]]), { width: 3.4 }],
   ["footway", way(8, [173.6, -603.2], [177.4, -590], [186, -567], [190.6, -557.5, 0], [190.4, -535], [193, -523.4]), { width: 2.2 }], ["footway", line([[193, -523.4], [195.3, -520.4]]), court],
   ["footway", way(3, [202.6, -527.6], [209.4, -523.6], [220, -515.6], [231.4, -510.4]), { width: 2 }], ["footway", way(3, [209.4, -523.6], [214.8, -530.6], [223, -540.6]), { width: 2 }],
   // Bright Starts
-  ["footway", way(5, [173.6, -613.1], [173.2, -633], [173.4, -650], [174.4, -658.4], [178.9, -666.6]), { width: 2.6 }], ["crossing", line([[173.6, -613.1], [173.6, -605.1]]), { width: 2.6 }], ["sidewalk", way(4, [173.5, -615.5], [214, -615.4], [264.62, -615.4], [290.4, -615.4, 2.6], [290.4, -640.6], [293.6, -643], [300.4, -641.2], [308, -642.8], [322.18, -642.7]), { width: 2.4 }],
+  ["footway", way(5, [173.6, -613.1], [173.6, -617.6], [173.1, -626], [172.5, -637], [172.5, -648.3], [173.2, -656.7], [175.6, -661.4], [178.9, -666.6]), { width: 3 }], ["crossing", line([[173.6, -613.1], [173.6, -605.1]]), { width: 3 }], ["sidewalk", way(4, [173.5, -615.5], [214, -615.4], [264.62, -615.4], [290.4, -615.4, 2.6], [290.4, -640.6], [293.6, -643], [300.4, -641.2], [308, -642.8], [322.18, -642.7]), { width: 2.4 }],
   ["footway", line([[203.9, -629.35], [206.2, -629.35], [222.6, -619.9], [225.2, -618.2]]), { width: 2.2 }], ["footway", [site(225.2, -618.2), site(232.84, -618.2), door(7)], court], ["footway", line([[232.84, -618.2], [232.84, -615.4]]), court], ["footway", [site(203.9, -629.4), door(8, 0.6)], { width: 2.2 }],
-  ["footway", [door(9), site(233.49, -659.8)], court], ["footway", [door(10), site(241.52, -655)], { width: 2.2 }], ["footway", line([[241.52, -655], [241.52, -659.8]]), court], ["footway", [door(11), site(264.62, -616.3)], court],
+  ["footway", [door(9), site(233.49, -659.8)], court], ["footway", way(1.5, [237.9, -659.8], [237.9, -651.2], [239.2, -647.6], [239.7, -644.1]), { width: 1.8 }], ["footway", line([[239.7, -644.1], [241.52, -644.1], [288, -644.1], [293, -642.8]]), { width: 1.9 }], ["footway", [door(10), site(241.52, -644.1)], court], ["footway", [door(11), site(264.62, -616.3)], court],
   // The trail from the turning circle to the light rail
-  ["cycleway", way(5, [46.8, -770.1], [146.94, -769.7], [178, -769.6], [187, -769], [193, -771.4], [200, -776.4], [207, -777.4], [330, -777.3], [339.12, -776.19]), { name: TRAIL }],
+  ["cycleway", [...way(5, [46.8, -770.1], [146.94, -769.7], [178, -769.6], [187, -769], [193, -771.4], [200, -776.4], [207, -777.4], [322, -777.3]), ...TRAIL_BEND.map(p => site(...p))], { name: TRAIL }],
   ["sidewalk", way(2, [44.01, -787.18], [150, -787.1], [164.4, -787.7]), { width: 2 }],
   // innoTECH: from Hagey Boulevard along the front, to the door and round the corner to the west entrance
   ["footway", line([[31.8, -844.3], [40.2, -844.3]]), { width: 2 }], ["footway", line([[40.2, -844.3], [INNO_X, -844.3], [123.6, -844.1]]), court], ["footway", [site(INNO_X, -844.3), door(16)], court], ["footway", way(3, [41.2, -844.3], [41.8, -839.6], [43.4, -834], [43.6, -826.6], [44.4, -825.2]), { width: 1.8 }], ["footway", [site(44.4, -825.2), door(17)], court], ["footway", [site(128.6, -815.2), door(18)], court],
   // Out to the dam between the two ponds
-  ["footway", way(4, [258.6, -777.38], [258.4, -790], [257, -806]), { width: 3.6, surface: "gravel" }],
+  ["footway", way(4, [259.6, -777.38], [259.9, -785], [259.7, -794], [258.4, -806]), { width: 3.4, surface: "gravel" }],
 ];
 /** Mapped paths that are drawn anew, by both ends. */
 const REPLACED: [Vec2, Vec2][] = [
@@ -332,7 +355,7 @@ const REPLACED: [Vec2, Vec2][] = [
   [[40.52, -478.65], [34.25, -471.82]], [[43.85, -482.26], [40.52, -478.65]], [[71.25, -521.89], [43.85, -482.26]], [[100.57, -521.12], [71.25, -521.89]],
 ];
 /** Points on both streets where others end, and their place on the new lines. */
-const ENDS: [Vec2, Vec2][] = [[[298.63, -457.52], [312, -457.04]], [[298.35, -446.52], [312, -446.17]], [[298.23, -441.86], [298.26, -442.7]], [[298.77, -462.81], [298.77, -462.3]], [[38.36, -443.2], [38.36, -444.6]], [[8.88, -607.82], [7.7, -607.9]], [[5.14, -539.44], [6.1, -539.44]], [[7.49, -751.2], [7.72, -751.2]]];
+const ENDS: [Vec2, Vec2][] = [[[-1.46, -566.81], [-2.34, -566.81]], [[-0.97, -576.49], [-1.72, -576.49]], [[298.63, -457.52], [312, -457.04]], [[298.35, -446.52], [312, -446.17]], [[298.23, -441.86], [298.26, -442.7]], [[298.77, -462.81], [298.77, -462.3]], [[38.36, -443.2], [38.36, -444.6]], [[8.88, -607.82], [7.7, -607.9]], [[5.14, -539.44], [6.1, -539.44]], [[7.49, -751.2], [7.72, -751.2]]];
 
 export function withA22Access(world: WorldData): WorldData {
   const both = (p: Path, a: Vec2, b: Vec2) => { const u = toSite(...p.points[0]), v = toSite(...p.points[p.points.length - 1]); return near(u, a) && near(v, b) || near(u, b) && near(v, a); };
@@ -342,6 +365,8 @@ export function withA22Access(world: WorldData): WorldData {
   for (const p of kept) if (both(p, [30.24, -481.67], [38.15, -467.1]) || both(p, [31.78, -473.71], [28.16, -473.26])) p.court = true;
   // The trail passes the bike arch on the side of the street
   for (const p of kept) if (both(p, [30.24, -481.67], [38.15, -467.1])) p.points = p.points.flatMap((q): Vec2[] => near(toSite(...q), [30.24, -481.67], 0.2) ? [q, site(29.95, -478), site(30.1, -475.3)] : [q]);
+  // The trail beside the railway runs on to the edge of the map, and the trail from the pond curves into it
+  for (const p of kept) if (both(p, [339.12, -776.19], [298.77, -462.3]) || both(p, [339.12, -776.19], [298.77, -462.81])) p.points = [site(341.3, -797), site(339.26, -777.3), site(...TRAIL_BEND[TRAIL_BEND.length - 1]), ...p.points.filter(q => toSite(...q)[1] > -765)];
   // The sidewalk of Columbia Street is drawn anew up to the trail beside the railway
   for (const p of kept) if (p.kind === "sidewalk" && p.points.length > 10 && near(toSite(...p.points[0]), [37.9, -468.8], 0.2)) p.points = p.points.slice(p.points.findIndex(q => near(toSite(...q), [299.24, -465.34], 0.2)));
   // Paths join where they share a point, so rounded ends move onto the mapped points beside them
@@ -355,19 +380,34 @@ export function withA22Access(world: WorldData): WorldData {
 export function a22Paint(): { quads: [Vec2, Vec2, Vec2, Vec2][]; color: number; lift?: number }[] {
   type Quad = [Vec2, Vec2, Vec2, Vec2]; const white: Quad[] = [];
   const bar = ([a, b]: Vec2, [c, d]: Vec2, half: number) => { const l = Math.hypot(c - a, d - b), u = (c - a) / l * half, v = (d - b) / l * half; white.push([site(a - v, b + u), site(c - v, d + u), site(c + v, d - u), site(a + v, b - u)]); };
-  // Zebra between the bays for visitors and the porch of innoTECH, and the marks on the drive to the school at the side road
-  for (let i = 0; i < 12; i++) { const x = INNO_X + 0.75 - i * 0.05, z = -856.2 + i * 0.925; bar([x - 1.1, z], [x + 1.1, z], 0.21); }
+  // Zebra between the planted island and the porch of innoTECH, and the marks on the drive to the school at the side road
+  for (let i = 0; i < 8; i++) { const x = 84.5, z = -858.65 + i * 0.94; bar([x - 1.1, z], [x + 1.1, z], 0.21); }
   for (let i = 0; i < 9; i++) { const x = 79.6 + i * 1.89; bar([x, -612.4], [x, -605.9], 0.45); }
   // Both crossings of the loop, before the forecourt and on the way to Columbia Street
   for (let i = 0; i < 6; i++) for (const z of [-511.65, -487.45]) bar([192.6, z + i * 1.1], [198, z + i * 1.1], 0.28);
-  // Hatched ends of the rows in Lot X
-  const wedge = (x: number, z: number, side: 1 | -1, up: 1 | -1) => { for (let i = 0; i < 4; i++) { const t = i * 1.2 + 0.7; bar([x, z + up * t], [x + side * (2.5 - t * 0.42), z + up * (t + 0.9)], 0.06); } bar([x + side * 2.6, z], [x + side * 0.4, z + up * 5.2], 0.06); };
-  for (const [z, a, b] of [[-744.1, 168.5, 271.7], [-726, 173.3, 274.6], [-708.1, 178.2, 277.2], [-689.6, 183.6, 279.6], [-671.8, 188.4, 282]]) { wedge(a, z, -1, 1); wedge(b, z, 1, -1); }
-  wedge(242.8, -503.7, -1, 1); wedge(276.6, -503.7, 1, -1);
+  // Hatched ends of the rows: a triangle with its square corner first, then the corner along the row and the one across it
+  const wedge = (c: Vec2, a: Vec2, d: Vec2) => { const at = (p: Vec2, q: Vec2, t: number): Vec2 => [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]; bar(c, a, 0.06); bar(a, d, 0.06); for (const t of [0.14, 0.37, 0.6]) bar(at(c, d, t), at(a, d, t + 0.17), 0.06); };
+  for (const [z, west, east] of [[-744.1, 167.8, 271.85], [-726, 172.9, 274.35], [-708.1, 178.05, 276.9], [-689.6, 183.2, 279.45], [-671.8, 188.3, 281.95]]) { wedge([west, z], [west - 2.6, z], [west, z + 5.3]); wedge([east, z], [east + 2.4, z], [east, z - 5.3]); }
+  wedge([240.9, -509], [239.3, -509], [240.9, -503.7]); wedge([243.45, -503.7], [240.9, -503.7], [243.45, -498.4]); wedge([275.35, -509], [277.6, -509], [275.35, -503.7]); wedge([275.25, -503.7], [276.9, -503.7], [275.25, -498.4]);
+  // In the west half of Lot X they are round
+  const cap = (x: number, z: number, wide: number) => { const p = (t: number): Vec2 => [x + wide * Math.cos(t * Math.PI / 2), z + 5.3 * t]; for (let i = -8; i < 8; i++) bar(p(i / 8), p((i + 1) / 8), 0.06); for (const t of [-0.75, -0.45, -0.15, 0.15, 0.45]) bar([x, z + 5.3 * t], p(t + 0.2), 0.06); };
+  for (const [z, east] of [[-708.9, 109.05], [-690.6, 116.85], [-672.4, 119.45], [-653.9, 124.65]]) { cap(57.05, z, -2.6); cap(east, z, 1.7); }
+  // Short marks in the broad bays
+  for (const [x, z] of [[68.5, -859.5], [72.3, -859.5], [222.1, -613.7], [226.5, -613.7]]) bar([x - 0.75, z], [x + 0.75, z], 0.09);
   // Lines where cars stop before Columbia Street, and on it before Hagey Boulevard
   bar([0.3, -477], [11.1, -477], 0.3); bar([40.6, -467.1], [40.6, -457], 0.3);
   // Yield teeth before every zebra at the roundabout, each pointing at the cars that come towards it
   const teeth = ([x, z]: Vec2, [u, v]: Vec2, n: number, gap: number) => { for (let i = 0; i < n; i++) { const a: Vec2 = [x + Math.abs(v) * i * gap, z + Math.abs(u) * i * gap], w = 0.34, l: Vec2 = [a[0] - v * w, a[1] + u * w], r: Vec2 = [a[0] + v * w, a[1] - u * w], tip: Vec2 = [a[0] + u * 0.75, a[1] + v * 0.75]; white.push([site(...l), site(...tip), site(...r), site(...l)]); } };
   teeth([8.3, -759.3], [0, -1], 5, 0.95); teeth([19.2, -743.7], [0, 1], 5, 0.95); teeth([10.3, -813.9], [0, -1], 4, 0.95); teeth([21, -799.5], [0, 1], 5, 0.95); teeth([51.5, -783.6], [1, 0], 4, 0.95); teeth([37, -777.2], [-1, 0], 5, 0.95);
-  return [{ quads: white, color: 0xe4e2da, lift: 0.014 }];
+  // Green lanes for bicycles across all four arms of Columbia Street and Hagey Boulevard, between dashed lines
+  const green: Quad[] = [];
+  for (const [x0, z0, x1, z1] of [[-2, -467.05, 34.4, -467.05], [34, -466.1, 34, -447.2], [-4.85, -465.5, -4.85, -447.2], [-6.4, -446.15, 30, -446.15]]) {
+    const n = Math.round(Math.hypot(x1 - x0, z1 - z0) / 1.6), u = (x1 - x0) / n, v = (z1 - z0) / n, l = Math.hypot(u, v), across: Vec2 = [-v / l * 0.82, u / l * 0.82];
+    for (let i = 0; i < n; i++) {
+      const p: Vec2 = [x0 + u * i, z0 + v * i], q: Vec2 = [p[0] + u, p[1] + v];
+      green.push([site(p[0] - across[0], p[1] - across[1]), site(q[0] - across[0], q[1] - across[1]), site(q[0] + across[0], q[1] + across[1]), site(p[0] + across[0], p[1] + across[1])]);
+      for (const s of [-1, 1]) bar([p[0] + across[0] * s, p[1] + across[1] * s], [p[0] + across[0] * s + u * 0.55, p[1] + across[1] * s + v * 0.55], 0.06);
+    }
+  }
+  return [{ quads: green, color: 0x62a07a, lift: 0.012 }, { quads: white, color: 0xe4e2da, lift: 0.014 }];
 }

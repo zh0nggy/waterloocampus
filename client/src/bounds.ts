@@ -361,7 +361,7 @@ export function createBoundaryBarrier(bounds: MapBounds, terrain: TerrainSurface
       const t = i / segs;
       const e = x0 + (x1 - x0) * t;
       const n = n0 + (n1 - n0) * t;
-      const gy = terrain.heightAt(e, n) - 0.5;
+      const gy = terrain.heightAt(Math.min(bounds.maxE, Math.max(bounds.minE, e)), Math.min(bounds.maxN, Math.max(bounds.minN, n))) - 0.5;
       const vi = i * 2;
       positions[vi * 3] = e;
       positions[vi * 3 + 1] = gy;
@@ -404,10 +404,12 @@ export function createBoundaryBarrier(bounds: MapBounds, terrain: TerrainSurface
     return { mesh, mat };
   };
 
-  const west = makeEdgeMesh("boundary-west", bounds.minE, bounds.minN, bounds.minE, bounds.maxN);
-  const eastWall = makeEdgeMesh("boundary-east", bounds.maxE, bounds.minN, bounds.maxE, bounds.maxN);
-  const south = makeEdgeMesh("boundary-south", bounds.minE, bounds.minN, bounds.maxE, bounds.minN);
-  const northWall = makeEdgeMesh("boundary-north", bounds.minE, bounds.maxN, bounds.maxE, bounds.maxN);
+  // A little outside the edge, or the curtains would flicker on the buildings that are cut off flat there
+  const [w, e, s, n] = [bounds.minE - 0.1, bounds.maxE + 0.1, bounds.minN - 0.1, bounds.maxN + 0.1];
+  const west = makeEdgeMesh("boundary-west", w, s, w, n);
+  const eastWall = makeEdgeMesh("boundary-east", e, s, e, n);
+  const south = makeEdgeMesh("boundary-south", w, s, e, s);
+  const northWall = makeEdgeMesh("boundary-north", w, n, e, n);
 
   const applyFade = (w: { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial }, dist: number) => {
     if (dist >= SHOW_DIST) {

@@ -2,7 +2,7 @@ import type { ParkingLot, Vec2, WorldData } from "@wc/shared";
 import type { GradeZone } from "./a05Grade";
 import { site, toSite } from "./a05Site";
 import { A22_WALLS, COURT_LEVEL, SCHOOL_COURT, VALLEY } from "./a22Plans";
-import { a22Flights, A22_LOT_IDS, A22_TAPERS, BOXES, COURTS, DOORS, doorPoint, HALFWAY, LOOP_RING, OWN, RACKS, rackRing, STRIP_YARD, UPPER, WALLS } from "./a22Site";
+import { a22Flights, A22_LOT_IDS, A22_TAPERS, BOXES, COURTS, DOORS, doorPoint, LOOP_RING, OWN, RACKS, rackRing, STRIP_YARD, UPPER, WALLS, wingLevel, WING_STEPS } from "./a22Site";
 import { pointInRing as inRing, ringTest } from "./pavement";
 import { closed, createLattice, crosses, ringBounds, smooth } from "./siteLattice";
 import type { Terrain } from "./terrain";
@@ -110,15 +110,15 @@ export function a22Walks(world: WorldData, parking: ParkingLot[], terrain: Terra
   });
   // The ground stays high as far as the broad walls reach, and falls behind them
   const [a, b, c, d] = SCHOOL_COURT, box = (x0: number, z0: number, x1: number, z1: number): Vec2[] => [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
-  levels.push([STRIP_YARD, 9.95 - lift], [box(80.3, -519.8, 94.2, -518.7), HALFWAY - 0.02 - lift], [box(99.3, -519.8, 104.2, -518.7), UPPER - 0.02 - lift], [box(103.2, -518.7, 108.9, -517.2), UPPER - 0.02 - lift]);
+  levels.push([STRIP_YARD, 9.95 - lift], ...WING_STEPS.map((x, i): [Vec2[], number] => [box(x - 0.45, -519.8, x + 0.4, -518.7), wingLevel(i) - 0.03 - lift]), ...WING_STEPS.slice(1).map((x, i): [Vec2[], number] => [box(WING_STEPS[i] + 0.4, -519.8, x - 0.45, -518.7), wingLevel(i + 1) - 0.02 - lift]), [box(96.35, -519.8, 104.2, -518.7), UPPER - 0.02 - lift], [box(103.2, -518.7, 108.9, -517.2), UPPER - 0.02 - lift]);
   const out = walkGrade({
-    ring: OUTLINE, stairs: a22Flights as Landing[], doors: [], courts: [...courts, ...parking.filter(l => A22_TAPERS.has(l.id)).map(l => l.footprint.map(q => toSite(...q)))], beds: COURTS.flatMap(c => c.lawns ?? []), pads: [...RACKS.map(r => rackRing(r, 0.3)), ...BOXES.map(([x, z, w, d]): Vec2[] => [[x - w - 0.4, z - d - 0.4], [x + w + 0.4, z - d - 0.4], [x + w + 0.4, z + d + 0.4], [x - w - 0.4, z + d + 0.4]])], keep: [], levels, walls: barriers, inside: (x, z) => has.some(on => on(x, z)), filled: 1.2, flush: true,
+    ring: OUTLINE, stairs: a22Flights.map((f, i) => ({ ...f, landing: i ? 0.45 : 0.9 })) as Landing[], doors: [], courts: [...courts, ...parking.filter(l => A22_TAPERS.has(l.id)).map(l => l.footprint.map(q => toSite(...q)))], beds: COURTS.flatMap(c => c.lawns ?? []), pads: [...RACKS.map(r => rackRing(r, 0.3)), ...BOXES.map(([x, z, w, d]): Vec2[] => [[x - w - 0.4, z - d - 0.4], [x + w + 0.4, z - d - 0.4], [x + w + 0.4, z + d + 0.4], [x - w - 0.4, z + d + 0.4]])], keep: [], levels, walls: barriers, inside: (x, z) => has.some(on => on(x, z)), filled: 1.2, flush: true,
     apart: (x, z, u, v) => walls.some(({ a, b, box }) => Math.max(x, u) >= box[0] && Math.min(x, u) <= box[2] && Math.max(z, v) >= box[1] && Math.min(z, v) <= box[3] && crosses([a, b], x, z, u, v)),
   }, world, parking.filter(l => !A22_TAPERS.has(l.id)), terrain);
   // Under the treads of the stairs, with upright sides
   const treads = a22Flights.map(({ x, z, dx, dz, width, run = 0, top, foot = top }): GradeZone => {
     const half = width / 2 - 0.05, spot = (s: number, w: number): Vec2 => [x + dx * s - dz * w, z + dz * s + dx * w];
-    return { ring: [spot(0.4, -half), spot(0.4, half), spot(run, half), spot(run, -half)], level: (u, v) => Math.max(foot - 0.03, top - (top - foot) / run * ((u - x) * dx + (v - z) * dz) - 0.25) - lift };
+    return { ring: [spot(Math.min(0.4, run / 4), -half), spot(Math.min(0.4, run / 4), half), spot(run, half), spot(run, -half)], level: (u, v) => Math.max(foot - 0.03, top - (top - foot) / run * ((u - x) * dx + (v - z) * dz) - 0.25) - lift };
   });
   // Under a building the ground has the level just outside the nearest wall, or it would come through the wall
   const outer = (x: number, z: number): number => { const ground = terrain.heightAt(...site(x, z)); return out.find(q => inRing(x, z, q.ring))?.level(x, z, ground) ?? ground; };

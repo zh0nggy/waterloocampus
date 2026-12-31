@@ -14,6 +14,7 @@ import { buildIcefield } from "./a21Icefield";
 import { Court } from "./a21Kit";
 import { buildA21Planting, surveyedTrees } from "./a21Planting";
 import { buildStadium } from "./a21Stadium";
+import { buildYard } from "./a21Yard";
 import { drawMarkedBays } from "./aCoreShared";
 import { buildEastParkingLots, buildSurveyedTrees, finalizeEastBuckets, makeEastBuckets } from "./eastShared";
 
@@ -27,7 +28,7 @@ export function buildA21Landmarks(world: WorldData, parking: ParkingLot[], pavem
   const main = new Court(b, group, terrain, "main"), house = new Court(b, group, terrain, "brh"), shed = new Court(b, group, terrain, "shed");
   buildIcefield(main); buildFieldHouse(main); buildShed(shed); buildOldShed(main); obstacles.push(...buildBrubacher(house));
   liftWalls(b);
-  obstacles.push(...buildStadium(main), ...buildGarden(main, (x, z) => terrain.heightAt(...site(x, z)) - main.floor));
+  obstacles.push(...buildStadium(main), ...buildGarden(main, (x, z) => terrain.heightAt(...site(x, z)) - main.floor), ...buildYard(main));
   buildEastParkingLots(paved, b, pavement, terrain, near, 2100421, [], A21_LOT_IDS);
   drawMarkedBays(A21_ROWS, world, b, pavement, terrain);
   const trunks: [number, number][] = [];

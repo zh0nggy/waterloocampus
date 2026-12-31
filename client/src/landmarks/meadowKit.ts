@@ -5,6 +5,7 @@ import type { EastBuckets } from "./eastShared";
 // alike and on the same grid, so a meadow runs on without a seam.
 
 export type MeadowPlant = "gold" | "grass" | "rust";
+const REED = [0x8f9a55, 0x7d8c4b, 0xa09a5c].map(color), HEAD = color(0x6b4a30);
 const GOLD = [0xc7a53f, 0xb8963a].map(color), STEM = color(0x62803d), GRASS = [0x7d8c4b, 0x8f9a55, 0x6f8444, 0xa09a5c].map(color), PLUME = [0xb9a46c, 0xa3835c, 0x8f6d4c].map(color);
 
 /** Spacing of the tall grass, and the corner its grid starts from, in plot metres. */
@@ -34,4 +35,13 @@ export function drawMeadowPlant(b: EastBuckets, e: number, n: number, y: number,
   // Flowers stand in thin plumes over a low cushion of leaves
   addPrism(b.foliage, e, n, y, y + h * 0.6, r * 0.85, r * 0.6, 6, STEM);
   for (let i = 0; i < 9; i++) { const a = i * 2.4 + k, d = r * (0.1 + i * 0.09), p = e + Math.cos(a) * d, q = n + Math.sin(a) * d, tall = h * (0.8 + chance(x + i, z, 5) * 0.32); addPrism(b.foliage, p, q, y + h * 0.35, y + tall * 0.75, 0.02, 0.075, 3, STEM, false); addPrism(b.foliage, p, q, y + tall * 0.7, y + tall, 0.085, 0.015, 3, GOLD[(k + i) % 2], false); }
+}
+
+/** Reeds beside the water: a few stiff stalks, every second one with a brown head. */
+export function drawReeds(b: EastBuckets, e: number, n: number, y: number, r: number, h: number, x: number, z: number): void {
+  const k = Math.floor(chance(x, z, 8) * 15);
+  for (let i = 0; i < 5; i++) {
+    const a = i * 2.4 + k, p = e + Math.cos(a) * r * 0.6, q = n + Math.sin(a) * r * 0.6, tall = h * (0.75 + chance(x + i, z, 5) * 0.35);
+    addPrism(b.foliage, p, q, y, y + tall, 0.05, 0.13, 5, REED[(k + i) % 3]); if (i % 2) addPrism(b.foliage, p, q, y + tall, y + tall + 0.32, 0.035, 0.035, 5, HEAD);
+  }
 }

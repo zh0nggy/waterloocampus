@@ -7,6 +7,7 @@ import { color } from "./a05Shell";
 import type { Face } from "./a14Kit";
 import type { Court } from "./a21Kit";
 import { addFlatCap } from "./eastShared";
+import { straightTops } from "./straightFence";
 
 // Brubacher House, a farmhouse of fieldstone from 1850, with its porch to the north, the gallery over the cellar door to the
 // south and a shed beside the garden. A small shed stands in its car park.
@@ -86,9 +87,9 @@ export function buildOldShed(m: Court): void {
   m.roof(OLD_SHED, OLD_SHED_FLOOR + OLD_SHED_EAVE, OLD_SHED_FLOOR + OLD_SHED_EAVE + 0.95, METAL, { over: 0.2, gable: true, wall: SHUTTER, fascia: TRIM, clad: "siding" });
   m.each(LOT_SHED, (f, at, y, door) => f.door(at, y, door.width, { col: TRIM, frame: WOOD, glass: 0, h: 2 }));
 }
-export const GARDEN: [x: number, z: number][] = [[-400.0, -747.9], [-396.5, -747.2], [-399.4, -750.75], [-395.9, -750.0]];
-/** Raised beds with vegetables, the split-rail fence south of the house and the ring of stones on the west lawn. */
-export const RAILS: Vec2[] = [[-405.4, -744.7], [-390.6, -742.6], [-372, -740.6], [-354, -738.9]], CIRCLE: Vec2 = [-435.8, -775.4];
+export const GARDEN: [x: number, z: number][] = [[-402.5, -747.4], [-398.9, -746.7], [-402, -744], [-398.4, -743.3]];
+/** Raised beds with vegetables and the split-rail fence south of the house. */
+export const RAILS: Vec2[] = [[-394.6, -741.8], [-388, -741.9], [-374, -743.2], [-361.8, -744.4]];
 export function buildGarden(m: Court, low: (x: number, z: number) => number): Obstacle[] {
   const { b } = m, out: Obstacle[] = [], angle = -0.208, [c, s] = [Math.cos(angle), Math.sin(angle)], turn = (x: number, z: number, u: number, v: number): Vec2 => [x + c * u + s * v, z - s * u + c * v];
   for (const [x, z] of GARDEN) {
@@ -97,7 +98,10 @@ export function buildGarden(m: Court, low: (x: number, z: number) => number): Ob
     for (let i = -3; i < 4; i++) for (let j = -2; j < 3; j++) { const [p, q] = turn(x, z, i * 0.42, j * 0.44); m.tube([[p, y + 0.33, q], [p, y + 0.5 + 0.1 * ((i + j + 6) % 3), q]], 0.13, SAGE, 6); }
   }
   const POST = color(0x5c4a38);
-  RAILS.slice(1).forEach((q, i) => { const p = RAILS[i], l = Math.hypot(q[0] - p[0], q[1] - p[1]), n = Math.round(l / 2.8); for (let k = 0; k <= n; k++) { const x = p[0] + (q[0] - p[0]) * k / n, z = p[1] + (q[1] - p[1]) * k / n, y = low(x, z); if (k || !i) m.tube([[x, y - 0.2, z], [x, y + 1.15, z]], 0.075, POST, 6); if (k === n) continue; const u = p[0] + (q[0] - p[0]) * (k + 1) / n, w = p[1] + (q[1] - p[1]) * (k + 1) / n, h = low(u, w); for (const t of [0.5, 0.95]) m.tube([[x, y + t, z], [u, h + t, w]], 0.05, POST, 5); const d: Vec2 = [-(w - z) / l * n * 0.05, (u - x) / l * n * 0.05]; out.push({ footprint: ([[x + d[0], z + d[1]], [u + d[0], w + d[1]], [u - d[0], w - d[1]], [x - d[0], z - d[1]]] as Vec2[]).map(r => m.at(...r)), maxY: m.floor + Math.max(y, h) + 1 }); } });
-  { const [x, z] = CIRCLE; for (let i = 0; i < 20; i++) { const a = i / 20 * Math.PI * 2, u = x + Math.cos(a) * 1.9, v = z + Math.sin(a) * 1.9, y = low(u, v), t = [-Math.sin(a) * 0.32, Math.cos(a) * 0.32]; m.tube([[u - t[0], y + 0.16, v - t[1]], [u + t[0], y + 0.16, v + t[1]]], 0.17, SHUTTER, 6); } out.push({ footprint: Array.from({ length: 12 }, (_, i): Vec2 => m.at(x + Math.cos(i * Math.PI / 6) * 2.05, z + Math.sin(i * Math.PI / 6) * 2.05)), maxY: m.floor + low(x, z) + 0.35 }); }
+const posts = straightTops(RAILS, 1.1, low, 2.8);
+  posts.forEach((p, i) => {
+    m.tube([[p.x, p.ground - 0.2, p.z], [p.x, p.top, p.z]], 0.075, POST, 6); const q = posts[i + 1]; if (!q) return; for (const t of [0.15, 0.6]) m.tube([[p.x, p.top - t, p.z], [q.x, q.top - t, q.z]], 0.05, POST, 5);
+    const l = Math.hypot(q.x - p.x, q.z - p.z), [u, v] = [-(q.z - p.z) / l * 0.05, (q.x - p.x) / l * 0.05]; out.push({ footprint: ([[p.x + u, p.z + v], [q.x + u, q.z + v], [q.x - u, q.z - v], [p.x - u, p.z - v]] as Vec2[]).map(r => m.at(...r)), maxY: m.floor + Math.max(p.top, q.top) });
+  });
   return out;
 }

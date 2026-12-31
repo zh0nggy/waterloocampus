@@ -37,6 +37,7 @@ const MIME = {
   ".css": "text/css; charset=utf-8",
   ".json": "application/json; charset=utf-8",
   ".bin": "application/octet-stream",
+  ".glb": "model/gltf-binary",
   ".png": "image/png",
   ".webp": "image/webp",
   ".svg": "image/svg+xml",

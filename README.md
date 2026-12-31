@@ -59,7 +59,8 @@ students follow the same campus paths.
 | Run / jump | Hold Shift / press Space |
 | Look around / zoom | Drag or click to capture the mouse (Esc to release) / scroll |
 | Switch between third and first person | V |
-| Ride or dismount | B, then W to pedal and A/D to steer |
+| Spawn or recall the bike | B |
+| Mount or dismount | E near the bike, then W to pedal and A/D to steer |
 | Change and save your outfit on this device | C |
 | Choose a destination or drop a pin, then walk or teleport | M |
 | Show controls | / |
@@ -140,10 +141,10 @@ The playable campus (`363.1 ha`, `744` buildings, `177` parking lots) is separat
 - [x] **A19 — REV & MKV Residences** (`11.8 ha`, 8 bldgs / 5 lots, `?pos=-870,17`) — Ron Eydt Village (N/S/Central), Mackenzie King Village, Tutor's Houses, REV Rd Bridge & Laurel Creek west (`westResidences.ts`, `streetscape.ts`)
 
 ### North Campus, Columbia Lake & R&T Park (`A20–A23`)
-- [ ] **A20 — Columbia Lake & West Shoreline** (`21.4 ha`, 0 bldgs / 0 lots, `?pos=-952,489`) — Columbia Lake, island, north ponds, shoreline trails, Columbia St W west end (`columbiaNorth.ts`, `water.ts`)
-- [ ] **A21 — Columbia Icefield & Warrior Field** (`13.5 ha`, 6 bldgs / 4 lots, `?pos=-564,483`) — Columbia Icefield (CIF), Feridun Hamdullahpur Field House, Warrior Field, Brubacher House (`columbiaNorth.ts`, `streetscape.ts`)
-- [ ] **A22 — Optometry & East Hagey–Columbia** (`12.9 ha`, 4 bldgs / 7 lots, `?pos=-222,718`) — School of Optometry & Vision Science, Bright Starts ELC, innoTECH Building, Lot X, Hagey/Columbia (`columbiaNorth.ts`, `streetscape.ts`)
-- [ ] **A23 — R&T Park North (OpenText & Accelerator)** (`12.8 ha`, 5 bldgs / 5 lots, `?pos=-639,751`) — OpenText Buildings 1 & 2, Accelerator Building, Frank Tompa Dr roundabout & R&T lots (`columbiaNorth.ts`, `streetscape.ts`)
+- [x] **A20 — Columbia Lake & West Shoreline** (`21.4 ha`, 0 bldgs / 0 lots, `?pos=-952,489`) — Columbia Lake, island, north ponds, shoreline trails, Columbia St W west end (`columbiaNorth.ts`, `water.ts`)
+- [x] **A21 — Columbia Icefield & Warrior Field** (`13.5 ha`, 6 bldgs / 4 lots, `?pos=-564,483`) — Columbia Icefield (CIF), Feridun Hamdullahpur Field House, Warrior Field, Brubacher House (`columbiaNorth.ts`, `streetscape.ts`)
+- [x] **A22 — Optometry & East Hagey–Columbia** (`12.9 ha`, 4 bldgs / 7 lots, `?pos=-222,718`) — School of Optometry & Vision Science, Bright Starts ELC, innoTECH Building, Lot X, Hagey/Columbia (`columbiaNorth.ts`, `streetscape.ts`)
+- [x] **A23 — R&T Park North (OpenText & Accelerator)** (`12.8 ha`, 5 bldgs / 5 lots, `?pos=-639,751`) — OpenText Buildings 1 & 2, Accelerator Building, Frank Tompa Dr roundabout & R&T lots (`columbiaNorth.ts`, `streetscape.ts`)
 
 ### Westmount South / Beechwood Residential (`A24–A28`)
 - [ ] **A24 — Beechwood NW** (`14.6 ha`, 97 bldgs / 0 lots, `?pos=-856,-293`) — Academy Cres, Old Post Rd, Old Post Crossing, Post Horn Pl, Westmount Rd west (`westmountSouth.ts`, `streetscape.ts`)

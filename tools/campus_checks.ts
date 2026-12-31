@@ -10,6 +10,7 @@ import { a21Fields } from "../client/src/a21Site";
 import { pointInRing } from "../client/src/pavement";
 import type { Terrain } from "../client/src/terrain";
 import { ZONES } from "../client/src/zones";
+import { mouthFaults } from "./field_checks";
 import { crossedFaults, jointFaults } from "./fit_checks";
 
 // Checks of the whole map in one go, for faults that the user asked to look for everywhere (A17, 2026-12-30): joints between
@@ -160,11 +161,14 @@ function slitFaults(scene: THREE.Object3D): string[] {
   return slits ? [`${slits} upright kerb faces are drawn with a depth bias`] : [];
 }
 
+/** Drives that meet a slanted edge of a lot. They join it with a small cut corner, without a wedge of lawn between (viewed on 2026-12-30). */
+const SLANTED: Vec2[] = [[485.6, -610.6], [898.4, 283], [1212.6, -243], [-255.6, 27.4]];
+
 export function checkWholeCampus(scene: THREE.Object3D, world: WorldData, terrain: Terrain): void {
   const layers = (scene.userData.paving ?? []) as Layer[];
   const joints = jointFaults(layers, (x, z) => !SQUARE.some(([, places]) => places.some(([a, b]) => Math.hypot(a - x, b - z) < 1.5)), [SOIL], ROADS).map(([, text]) => { const [x, z] = text.split(" at ")[1].split(",").map(Number); return `${text} (${areaOf(x, z)})`; });
-  const rows = flightEdges(terrain), edges = openEdges(rows, facesNear(scene, besideDrops(rows))), crossings = crossingFaults(layers, world), fields = fieldFaults(scene, terrain), paint = paintDown(scene), faults = [...slitFaults(scene), ...crossedFaults((world.parking ?? []).flatMap(l => [l.footprint, ...(l.holes ?? [])].map((ring, i): [string, Vec2[]] => [i ? `island ${i} in lot ${l.id}` : `lot ${l.id}`, ring]))).map(f => f[1]), ...paint.faults, ...joints, ...edges.faults, ...crossings.faults, ...fields.faults];
-  assert(layers.length > 100 && edges.checked > 500 && crossings.checked > 80 && fields.checked > 3 && paint.checked > 1000, `The campus checks saw too little: ${[layers.length, edges.checked, crossings.checked, fields.checked, paint.checked]}`);
+  const rows = flightEdges(terrain), edges = openEdges(rows, facesNear(scene, besideDrops(rows))), crossings = crossingFaults(layers, world), fields = fieldFaults(scene, terrain), paint = paintDown(scene), mouths = mouthFaults(world.paths, world.parking ?? [], (x, z) => !SLANTED.some(([a, b]) => Math.hypot(a - x, b - z) < 0.5)), faults = [...mouths.faults.map(f => f[1]), ...slitFaults(scene), ...crossedFaults((world.parking ?? []).flatMap(l => [l.footprint, ...(l.holes ?? [])].map((ring, i): [string, Vec2[]] => [i ? `island ${i} in lot ${l.id}` : `lot ${l.id}`, ring]))).map(f => f[1]), ...paint.faults, ...joints, ...edges.faults, ...crossings.faults, ...fields.faults];
+  assert(layers.length > 100 && edges.checked > 500 && crossings.checked > 80 && fields.checked > 3 && paint.checked > 1000 && mouths.checked > 40, `The campus checks saw too little: ${[layers.length, edges.checked, crossings.checked, fields.checked, paint.checked, mouths.checked]}`);
   assert(!faults.length, `${faults.length} faults across the campus:\n  ${faults.join("\n  ")}`);
-  console.log(`Campus: straight joints in ${layers.length} pieces of paving, rails at ${edges.checked} edges, ${crossings.checked} ends of crossings, and no plants on sports fields.`);
+  console.log(`Campus: straight joints in ${layers.length} pieces of paving, rails at ${edges.checked} edges, ${crossings.checked} ends of crossings, ${mouths.checked} drives that meet lots at full width, and no plants on sports fields.`);
 }

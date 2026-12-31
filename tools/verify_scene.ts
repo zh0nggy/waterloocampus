@@ -12,7 +12,7 @@
  *   7. Walking the landmark circuit, cycling, jumping and blocking at the sign
  *
  * Usage:
- *   npm run verify
+ *   npm run verify   (tools/verify.mjs: one run at a time, shared by every chat)
  */
 import fs from "node:fs";
 import assert from "node:assert/strict";
@@ -69,6 +69,8 @@ import { checkTechnologyPark } from "./a23_checks";
 import { checkColumbiaLake } from "./a20_checks";
 import { checkUniversityColleges } from "./a17_checks";
 import { checkWholeCampus } from "./campus_checks";
+import { checkGreenSpaces } from "./green_checks";
+import { checkMapEdge } from "./edge_checks";
 import { checkWcri } from "./a06_checks";
 import { e5Point, e6Doors, e7Court } from "../client/src/a02Access";
 import { platformBays, platformEdge, tprToEN } from "../client/src/transitPlaza";
@@ -311,16 +313,29 @@ function checkExplorer(world: WorldData, terrain: Terrain, obstacles: Obstacle[]
   player.teleport(start.e, start.n, start.yaw);
   const y = pos.y;
   player.update(dt, { jump: true });
-  assert(pos.y > y && !player.grounded && !player.toggleBike(), "Cannot mount in midair");
+  assert(pos.y > y && !player.grounded && !player.spawnBike() && !player.toggleBike(), "Cannot use the bike in midair");
   for (let i = 0; i < 24; i++) player.update(dt);
   assert(player.grounded && Math.abs(pos.y - y) < 0.01, "Jump should land back on the path");
 
   // Facing the narrow side of the sign at full cycling speed must not tunnel through it.
   player.teleport(SIGN[0] + 6 * Math.sin(SIGN_YAW), SIGN[1] - 6 * Math.cos(SIGN_YAW), SIGN_YAW);
-  assert(player.toggleBike());
+  assert(!player.toggleBike(), "Mounting requires a bike");
+  assert(player.spawnBike() && player.bikeNearby && !player.riding, "Spawning leaves the player on foot");
+  const parked = player.character.bike.position.clone();
+  assert(player.toggleBike() && player.switchingBike && !player.riding);
+  assert(!player.toggleBike() && !player.spawnBike(), "Ignore repeated input during the mount");
+  for (let i = 0; i < 20; i++) player.update(0.1);
+  assert(player.riding && !player.switchingBike && pos.distanceTo(parked) < 0.01);
   for (let i = 0; i < 10; i++) player.update(0.1, { forward: 1, sprint: true });
   const depth = (pos.x - SIGN[0]) * Math.sin(SIGN_YAW) - (-pos.z - SIGN[1]) * Math.cos(SIGN_YAW);
   assert(depth > 0.8 && depth < 2, "Bike must stop before the sign");
+  parked.copy(player.character.bike.position);
+  assert(player.toggleBike() && player.switchingBike);
+  for (let i = 0; i < 15; i++) player.update(0.1);
+  assert(!player.riding && player.bikeNearby && pos.distanceTo(parked) > 0.4);
+  for (let i = 0; i < 25; i++) player.update(0.1, { forward: -1 });
+  assert(player.character.bike.position.equals(parked) && !player.toggleBike(), "Parked bike stays behind");
+  assert(player.spawnBike() && player.bikeNearby, "B brings the bike back");
   console.log(`Explorer: ${destinations.length} walks, jump and bike collision passed.`);
 }
 
@@ -913,51 +928,39 @@ function checkTerrainSnapshot(terrain: Terrain) {
   console.log(`Terrain cache: ${terrain.refinedCells.size} refined cells and their normals match.`);
 }
 
-async function main() {
-  const world = await loadWorld("/data/world.json");
-  const terrain = await Terrain.load("/data/terrain.json");
-  const scene = new THREE.Scene();
-  const obstacles = buildScene(scene, world, terrain, 1);
-  indexDownRays(scene);
-  checkTerrainSnapshot(terrain);
-  checkExplorer(world, terrain, obstacles);
-  checkFinishedGrade(world, terrain, obstacles);
-  checkResidences(world, terrain, obstacles);
-  checkPlazaGrade(world, terrain, obstacles);
-  // The plaza checks lay out their lots again, so count the scene's cars first.
-  checkLotsAndCrossings(scene, world, terrain);
-  checkWholeCampus(scene, world, terrain);
-  checkPlazaBuildings(scene, world, terrain);
-  checkEastCampusGround(world, terrain, obstacles);
-  checkEastCampusFacades(scene, terrain);
-  checkParkedBuses(world, scene, terrain);
-  checkWcri(scene, world, terrain, obstacles);
-  checkColumbiaNorth(scene, world, terrain, obstacles);
-  checkLesterAlbert(scene, world, terrain, obstacles);
-  checkBataviaAlbert(scene, world, terrain, obstacles);
-  checkSeagramLots(scene, world, terrain, obstacles);
-  checkSeagramPark(scene, world, terrain, obstacles);
-  checkWestmountBauer(scene, world, terrain, obstacles);
-  checkParkBauer(scene, world, terrain, obstacles);
-  checkEngineeringQuad(scene, world, terrain, obstacles);
-  checkSouthCampus(scene, world, terrain, obstacles);
-  checkScienceQuarter(scene, world, terrain, obstacles);
-  checkNorthCampus(scene, world, terrain, obstacles);
-  checkVillage(scene, world, terrain, obstacles);
-  checkWestResidences(scene, world, terrain, obstacles);
-  checkIcefield(scene, world, terrain, obstacles);
-  checkOptometry(scene, world, terrain, obstacles);
-  checkTechnologyPark(scene, world, terrain, obstacles);
-  checkColumbiaLake(scene, world, terrain, obstacles);
-  checkUniversityColleges(scene, world, terrain, obstacles);
+/** What each area's checks found. `tools/verify.mjs` shares this with every chat that waits for the run. */
+const results: { name: string; ok: boolean; seconds: number; error?: string }[] = [];
+
+/** Run one area's checks. A failure is recorded and the other areas still run. */
+function area(name: string, check: () => void): void {
+  const start = performance.now();
+  let error: string | undefined;
+  try {
+    check();
+  } catch (e) {
+    error = e instanceof assert.AssertionError ? e.message : e instanceof Error ? e.stack ?? e.message : String(e);
+    console.error(`${name} FAILED: ${error}`);
+  }
+  const seconds = (performance.now() - start) / 1000;
+  const earlier = results.find(r => r.name === name);
+  if (!earlier) results.push({ name, ok: !error, seconds, error });
+  else {
+    earlier.ok &&= !error;
+    earlier.seconds += seconds;
+    if (error) earlier.error = earlier.error ? `${earlier.error}\n${error}` : error;
+  }
+}
+
+function checkSigns(): void {
   // Numbers such as 134A may stay. The only words are STOP and the cut letters of the WATERLOO sign.
   const wordy = [...signText].filter(text => text !== "STOP" && /\p{L}{2}/u.test(text));
   assert(!wordy.length, `Signs with words: ${wordy.join(", ")}`);
   const lettered = (fs.readdirSync("client/src", { recursive: true }) as string[]).filter(f => f.endsWith(".ts") && /generateShapes|TextGeometry/.test(fs.readFileSync(`client/src/${f}`, "utf8"))).map(f => f.replaceAll("\\", "/"));
   assert.deepEqual(lettered, ["landmarks/ringRoadDetails.ts"], "Only the WATERLOO sign has cut letters");
-  checkPhillipLester(scene, world, terrain);
-  checkPhillipNorth(scene, world, terrain, obstacles);
-  checkTransport(scene, terrain);
+}
+
+/** Vertices, lots, cars and paving of the finished scene, across every area. */
+function checkGeometry(scene: THREE.Scene, world: WorldData, terrain: Terrain): void {
   const probes = districtProbes(world, terrain);
   const bikeRed = new THREE.Color(0x5d666c).r;
 
@@ -1241,14 +1244,66 @@ async function main() {
   for (const s of splitLevelAdvisories.slice(0, 10)) console.log(`  - ${s}`);
 
   const failed = nanVerts > 0 || steepA05.length > 0 || steepA01Area > 0.05 || nonFlatLots > 0 || totalWithinOverlaps > 0 || crossOverlaps > 0 || failingPavement > 0;
-  if (failed) {
-    console.error("\nVERIFICATION FAILED.");
-    process.exit(1);
-  }
-  console.log("\nVERIFICATION PASSED.");
+  assert(!failed, "The sweep of the finished scene found faults, listed in the log above");
+}
+
+async function main() {
+  const world = await loadWorld("/data/world.json");
+  const terrain = await Terrain.load("/data/terrain.json");
+  const scene = new THREE.Scene();
+  const obstacles = buildScene(scene, world, terrain, 1);
+  indexDownRays(scene);
+  area("Terrain cache", () => checkTerrainSnapshot(terrain));
+  area("Walking and cycling", () => checkExplorer(world, terrain, obstacles));
+  area("A05", () => checkFinishedGrade(world, terrain, obstacles));
+  area("A01", () => checkResidences(world, terrain, obstacles));
+  area("A02", () => checkPlazaGrade(world, terrain, obstacles));
+  // The plaza checks lay out their lots again, so count the scene's cars first.
+  area("A02", () => checkLotsAndCrossings(scene, world, terrain));
+  area("Whole campus", () => checkWholeCampus(scene, world, terrain));
+  area("Green spaces", () => checkGreenSpaces(world, terrain, obstacles, scene.getObjectByName("water-surface") as THREE.Mesh));
+  area("A02", () => checkPlazaBuildings(scene, world, terrain));
+  area("A03", () => checkEastCampusGround(world, terrain, obstacles));
+  area("A03", () => checkEastCampusFacades(scene, terrain));
+  area("A03", () => checkParkedBuses(world, scene, terrain));
+  area("A06", () => checkWcri(scene, world, terrain, obstacles));
+  area("A04", () => checkColumbiaNorth(scene, world, terrain, obstacles));
+  area("A07", () => checkLesterAlbert(scene, world, terrain, obstacles));
+  area("A08", () => checkBataviaAlbert(scene, world, terrain, obstacles));
+  area("A09", () => checkSeagramLots(scene, world, terrain, obstacles));
+  area("A10", () => checkSeagramPark(scene, world, terrain, obstacles));
+  area("A11", () => checkWestmountBauer(scene, world, terrain, obstacles));
+  area("A12", () => checkParkBauer(scene, world, terrain, obstacles));
+  area("A14", () => checkEngineeringQuad(scene, world, terrain, obstacles));
+  area("A13", () => checkSouthCampus(scene, world, terrain, obstacles));
+  area("A15", () => checkScienceQuarter(scene, world, terrain, obstacles));
+  area("A16", () => checkNorthCampus(scene, world, terrain, obstacles));
+  area("A18", () => checkVillage(scene, world, terrain, obstacles));
+  area("A19", () => checkWestResidences(scene, world, terrain, obstacles));
+  area("A21", () => checkIcefield(scene, world, terrain, obstacles));
+  area("A22", () => checkOptometry(scene, world, terrain, obstacles));
+  area("A23", () => checkTechnologyPark(scene, world, terrain, obstacles));
+  area("A20", () => checkColumbiaLake(scene, world, terrain, obstacles));
+  area("A17", () => checkUniversityColleges(scene, world, terrain, obstacles));
+  area("Signs", checkSigns);
+  area("A05", () => checkPhillipLester(scene, world, terrain));
+  area("A06", () => checkPhillipNorth(scene, world, terrain, obstacles));
+  area("A02", () => checkTransport(scene, terrain));
+  area("Finished scene", () => checkGeometry(scene, world, terrain));
+  area("Map edge", () => checkMapEdge(scene, world, terrain));
+
+  results.sort((a, b) => a.name.localeCompare(b.name));
+  console.log("\nResults by area:");
+  for (const r of results) console.log(`  ${r.ok ? "passed" : "FAILED"}  ${r.name}`);
+  const passed = results.every(r => r.ok);
+  if (process.env.VERIFY_RESULT) fs.writeFileSync(process.env.VERIFY_RESULT, JSON.stringify({ passed, areas: results }));
+  console.log(passed ? "\nVERIFICATION PASSED." : "\nVERIFICATION FAILED.");
+  if (!passed) process.exitCode = 1;
 }
 
 main().catch((e) => {
   console.error(e);
+  const error = e instanceof Error ? e.stack ?? e.message : String(e);
+  if (process.env.VERIFY_RESULT) fs.writeFileSync(process.env.VERIFY_RESULT, JSON.stringify({ passed: false, areas: [{ name: "Building the scene", ok: false, seconds: 0, error }] }));
   process.exit(1);
 });

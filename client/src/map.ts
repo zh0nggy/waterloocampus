@@ -4,7 +4,7 @@ import type { FootprintCollider } from "./collision";
 import type { WalkTrail } from "./walkTrail";
 import { STATUS_COLOR, ZONE_COLOR, ZONES, zoneAt, zoneBorders, type ZoneStatus } from "./zones";
 
-// Muted, label-free map style matching docs/campus_verification_areas.png.
+// Shared base map. Only the full map draws area names.
 const COLORS = {
   outOfBounds: "#728a5f",
   borderStroke: "rgba(30, 34, 54, 0.45)",
@@ -23,8 +23,8 @@ const COLORS = {
   buildingShadow: "rgba(70, 60, 40, 0.22)",
   building: "#ebe4d4",
   buildingEdge: "#8a8478",
-  arrowFill: "#fffaf2",
-  arrowEdge: "#b8860b",
+  arrowFill: "#fff",
+  arrowEdge: "#1d2932",
   cone: "rgba(255, 250, 240, 0.32)",
   marker: "#e4b429",
   ink: "rgba(20, 24, 50, 0.55)",
@@ -36,6 +36,30 @@ const BAKE_SCALE = 1.5; // bake-canvas pixels per metre (minimap source image)
 const PAD_M = 60;
 const MINI_RADIUS_M = 105; // metres from the centre to the minimap's edge
 const BIG_MARGIN_PX = 0;
+
+// Label centres in percentages of the north-up map, based on docs/campus_areas_delimited.png.
+// Compact placements give the smaller University Plaza and academic labels room to wrap.
+type LabelStyle = "main" | "district" | "lake" | "park" | "neighbourhood" | "local";
+type AreaLabel = [style: LabelStyle, name: string, x: number, y: number, compact?: [x: number, y: number]];
+const AREA_LABELS: AreaLabel[] = [
+  ["main", "Main Campus", 50, 53.1, [40.5, 56.8]],
+  ["district", "The Colleges", 40, 63.3, [33.5, 67]],
+  ["district", "South Village", 80.6, 53.3, [84, 55]],
+  ["district", "West Village", 20.1, 45.6],
+  ["district", "North Campus", 35, 19.9, [31, 19.5]],
+  ["district", "East Campus", 64.1, 26.3, [66, 23]],
+  ["lake", "Columbia\nLake", 6.35, 24.5],
+  ["park", "Waterloo Park", 82, 79.9],
+  ["neighbourhood", "Beechwood", 23.1, 82.1],
+  ["neighbourhood", "Northdale", 86.3, 21.7, [86, 16]],
+  ["neighbourhood", "Research +\nTech Park", 22.2, 8.5],
+  ["neighbourhood", "Columbia Tech Corridor", 61.8, 6.3],
+  ["local", "SLC / Math\n& Science", 44, 41.6, [39, 41]],
+  ["local", "Davis Centre\n+ Health", 49, 30.5, [45, 30.5]],
+  ["local", "Engineering\n& Physics", 62.5, 46.5, [61.5, 48.7]],
+  ["local", "Arts &\nEnvironment", 57.3, 69],
+  ["local", "University\nPlaza", 72.75, 41.15, [76.5, 39.8]],
+];
 
 interface Bounds { minX: number; minY: number; maxX: number; maxY: number }
 
@@ -78,6 +102,7 @@ export class CampusMap {
   private dpr = 1;
 
   private dirty = true;
+  private requestedMapFonts = false;
   private marker: { x: number; y: number } | null = null;
   private mapSession = 0;
   private player = { x: 0, y: 0, yaw: 0 };
@@ -179,6 +204,7 @@ export class CampusMap {
 
     this.miniCtx = mini.getContext("2d")!;
     this.bigCtx = ui.canvas.getContext("2d")!;
+    ui.canvas.setAttribute("aria-description", AREA_LABELS.map(([, name]) => name.replace("\n", " ")).join(", "));
     this.resize();
     addEventListener("resize", () => this.resize());
     if (!document.body.classList.contains("loading")) this.scheduleBackgroundBake();
@@ -231,6 +257,13 @@ export class CampusMap {
     if (open) {
       this.cb.onOpen();
       this.ui.back.showModal();
+      if (!this.requestedMapFonts) {
+        this.requestedMapFonts = true;
+        // Canvas text needs a repaint once the web fonts replace the system fallbacks.
+        for (const font of ['650 16px "Source Sans 3"', 'italic 640 16px Lora']) {
+          document.fonts.load(font).then(() => { this.dirty = true; }).catch(() => { /* Keep the fallback. */ });
+        }
+      }
       this.resize();
       this.updateFooter();
       this.syncTrailUi(zoneAt(this.player.x, this.player.y));
@@ -502,10 +535,10 @@ export class CampusMap {
     g.fillStyle = COLORS.cone;
     g.beginPath();
     g.moveTo(0, 0);
-    g.arc(0, 0, 52 * u, -Math.PI / 2 - 0.55, -Math.PI / 2 + 0.55);
+    g.arc(0, 0, Math.min(52 * u, half * 0.78), -Math.PI / 2 - 0.55, -Math.PI / 2 + 0.55);
     g.closePath();
     g.fill();
-    drawArrow(g, 0, 0, 0, u);
+    drawArrow(g, 0, 0, 0, Math.max(0.75 * u, size / 120));
     g.restore();
   }
 
@@ -563,6 +596,7 @@ export class CampusMap {
     g.closePath();
     g.fill();
     g.restore();
+    drawAreaLabels(g, bx, by, bw, bh, u);
     drawArrow(g, px, py, this.player.yaw, u * 1.15);
 
     if (this.marker) drawPin(g, s * this.marker.x + tx, -s * this.marker.y + ty, u * 1.2);
@@ -576,9 +610,13 @@ export class CampusMap {
     // Size the big map to the playable area's aspect ratio so nothing outside the border is shown.
     const { minX, minY, maxX, maxY } = this.bounds;
     const aspect = (maxX - minX) / (maxY - minY);
-    const maxW = Math.min(innerWidth * 0.92, 900) - 20;
+    // On short landscape screens the controls sit beside the map to keep the names legible.
+    const sidePanel = innerWidth >= 560 && innerHeight <= 480;
+    this.ui.back.classList.toggle("map-landscape", sidePanel);
+    const maxW = sidePanel ? innerWidth - 248 : Math.min(innerWidth - (innerWidth <= 640 ? 52 : 64), 880);
     const trailExtra = this.walkTrail ? 52 : 0;
-    const maxH = Math.max(140, Math.min(innerHeight - (innerWidth < 640 ? 218 : 174) - trailExtra, 700));
+    const reserved = sidePanel ? 56 : (innerWidth <= 640 ? 218 : 174) + trailExtra;
+    const maxH = Math.max(220, Math.min(innerHeight - reserved, 700));
     const cssW = Math.min(maxW, maxH * aspect);
     c.style.width = `${Math.round(cssW)}px`;
     c.style.height = `${Math.round(cssW / aspect)}px`;
@@ -691,6 +729,51 @@ export class CampusMap {
   }
 }
 
+function drawAreaLabels(
+  g: CanvasRenderingContext2D, left: number, top: number, width: number, height: number, dpr: number,
+): void {
+  const cssWidth = width / dpr;
+  // Ease back to the geographic centres as more room becomes available.
+  const compact = Math.max(0, Math.min(1, (560 - cssWidth) / 220));
+  // Below 320 CSS pixels, shrink the whole type scale together to keep neighbouring labels apart.
+  const unit = Math.min(dpr, width / 320);
+  const districtSize = Math.max(12 * unit, width * 0.0223);
+  const styles: Record<LabelStyle, [size: number, weight: number, color: string]> = {
+    main: [Math.max(14 * unit, width * 0.0291), 760, "#142d44"],
+    district: [districtSize, 650, "#20354a"],
+    lake: [districtSize, 640, "#075d90"],
+    park: [districtSize, 640, "#00613c"],
+    neighbourhood: [Math.max(11 * unit, width * 0.0191), 580, "#435163"],
+    local: [Math.max(9.5 * unit, width * 0.014), 580, "#344f68"],
+  };
+  g.save();
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  g.lineJoin = "round";
+  g.strokeStyle = "#fffefa";
+  for (const [style, name, x, y, small] of AREA_LABELS) {
+    const [size, weight, color] = styles[style];
+    const natural = style === "park" || style === "lake";
+    g.font = natural ? `italic ${weight} ${size}px Lora, Georgia, serif` : `${weight} ${size}px "Source Sans 3", sans-serif`;
+    g.fillStyle = color;
+    g.lineWidth = Math.max(2.2 * unit, size * 0.185);
+    const cx = small ? x + (small[0] - x) * compact : x;
+    const cy = small ? y + (small[1] - y) * compact : y;
+    const wrap = cssWidth <= 500 && ((style === "district" && name !== "East Campus") ||
+      style === "park" || name === "Columbia Tech Corridor");
+    const lines = (wrap ? name.replace(/ (\S+)$/, "\n$1") : name).split("\n");
+    const halfWidth = Math.max(...lines.map(line => g.measureText(line).width)) / 2 + g.lineWidth;
+    const px = left + Math.max(halfWidth, Math.min(width - halfWidth, width * cx / 100));
+    const py = top + height * cy / 100;
+    for (const [i, line] of lines.entries()) {
+      const baseline = py + (i - (lines.length - 1) / 2) * size * 1.04;
+      g.strokeText(line, px, baseline);
+      g.fillText(line, px, baseline);
+    }
+  }
+  g.restore();
+}
+
 /** Arrow at (x, y). facing uses the map convention (0 = up/north, positive = counter-clockwise). */
 function drawArrow(g: CanvasRenderingContext2D, x: number, y: number, facing: number, u: number): void {
   g.save();
@@ -704,10 +787,10 @@ function drawArrow(g: CanvasRenderingContext2D, x: number, y: number, facing: nu
   g.closePath();
   g.fillStyle = COLORS.arrowFill;
   g.strokeStyle = COLORS.arrowEdge;
-  g.lineWidth = 1.6 * u;
+  g.lineWidth = 2 * u;
   g.lineJoin = "round";
-  g.stroke();
   g.fill();
+  g.stroke();
   g.restore();
 }
 

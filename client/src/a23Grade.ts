@@ -2,7 +2,7 @@ import type { ParkingLot, Vec2, WorldData } from "@wc/shared";
 import type { GradeZone } from "./a05Grade";
 import { site, toSite } from "./a05Site";
 import { A23_WALLS, box, DATUM, DECK_RING, OPENTEXT_LINK, OT1, RAMP, ringAt } from "./a23Plans";
-import { A23_LOT_IDS, COURTS, DOORS, doorPoint, RACKS, rackRing, ROUNDABOUT } from "./a23Site";
+import { A23_LOT_IDS, COURTS, DOORS, doorPoint, onCourt, onLot, RACKS, rackRing, ROUNDABOUT, YARD } from "./a23Site";
 import { pointInRing as inRing, ringTest } from "./pavement";
 import { closed, createLattice, crosses, ringBounds, smooth } from "./siteLattice";
 import type { Terrain } from "./terrain";
@@ -65,6 +65,11 @@ export function a23Grades(terrain: Terrain, world: WorldData, others: GradeZone[
   for (const [k, d] of beyond) h[k] = Math.min(h[k], FLOOR_MOST - lift + d * 0.045);
   const foot = new Map<number, number>(); beside(closed(RAMP_FOOT), 7, (k, d) => { foot.set(k, d); }); within(RAMP_FOOT, k => { foot.set(k, 0); });
   const flush = [...foot].filter(([, d]) => !d).reduce((sum, [k], _, all) => sum + h[k] / all.length, 0); for (const [k, d] of foot) h[k] += (flush - h[k]) * smooth(1 - d / 7);
+  // The fenced yard behind OpenText 1 rises gently to the east, as in the survey. The bank to the lot south of it stays outside, and the paving beside it keeps its level
+  const yard = new Map<number, number>(); beside(closed(YARD), 2.2, (k, d) => { if (!onLot(X0 + k % W, Z0 + Math.floor(k / W))) yard.set(k, d); }); within(YARD, k => { yard.set(k, 0); });
+  const joins = (x: number, z: number) => !(x < -310 && z > -925) && (onLot(x, z) || onCourt(x, z) && !inRing(x, z, YARD)) || x < -321.5 && onCourt(x, z) && !inRing(x, z, YARD);
+  const lotNear = (x: number, z: number): number => { let near = 3.5; for (let i = -3; i <= 3; i++) for (let j = -3; j <= 3; j++) if (joins(x + i, z + j)) near = Math.min(near, Math.hypot(i, j)); return near; };
+  for (const [k, d] of yard) { const x = X0 + k % W, z = Z0 + Math.floor(k / W); h[k] += (11.66 + 0.06 * (x + 314) + 0.04 * (z + 930) - lift - h[k]) * smooth(1 - d / 2.2) * smooth((lotNear(x, z) - 0.6) / 2.6); }
   // The survey is too high at the corner of OpenText 1 beside the lower terrace, and right at a corner the lawn keeps this level
   const corner = ringAt("ot1", [[OT1[0], OT1[3]]])[0]; beside([corner, [corner[0] + 0.01, corner[1]]], 3.5, (k, d) => { h[k] += (Math.min(h[k], 10.2) - h[k]) * smooth(1.25 - d / 2.8); });
 

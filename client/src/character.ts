@@ -1,187 +1,515 @@
 import * as THREE from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { Bicycle } from "./bicycle";
-import { groundShadow, Joint } from "./joint";
+import { groundShadow } from "./joint";
 
-const jacket = 0xffbf22, skin = 0xf0b687, hair = 0x302428, bag = 0x23324a;
-const ink = 0x191e28, denim = 0x36435a, white = 0xfff8e8, gold = 0xffcb3d;
+export const CHARACTER_MODEL_URL = "/models/waterloo.glb";
+
 const SIDE = [-1, 1] as const;
-const LEG = 0.39, ARM = 0.285;
-const shade = (color: number) => new THREE.Color(color).multiplyScalar(0.64).getHex();
+const LEG = 0.39;
+const UPPER_ARM = 0.285;
+const FOREARM = 0.248;
+const SOLE_OFFSET = 0.104;
 
-function student(parent: THREE.Group) {
-  const rib = shade(jacket);
-  const hips = new Joint(parent);
-  const body = new Joint(hips);
-  body.box(jacket, [0, 0.243, 0], [0.468, 0.575, 0.327]);
-  body.box(rib, [0, -0.003, 0], [0.464, 0.098, 0.327]);
-  body.oval(jacket, [0, 0.507, 0.073], [0.524, 0.232, 0.429]);
-  body.oval(rib, [0, 0.553, 0.098], [0.455, 0.173, 0.36]);
-  body.oval(skin, [0, 0.571, -0.009], [0.18, 0.224, 0.196]);
-  body.box(bag, [0, 0.21, 0.208], [0.388, 0.491, 0.21]);
-  body.box(shade(bag), [0, 0.115, 0.314], [0.336, 0.223, 0.109]);
+// Authored clip speeds & stride lengths (from Waterloo.glb @ 60 fps):
+// Walk: 1.85 m/s over 48 frames (0.80 s) -> 1.48 m/cycle
+// Run:  5.35 m/s over 32 frames (0.5333 s) -> 2.8533 m/cycle
+// Jump: 68 frames (1.1333 s): windup 0..12, flight 12..48 (0.60 s, 0.90 m arc), landing 48..68
+const WALK_STRIDE = 1.85 * (48 / 60);
+const RUN_STRIDE = 5.35 * (32 / 60);
+const JUMP_TAKEOFF = 12 / 60;
+const JUMP_APEX = 30 / 60;
+const JUMP_AIR_HOLD = 46 / 60;
+const JUMP_TOUCHDOWN = 48 / 60;
+const JUMP_END = 68 / 60;
 
-  // Hoodie pocket, contrast drawcords, bottle and stitched W on the daypack.
-  body.box(rib, [0, 0.12, -0.154], [0.37, 0.15, 0.043]);
-  body.box(jacket, [0, 0.117, -0.161], [0.36, 0.137, 0.043]);
-  for (const s of SIDE) {
-    body.rod(white, [s * 0.066, 0.512, -0.132], [s * 0.055, 0.342, -0.181], 0.008);
-    body.rod(bag, [s * 0.176, 0.518, -0.102], [s * 0.201, 0.092, -0.122], 0.032);
-    body.box(white, [s * 0.18, 0.302, -0.158], [0.048, 0.039, 0.014]);
-    body.box(gold, [s * 0.07, 0.332, 0.319], [0.033, 0.124, 0.014], 0, -s * 0.35);
-    body.box(gold, [s * 0.024, 0.321, 0.319], [0.033, 0.097, 0.014], 0, s * 0.47);
-    body.box(ink, [s * 0.145, 0.041, 0.33], [0.042, 0.066, 0.034]);
+const { clamp, damp, lerp, smoothstep } = THREE.MathUtils;
+const AXIS_X = new THREE.Vector3(1, 0, 0);
+const tmpEuler = new THREE.Euler();
+const tmpQuat = new THREE.Quaternion();
+const tmpQuat2 = new THREE.Quaternion();
+
+export interface MountPose {
+  side: number;
+  progress: number;
+}
+
+interface LimbRig {
+  side: -1 | 1;
+  thigh: THREE.Object3D;
+  shin: THREE.Object3D;
+  foot: THREE.Object3D;
+  arm: THREE.Object3D;
+  elbow: THREE.Object3D;
+  hand: THREE.Object3D;
+  thighRestX: number;
+}
+
+interface ModelRig {
+  scene: THREE.Group;
+  hips: THREE.Object3D;
+  body: THREE.Object3D;
+  head: THREE.Object3D;
+  limbs: LimbRig[];
+  animatedJoints: THREE.Object3D[];
+  savedHipsPos: THREE.Vector3;
+  savedJointQuats: THREE.Quaternion[];
+  mixer: THREE.AnimationMixer;
+  idleAction: THREE.AnimationAction;
+  walkAction: THREE.AnimationAction;
+  runAction: THREE.AnimationAction;
+  jumpAction: THREE.AnimationAction;
+  walkDuration: number;
+  runDuration: number;
+  jumpDuration: number;
+}
+
+let cachedBufferPromise: Promise<ArrayBuffer | null> | undefined;
+
+function fetchModelBuffer(): Promise<ArrayBuffer | null> {
+  if (typeof window === "undefined" || typeof fetch !== "function") {
+    return Promise.resolve(null);
   }
-  body.box(0xb69763, [0, 0.195, 0.36], [0.278, 0.012, 0.018]);
-  body.box(gold, [0.087, 0.163, 0.375], [0.02, 0.06, 0.016]);
-  body.rod(0x77cee1, [-0.215, 0.078, 0.211], [-0.215, 0.312, 0.211], 0.048);
-  body.rod(white, [-0.215, 0.31, 0.211], [-0.215, 0.353, 0.211], 0.034);
-  body.box(bag, [-0.206, 0.097, 0.21], [0.122, 0.172, 0.138]);
-
-  const head = new Joint(body, 0, 0.565, -0.019);
-  head.box(skin, [0, 0.202, 0], [0.416, 0.414, 0.403]);
-  head.oval(hair, [0, 0.254, 0.092], [0.466, 0.429, 0.316]);
-  head.oval(hair, [0, 0.349, 0], [0.482, 0.251, 0.477]);
-  const eyes = new Joint(head, 0, 0.186, -0.199);
-  for (const s of SIDE) {
-    head.oval(skin, [s * 0.212, 0.151, 0], [0.075, 0.104, 0.079]);
-    head.oval(hair, [s * 0.19, 0.27, -0.056], [0.085, 0.179, 0.237]);
-    eyes.oval(ink, [s * 0.088, 0, 0], [0.036, 0.063, 0.023]);
-    eyes.oval(white, [s * 0.088 - 0.004, 0.01, -0.01], [0.012, 0.014, 0.007]);
-    head.box(hair, [s * 0.087, 0.246, -0.199], [0.077, 0.016, 0.018], 0, -s * 0.082);
-    head.rod(0x682f2a, [0, 0.077, -0.199], [s * 0.039, 0.088, -0.201], 0.007);
+  if (!cachedBufferPromise) {
+    cachedBufferPromise = fetch(CHARACTER_MODEL_URL)
+      .then((res) => {
+        if (!res.ok) throw new Error(`Failed to fetch ${CHARACTER_MODEL_URL}: ${res.status}`);
+        return res.arrayBuffer();
+      })
+      .catch((err) => {
+        console.warn("Could not load character model:", err);
+        cachedBufferPromise = undefined;
+        return null;
+      });
   }
-  head.oval(bag, [0, 0.362, -0.01], [0.535, 0.326, 0.526]);
-  head.oval(bag, [0, 0.337, -0.229], [0.5, 0.046, 0.367]);
-  head.oval(gold, [0, 0.523, -0.005], [0.06, 0.029, 0.06]);
-  head.box(gold, [0, 0.407, -0.264], [0.094, 0.066, 0.026]);
-  head.box(gold, [0, 0.337, 0.242], [0.157, 0.03, 0.014]);
+  return cachedBufferPromise;
+}
 
-  const limbs = SIDE.map(s => {
-    const thigh = new Joint(hips, s * 0.113);
-    const calf = new Joint(thigh, 0, -LEG);
-    const foot = new Joint(calf, 0, -LEG);
-    thigh.box(denim, [0, -0.163, 0], [0.201, 0.483, 0.22]);
-    calf.box(denim, [0, -0.145, 0], [0.174, 0.415, 0.18]);
-    foot.box(white, [0, -0.033, -0.05], [0.18, 0.128, 0.303]);
-    const sleeve = new Joint(body, s * 0.277, 0.44);
-    const elbow = new Joint(sleeve, 0, -ARM);
-    sleeve.box(jacket, [0, -0.121, 0], [0.174, 0.383, 0.211]);
-    elbow.box(jacket, [0, -0.076, 0], [0.16, 0.298, 0.179]);
-    elbow.oval(skin, [0, -ARM, 0], [0.125, 0.177, 0.149]);
-    elbow.box(rib, [0, -0.207, 0], [0.148, 0.062, 0.17]);
-    sleeve.box(white, [s * 0.078, -0.094, 0], [0.025, 0.047, 0.16]);
-    calf.box(shade(denim), [0, -0.336, 0], [0.18, 0.068, 0.185]);
-    foot.box(ink, [0, -0.089, -0.053], [0.186, 0.034, 0.313]);
-    foot.box(jacket, [s * 0.089, -0.027, -0.038], [0.014, 0.041, 0.144], -0.22);
-    return { thigh, calf, foot, sleeve, elbow };
+/**
+ * Subtract the 0.90 m ballistic arc baked into frames 12..48 of the Jump clip so the
+ * physics controller supplies vertical flight without doubling jump height.
+ */
+function stripJumpBallisticArc(clip: THREE.AnimationClip): THREE.AnimationClip {
+  const cleaned = clip.clone();
+  for (const track of cleaned.tracks) {
+    if (track instanceof THREE.VectorKeyframeTrack && track.name.endsWith(".position")) {
+      const values = new Float32Array(track.values);
+      for (let i = 0; i < track.times.length; i++) {
+        const frame = track.times[i] * 60;
+        const u = clamp((frame - 12) / 36, 0, 1);
+        const lift = 3.6 * u * (1 - u);
+        values[i * 3 + 1] -= lift;
+      }
+      track.values = values;
+    }
+  }
+  return cleaned;
+}
+
+/** Build a clean Idle clip from frame 0 of Jump (relaxed grounded stance matching Jump start/end). */
+function createIdleClip(sourceClip: THREE.AnimationClip): THREE.AnimationClip {
+  const tracks = sourceClip.tracks.map((track) => {
+    const stride = track.getValueSize();
+    const values = new Float32Array(stride * 2);
+    for (let i = 0; i < stride; i++) {
+      values[i] = track.values[i];
+      values[stride + i] = track.values[i];
+    }
+    const times = new Float32Array([0, 1]);
+    if (track instanceof THREE.QuaternionKeyframeTrack) {
+      return new THREE.QuaternionKeyframeTrack(track.name, times, values);
+    }
+    if (track instanceof THREE.VectorKeyframeTrack) {
+      return new THREE.VectorKeyframeTrack(track.name, times, values);
+    }
+    return new THREE.NumberKeyframeTrack(track.name, times, values);
   });
-  hips.finish();
-  return { hips, body, head, eyes, limbs };
+  return new THREE.AnimationClip("Idle", 1, tracks);
 }
 
-// A two-link limb: place a foot on the path (or pedal) with the knee bending
-// forwards. The same construction reversed puts an elbow behind the handlebar.
-function bend(forward: number, down: number, length: number): number {
-  return Math.acos(Math.min(1, Math.hypot(forward, down) / (length * 2)));
+function findClip(clips: THREE.AnimationClip[], name: string): THREE.AnimationClip | undefined {
+  const lower = name.toLowerCase();
+  return clips.find((c) => c.name.toLowerCase() === lower);
 }
 
-const { damp, lerp, smoothstep } = THREE.MathUtils;
-const TAU = 2 * Math.PI;
+function findNode(root: THREE.Object3D, name: string): THREE.Object3D | undefined {
+  return root.getObjectByName(name) ?? root.getObjectByName(THREE.PropertyBinding.sanitizeNodeName(name));
+}
 
-/** Jointed student in metres. The origin is at the soles and local forward is -Z. */
+function setupRig(scene: THREE.Group, animations: THREE.AnimationClip[]): ModelRig | undefined {
+  // The standalone GLB wraps the character with a 180-degree Y turn to face +Z for previewing.
+  // Reset it to identity so local forward is -Z, matching Player and Bicycle.
+  const modelRoot = findNode(scene, "Waterloo - The Dropout") ?? scene.children[0];
+  if (modelRoot) {
+    modelRoot.quaternion.identity();
+    modelRoot.rotation.set(0, 0, 0);
+  }
+
+  scene.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh)) return;
+    const materials = Array.isArray(obj.material) ? obj.material : [obj.material];
+    const isTransparentDecal = materials.some((m) => m && "transparent" in m && m.transparent);
+    obj.castShadow = !isTransparentDecal;
+    obj.receiveShadow = false;
+    for (const mat of materials) {
+      if (mat && "map" in mat && mat.map instanceof THREE.Texture) {
+        mat.map.anisotropy = 8;
+      }
+    }
+  });
+
+  const hips = findNode(scene, "Hips");
+  const body = findNode(scene, "Quilted down");
+  const head = findNode(scene, "Portrait");
+  const walkClip = findClip(animations, "Walk");
+  const runClip = findClip(animations, "Run");
+  const rawJumpClip = findClip(animations, "Jump");
+  if (!hips || !body || !head || !walkClip || !runClip || !rawJumpClip) {
+    console.warn("Character GLB missing expected nodes or animations.");
+    return undefined;
+  }
+
+  const limbs: LimbRig[] = [];
+  for (const side of SIDE) {
+    const prefix = side === 1 ? "Right" : "Left";
+    const thigh = findNode(scene, `${prefix} trouser leg`);
+    const shin = findNode(scene, `${prefix} tapered trouser`);
+    const foot = findNode(scene, `${prefix} loafer`);
+    const arm = findNode(scene, `${prefix} cotton sleeve`);
+    const elbow = findNode(scene, `${prefix} forearm`);
+    const hand = findNode(scene, `${prefix} hand`);
+    if (!thigh || !shin || !foot || !arm || !elbow || !hand) {
+      console.warn(`Character GLB missing ${prefix} limb nodes.`);
+      return undefined;
+    }
+    limbs.push({ side, thigh, shin, foot, arm, elbow, hand, thighRestX: thigh.position.x });
+  }
+
+  const jumpClip = stripJumpBallisticArc(rawJumpClip);
+  const idleClip = createIdleClip(jumpClip);
+
+  const mixer = new THREE.AnimationMixer(scene);
+  const initAction = (clip: THREE.AnimationClip, loopOnce = false): THREE.AnimationAction => {
+    const action = mixer.clipAction(clip);
+    if (loopOnce) {
+      action.setLoop(THREE.LoopOnce, 1);
+      action.clampWhenFinished = true;
+    } else {
+      action.setLoop(THREE.LoopRepeat, Infinity);
+    }
+    action.enabled = true;
+    action.play();
+    action.paused = true;
+    action.setEffectiveWeight(0);
+    return action;
+  };
+
+  const idleAction = initAction(idleClip);
+  const walkAction = initAction(walkClip);
+  const runAction = initAction(runClip);
+  const jumpAction = initAction(jumpClip, true);
+  idleAction.setEffectiveWeight(1);
+  mixer.update(0);
+
+  const animatedJoints: THREE.Object3D[] = [
+    hips,
+    body,
+    head,
+    ...limbs.flatMap((l) => [l.thigh, l.shin, l.foot, l.arm, l.elbow, l.hand]),
+  ];
+
+  return {
+    scene,
+    hips,
+    body,
+    head,
+    limbs,
+    animatedJoints,
+    savedHipsPos: hips.position.clone(),
+    savedJointQuats: animatedJoints.map((j) => j.quaternion.clone()),
+    mixer,
+    idleAction,
+    walkAction,
+    runAction,
+    jumpAction,
+    walkDuration: walkClip.duration || 48 / 60,
+    runDuration: runClip.duration || 32 / 60,
+    jumpDuration: jumpClip.duration || JUMP_END,
+  };
+}
+
+/** Animated Waterloo character in metres. The origin is at the soles and local forward is -Z. */
 export class Character {
   readonly root = new THREE.Group();
-  private shadow = groundShadow(this.root, 0.415, 0.37);
-  private rig: ReturnType<typeof student>;
+  readonly ready: Promise<void>;
+
+  private shadow = groundShadow(this.root, 0.36, 0.34);
+  private rig?: ModelRig;
+  readonly bike = new Bicycle();
+  private bikeOffset = new THREE.Vector3();
+  private shoulder = new THREE.Vector3();
   private cycle = 0;
   private time = 0;
   private amount = 0;
-  private air = 0;
-  private landing = 0;
-  private airborne = false;
-  private bike?: Bicycle;
+  private runAmount = 0;
+  private jumpPhase: "none" | "air" | "land" = "none";
+  private jumpTime = 0;
+  private jumpWeight = 0;
+  private wasGrounded = true;
+  private poseDirty = false;
+
+  static preload(): Promise<ArrayBuffer | null> {
+    return fetchModelBuffer();
+  }
 
   constructor() {
-    this.rig = student(this.root);
+    this.ready = this.load();
     this.animate(0, 0, true);
   }
 
-  animate(dt: number, speed: number, grounded: boolean, riding = false, turn = 0, slope = 0): void {
-    const { hips, body, head, eyes, limbs } = this.rig;
+  private async load(): Promise<void> {
+    const buffer = await fetchModelBuffer();
+    if (!buffer) return;
+    try {
+      const loader = new GLTFLoader();
+      const gltf = await loader.parseAsync(buffer.slice(0), "");
+      const rig = setupRig(gltf.scene, gltf.animations);
+      if (!rig) return;
+      this.rig = rig;
+      this.root.add(rig.scene);
+      this.applyPose(false, 0);
+    } catch (err) {
+      console.warn("Failed to parse character GLB:", err);
+    }
+  }
+
+  animate(
+    dt: number,
+    speed: number,
+    grounded: boolean,
+    riding = false,
+    turn = 0,
+    slope = 0,
+    vy = 0,
+    mount?: MountPose,
+  ): void {
     this.time += dt;
-    const run = smoothstep(speed, 2, 5);
-    const stride = lerp(1.43, 2.78, run);
+
+    const absSpeed = Math.abs(speed);
+    const targetRun = smoothstep(absSpeed, 2.0, 5.0);
+    const stride = lerp(WALK_STRIDE, RUN_STRIDE, targetRun);
     const travel = speed * dt;
-    if (grounded && !riding) this.cycle = (this.cycle + travel / stride) % 1;
-    this.amount = damp(this.amount, smoothstep(Math.abs(speed), 0.04, 1.25), 18, dt);
-    this.air = damp(this.air, grounded ? 0 : 1, 18, dt);
-    if (this.airborne && grounded) this.landing = 0.083;
-    this.airborne = !grounded;
-    this.landing = damp(this.landing, 0, 14, dt);
-    const walk = this.amount * (1 - this.air);
-    const sway = Math.sin(this.cycle * TAU) * walk;
-    const breath = Math.sin(this.time * 2.35) * (1 - walk);
-    const bob = Math.cos(this.cycle * 2 * TAU) * walk;
+
+    this.amount = damp(this.amount, smoothstep(absSpeed, 0.04, 1.15), 16, dt);
+    this.runAmount = damp(this.runAmount, targetRun, 14, dt);
+
     const lean = turn * this.amount;
-    this.root.rotation.z = lean * (riding ? 0.23 : 0.072);
+    this.root.rotation.z = lean * (riding ? 0.23 : 0.065);
     this.root.rotation.x = riding ? slope : 0;
     this.shadow.rotation.z = -this.root.rotation.z;
     this.shadow.visible = grounded && !riding;
 
-    if (riding && !this.bike) this.bike = new Bicycle(this.root);
-    const bike = riding ? this.bike : undefined;
-    if (this.bike) this.bike.frame.visible = riding;
-    if (bike) bike.roll(travel);
+    if (riding && !mount) {
+      this.bike.position.copy(this.root.position);
+      this.bike.quaternion.copy(this.root.quaternion);
+      this.bike.roll(travel);
+    }
 
-    const height = 0.867 - (0.044 + run * 0.02) * walk - bob * (0.023 + 0.024 * run) - this.landing;
-    hips.position.set(bike ? 0 : -sway * 0.027, bike ? 0.941 : height, bike ? 0.17 : 0);
-    body.position.y = 0.006 * breath;
-    body.rotation.x = bike ? -0.34 : -walk * (0.05 + 0.17 * run) - this.air * 0.13 - this.landing;
-    body.rotation.y = bike ? 0 : Math.cos(TAU * this.cycle) * walk * 0.105;
-    body.rotation.z = bike ? 0 : sway * 0.043;
-    head.rotation.x = -0.76 * body.rotation.x + 0.022 * breath;
-    head.rotation.y = 0.125 * Math.sin(0.95 * this.time) * (1 - walk) - body.rotation.y * 0.6 + turn * 0.19;
-    eyes.scale.y = 0.075 + 0.925 * smoothstep(Math.abs(this.time % 4.7 - 3.2), 0.026, 0.1);
+    if (riding) {
+      this.jumpPhase = "none";
+      this.jumpWeight = 0;
+      this.wasGrounded = true;
+    } else {
+      if (grounded) {
+        this.cycle = ((this.cycle + travel / stride) % 1 + 1) % 1;
+      }
+      this.updateJumpState(dt, absSpeed, grounded, vy);
+    }
 
-    limbs.forEach(({ thigh, calf, foot, sleeve, elbow }, i) => {
-      const side = SIDE[i];
-      const phase = (this.cycle + 0.5 * i) % 1;
-      const contact = lerp(0.5, 0.31, run);
-      const swing = Math.max(0, (phase - contact) / (1 - contact));
-      const lift = Math.sin(Math.PI * swing);
-      // Constant backwards speed on the planted part of the stride cancels world motion.
-      const reach = swing ? -Math.cos(swing * Math.PI) : 1 - 2 * phase / contact;
-      let forward = reach * 0.5 * contact * stride * walk;
-      let down = height - 0.106 - lift * walk * (0.136 + 0.224 * run);
-      let toe = -lift * walk * (0.32 + run * 0.57) * (1 - swing);
-      let arm = -reach * walk * (0.53 + run * 0.41);
-      let flex = 0.17 + walk * (0.23 + run * 0.86);
+    this.applyPose(riding, turn, mount);
+  }
 
-      if (bike) {
-        const pedal = bike.pedals[i].position;
-        forward = hips.position.z - pedal.z - 0.05;
-        down = hips.position.y - pedal.y - 0.106;
-        toe = 0;
-        const dz = hips.position.z + 0.44 * Math.sin(body.rotation.x) + 0.41;
-        const dy = hips.position.y + 0.44 * Math.cos(body.rotation.x) - 1.065;
-        flex = 2 * bend(dz, dy, ARM);
-        arm = Math.atan2(dz, dy) - body.rotation.x;
+  private updateJumpState(dt: number, absSpeed: number, grounded: boolean, vy: number): void {
+    if (this.wasGrounded && !grounded) {
+      this.jumpPhase = "air";
+      this.jumpTime = vy > 1.0 ? JUMP_TAKEOFF : JUMP_APEX;
+    } else if (!this.wasGrounded && grounded) {
+      this.jumpPhase = "land";
+      this.jumpTime = JUMP_TOUCHDOWN;
+      this.jumpWeight = Math.max(this.jumpWeight, 0.9);
+    }
+
+    if (!grounded) {
+      this.jumpPhase = "air";
+      this.jumpTime = Math.min(JUMP_AIR_HOLD, this.jumpTime + dt);
+      this.jumpWeight = damp(this.jumpWeight, 1, 28, dt);
+    } else if (this.jumpPhase === "land") {
+      this.jumpTime += dt;
+      const moving = absSpeed > 0.35;
+      if (moving) {
+        // Keep the initial impact cushion briefly, then blend smoothly back into stride.
+        if (this.jumpTime < 53 / 60) {
+          this.jumpWeight = damp(this.jumpWeight, 0.72, 18, dt);
+        } else {
+          this.jumpWeight = damp(this.jumpWeight, 0, 15, dt);
+        }
       } else {
-        forward = lerp(forward, -side * 0.285, this.air);
-        down = lerp(down, i ? 0.633 : 0.44, this.air);
-        toe -= 0.31 * this.air;
-        arm = lerp(arm, side * 0.79, this.air);
-        flex = lerp(flex, 0.63, this.air);
+        const fadeStart = 64 / 60;
+        const target = this.jumpTime >= fadeStart
+          ? clamp(1 - (this.jumpTime - fadeStart) / (JUMP_END - fadeStart), 0, 1)
+          : 1;
+        this.jumpWeight = damp(this.jumpWeight, target, 24, dt);
+      }
+      if (this.jumpTime >= JUMP_END || (moving && this.jumpWeight < 0.01)) {
+        this.jumpPhase = "none";
+        this.jumpWeight = 0;
+      }
+    } else {
+      this.jumpWeight = damp(this.jumpWeight, 0, 20, dt);
+    }
+
+    this.wasGrounded = grounded;
+  }
+
+  private applyPose(riding: boolean, turn: number, mount?: MountPose): void {
+    const rig = this.rig;
+    if (!rig) return;
+
+    // Blend out the last walking stride and back into idle on dismount.
+    const blend = mount ? smoothstep(mount.progress, 0, 0.15) : 1;
+    if (!riding || blend < 1) this.applyFootPose(rig, turn);
+    if (!riding) return;
+    this.applyBikePose(rig, turn, mount);
+    if (blend < 1) {
+      rig.hips.position.lerp(rig.savedHipsPos, 1 - blend);
+      rig.animatedJoints.forEach((joint, i) => joint.quaternion.slerp(rig.savedJointQuats[i], 1 - blend));
+      for (const limb of rig.limbs) limb.thigh.position.x = lerp(limb.thighRestX, limb.thigh.position.x, blend);
+    }
+    this.poseDirty = true;
+  }
+
+  private applyFootPose(rig: ModelRig, turn: number): void {
+    // Three.js PropertyMixer skips writing back to Object3D when its accumulated output
+    // matches the previous frame (e.g. static Idle). Restore the last mixer-evaluated pose
+    // before updating so additive motion and bike IK never accumulate or linger.
+    if (this.poseDirty) {
+      rig.hips.position.copy(rig.savedHipsPos);
+      for (let i = 0; i < rig.animatedJoints.length; i++) {
+        rig.animatedJoints[i].quaternion.copy(rig.savedJointQuats[i]);
+      }
+      for (const limb of rig.limbs) limb.thigh.position.x = limb.thighRestX;
+      this.poseDirty = false;
+    }
+
+    const jumpW = clamp(this.jumpWeight, 0, 1);
+    const locoW = 1 - jumpW;
+    const moveW = this.amount * locoW;
+    const idleW = (1 - this.amount) * locoW;
+    const runW = moveW * this.runAmount;
+    const walkW = moveW * (1 - this.runAmount);
+
+    rig.idleAction.setEffectiveWeight(idleW);
+    rig.idleAction.time = 0;
+    rig.walkAction.setEffectiveWeight(walkW);
+    rig.walkAction.time = this.cycle * rig.walkDuration;
+    rig.runAction.setEffectiveWeight(runW);
+    rig.runAction.time = this.cycle * rig.runDuration;
+    rig.jumpAction.setEffectiveWeight(jumpW);
+    rig.jumpAction.time = clamp(this.jumpTime, 0, rig.jumpDuration);
+    rig.mixer.update(0);
+
+    // Snapshot the clean mixer pose before applying non-accumulating additive offsets.
+    rig.savedHipsPos.copy(rig.hips.position);
+    for (let i = 0; i < rig.animatedJoints.length; i++) {
+      rig.savedJointQuats[i].copy(rig.animatedJoints[i].quaternion);
+    }
+
+    const breath = Math.sin(this.time * 2.1) * idleW;
+    if (idleW > 0.001) {
+      rig.hips.position.y += breath * 0.003;
+      rig.body.quaternion.multiply(tmpQuat.setFromAxisAngle(AXIS_X, breath * 0.014));
+      this.poseDirty = true;
+    }
+    const headYaw = Math.sin(this.time * 0.85) * 0.085 * idleW + turn * 0.16;
+    const headPitch = breath * 0.016;
+    if (Math.abs(headYaw) > 0.0005 || Math.abs(headPitch) > 0.0005) {
+      rig.head.quaternion.multiply(tmpQuat.setFromEuler(tmpEuler.set(headPitch, headYaw, 0, "YXZ")));
+      this.poseDirty = true;
+    }
+  }
+
+  /** Reach for the bars, step up on the near pedal and sweep the other leg
+   * behind the saddle. A dismount follows the same poses in reverse. */
+  private applyBikePose(rig: ModelRig, turn: number, mount?: MountPose): void {
+    const { hips, body, head, limbs } = rig;
+    const t = mount?.progress ?? 1;
+    const reach = smoothstep(t, 0, 0.38);
+    const push = smoothstep(t, 0.24, 0.57);
+    const settle = smoothstep(t, 0.64, 0.98);
+    const lean = -0.64 * reach + 0.30 * settle;
+    // Express the stationary bike in the rider's moving local coordinates.
+    const offset = this.bikeOffset.set(0, 0, 0);
+    if (mount) {
+      offset.subVectors(this.bike.position, this.root.position)
+        .applyQuaternion(tmpQuat.copy(this.root.quaternion).invert());
+    }
+    hips.position.set(0, 0.88 - 0.075 * reach + 0.205 * push - 0.05 * settle,
+      0.17 * push + 0.06 * (settle - push));
+    hips.quaternion.identity();
+    // Face the bars before stepping up so the reaching arm clears the vest.
+    const twist = (mount?.side ?? 0) * 0.72 * reach * (1 - smoothstep(t, 0.32, 0.75));
+    body.rotation.set(lean, twist, 0, "YXZ");
+    head.rotation.set(-lean * 0.76 - 0.17 * (reach - settle), turn * 0.19 - twist * 0.5, 0, "YXZ");
+
+    limbs.forEach((limb, i) => {
+      const { side, thigh, shin, foot, arm, elbow, hand } = limb;
+      const near = side === mount?.side;
+      const step = near ? smoothstep(t, 0.08, 0.34) : smoothstep(t, 0.38, 0.74);
+      const pedal = this.bike.pedals[i];
+      thigh.position.x = side * lerp(0.079, 0.095, reach);
+      const legDx = lerp(side * 0.084, offset.x + pedal.x, step) - thigh.position.x;
+      const legDown = hips.position.y - SOLE_OFFSET - (offset.y + pedal.y) * step
+        - 0.065 * Math.sin(Math.PI * step);
+      const legForward = hips.position.z - (offset.z + pedal.z + 0.05) * step;
+      const knee = Math.acos(Math.min(0.9998, Math.hypot(legDx, legDown, legForward) / (2 * LEG)));
+      const thighPitch = Math.atan2(legForward, Math.hypot(legDx, legDown)) + knee;
+      thigh.rotation.set(thighPitch, 0, Math.atan2(legDx, legDown), "ZXY");
+      shin.rotation.set(-2 * knee, 0, 0);
+      foot.quaternion.copy(thigh.quaternion).multiply(shin.quaternion).invert();
+
+      if (!near && mount) {
+        // Turn the lifted leg out before crossing the rear wheel. The high point
+        // keeps the heel clear of the saddle, regardless of the crank position.
+        const swing = smoothstep(t, 0.25, 0.54) - smoothstep(t, 0.64, 0.92);
+        const across = smoothstep(t, 0.44, 0.72);
+        const yaw = side * lerp(-0.58, 0.92, across);
+        thigh.quaternion.slerp(tmpQuat.setFromEuler(tmpEuler.set(-1.36, yaw, 0, "YXZ")), swing);
+        shin.quaternion.slerp(tmpQuat.setFromAxisAngle(AXIS_X, -0.66), swing);
+        foot.quaternion.slerp(tmpQuat.setFromAxisAngle(AXIS_X, 1.05), swing);
       }
 
-      const knee = bend(forward, down, LEG);
-      thigh.position.x = side * (bike ? 0.14 : 0.113);
-      thigh.rotation.x = Math.atan2(forward, down) + knee;
-      calf.rotation.x = -2 * knee;
-      foot.rotation.x = toe - thigh.rotation.x - calf.rotation.x;
-      sleeve.rotation.x = arm - flex / 2;
-      sleeve.rotation.z = side * (bike ? 0 : 0.064 + this.air * 0.54);
-      elbow.rotation.x = flex;
+      // Lift the far hand early to clear the top tube. Aim each wrist just
+      // above and behind the grip, leaving room for the fingers.
+      const grasp = near ? smoothstep(t, 0, 0.34) : smoothstep(t, 0, 0.29);
+      const shoulder = this.shoulder.copy(arm.position).applyQuaternion(body.quaternion).add(hips.position);
+      const dx = offset.x + side * 0.27 - shoulder.x;
+      const down = shoulder.y - offset.y - 1.107;
+      const forward = shoulder.z - offset.z + 0.357;
+      const dist = clamp(Math.hypot(dx, down, forward), 0.08, UPPER_ARM + FOREARM - 0.002);
+      const bend = Math.acos(clamp((UPPER_ARM ** 2 + dist ** 2 - FOREARM ** 2)
+        / (2 * UPPER_ARM * dist), -1, 1));
+      const flex = Math.acos(clamp((dist ** 2 - UPPER_ARM ** 2 - FOREARM ** 2)
+        / (2 * UPPER_ARM * FOREARM), -1, 1));
+      const pitch = Math.atan2(Math.hypot(dx, forward), down) - bend;
+      tmpQuat.setFromEuler(tmpEuler.set(pitch, -Math.atan2(dx, forward), 0, "YXZ"));
+      tmpQuat.premultiply(tmpQuat2.copy(body.quaternion).invert());
+      arm.rotation.set(-0.08 - lean, 0, side * 0.105, "ZXY");
+      arm.quaternion.slerp(tmpQuat, grasp);
+      elbow.rotation.set(lerp(0.25, flex, grasp), 0, 0);
+      tmpQuat.copy(body.quaternion).multiply(arm.quaternion).multiply(elbow.quaternion).invert();
+      tmpQuat.multiply(tmpQuat2.setFromEuler(tmpEuler.set(0.94, 0, -side * 0.1, "YXZ")));
+      hand.rotation.set(0, side * 0.39, -side * 0.08, "YXZ");
+      hand.quaternion.slerp(tmpQuat, grasp);
     });
   }
 }

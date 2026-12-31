@@ -1,21 +1,141 @@
 import * as THREE from "three";
 import type { WorldData } from "@wc/shared";
 import { createBoundaryBarrier } from "./bounds";
-import { createSun, daylight, yieldFrame } from "./lighting";
+import { createSkyRig, daylight, yieldFrame } from "./lighting";
 import { loadCampus } from "./campusStream";
 import { FootprintCollider } from "./collision";
+import { Character } from "./character";
 import { Player } from "./player";
 import { CampusMap } from "./map";
 import { ExplorerControls } from "./controls";
 import { destinations } from "./walkways";
 import { WalkTrail } from "./walkTrail";
-import { createZoneBorders, STATUS_COLOR, zoneAt } from "./zones";
+import { areaName, createZoneBorders, STATUS_COLOR, zoneAt } from "./zones";
+import {
+  createCampusEnvironmentStore,
+  parseCampusIsoToMs,
+  type CampusEnvironmentSnapshot,
+  type CampusEnvironmentStore,
+} from "./environmentStore";
 import type { LoadingHooks } from "./main";
+
+function bindAreaTitle() {
+  const title = document.getElementById("area-title")!;
+  const parent = title.querySelector(".area-parent")!;
+  const name = title.querySelector(".area-name")!;
+  const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+  let current: string | undefined, pending: string | undefined;
+  let since = 0;
+  let fade: Animation | undefined;
+
+  function update(zone: string | undefined, e: number, n: number) {
+    const next = zone && areaName(zone, e, n);
+    // Ignore brief crossings, and never replay for a change of survey zone alone.
+    if (next !== pending) {
+      pending = next;
+      since = performance.now();
+    }
+    if (!zone || !next || next === current || performance.now() - since < 350) return;
+    current = next;
+    parent.textContent = /^A1[3-6]$/.test(zone) ? "Main Campus" : "";
+    name.textContent = next;
+    fade?.cancel();
+    fade = title.animate(reducedMotion.matches ? [{ opacity: 1 }, { opacity: 1 }] : [
+      { opacity: 0, easing: "ease-out" },
+      { opacity: 1, offset: 0.15 },
+      { opacity: 1, offset: 0.775, easing: "ease-in-out" },
+      { opacity: 0 },
+    ], 4000);
+  }
+  return { update, dismiss: () => fade?.cancel() };
+}
+
+function bindCampusInfo(environment: CampusEnvironmentStore): void {
+  const clock = document.querySelector<HTMLTimeElement>("#campus-clock")!;
+  const digits = document.getElementById("clock-digits")!;
+  const period = document.getElementById("clock-period")!;
+  const conditions = document.getElementById("campus-weather")!;
+
+  function render({ time, weather }: CampusEnvironmentSnapshot): void {
+    const [value, meridiem] = time.localTime12.split(" ");
+    clock.dateTime = time.isoUtc;
+    clock.setAttribute("aria-label", `Waterloo time ${time.localTime12}`);
+    digits.textContent = value;
+    period.textContent = meridiem;
+
+    const parts: string[] = [];
+    if (weather.temperatureC !== null) parts.push(`${Math.round(weather.temperatureC)}°C`);
+    if (weather.condition !== "unknown") parts.push(weather.conditionLabel);
+    if (!parts.length) {
+      conditions.textContent = weather.status === "idle" || weather.status === "loading"
+        ? "Checking weather…" : "Weather unavailable";
+    } else {
+      conditions.textContent = (weather.status === "stale" ? "Last known · " : "") + parts.join(" · ");
+    }
+  }
+
+  render(environment.getSnapshot());
+  environment.subscribe(render);
+}
+
+function applyEnvironmentUrlOverrides(
+  environment: CampusEnvironmentStore,
+  params: URLSearchParams,
+): void {
+  const timeParam = params.get("time")?.trim();
+  if (timeParam) {
+    let parsedMs: number | null = null;
+    const hmMatch = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(timeParam);
+    if (hmMatch) {
+      const hour = Number.parseInt(hmMatch[1], 10);
+      const minute = Number.parseInt(hmMatch[2], 10);
+      const second = hmMatch[3] ? Number.parseInt(hmMatch[3], 10) : 0;
+      if (hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59 && second >= 0 && second <= 59) {
+        const localDate = environment.getSnapshot().time.localDate;
+        const hh = String(hour).padStart(2, "0");
+        const mm = String(minute).padStart(2, "0");
+        const ss = String(second).padStart(2, "0");
+        parsedMs = parseCampusIsoToMs(`${localDate}T${hh}:${mm}:${ss}`);
+      }
+    } else {
+      const normalizedIso = timeParam.replace(
+        /([T ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?) (\d{2}:?\d{2})$/,
+        "$1+$2",
+      );
+      parsedMs = parseCampusIsoToMs(normalizedIso);
+    }
+    if (parsedMs !== null && Number.isFinite(parsedMs)) {
+      environment.setTimeOverride(new Date(parsedMs));
+    }
+  }
+
+  const cloudsParam = params.get("clouds")?.trim();
+  if (cloudsParam) {
+    const rawClouds = Number(cloudsParam);
+    if (Number.isFinite(rawClouds)) {
+      const cloudCoverPct = Math.max(0, Math.min(100, rawClouds));
+      const condition =
+        cloudCoverPct <= 15 ? "clear" : cloudCoverPct < 80 ? "partly-cloudy" : "overcast";
+      environment.setWeatherOverride({
+        cloudCoverPct,
+        condition,
+        precipitationMm: 0,
+        rainMm: 0,
+        snowfallCm: 0,
+      });
+    }
+  }
+}
 
 export async function boot({ revisions, setProgress, finishLoading, showStartPrompt }: LoadingHooks): Promise<void> {
   const loadStart = performance.now();
+  Character.preload();
+  const params = new URLSearchParams(location.search);
+  const environment = createCampusEnvironmentStore();
+  applyEnvironmentUrlOverrides(environment, params);
+  (window as Window & { __campusEnvironment?: CampusEnvironmentStore }).__campusEnvironment = environment;
   const canvas = document.getElementById("scene") as HTMLCanvasElement;
-  const placeEl = document.getElementById("place")!;
+  const guide = document.querySelector<HTMLDialogElement>("#controls-guide")!;
   const zoneEl = document.getElementById("zone")!;
   const coordsEl = document.getElementById("coords")!;
   const minimapEl = document.getElementById("minimap") as HTMLCanvasElement;
@@ -31,7 +151,6 @@ export async function boot({ revisions, setProgress, finishLoading, showStartPro
   const latestRoot = latestMeta?.content || "";
   const latestRev = latestMeta?.dataset.rev || "";
   const hasDevCache = document.querySelector<HTMLMetaElement>('meta[name="campus-dev-cache"]')?.content === "1";
-  const params = new URLSearchParams(location.search);
   const skipOverlay = params.get("overlay") === "0";
   // Verification area borders and the zone label: only on the test server (npm run dev:test). ?zones=0 hides them there.
   const showZones = import.meta.env.MODE === "test" && params.get("zones") !== "0";
@@ -135,7 +254,9 @@ export async function boot({ revisions, setProgress, finishLoading, showStartPro
   // The build drops this import, because only the test server runs in this mode.
   const zoneStatus = import.meta.env.MODE === "test" && showZones
     ? (await import("./zoneStatus")).zoneStatus : undefined;
-  const followSun = createSun(scene);
+  const skyRig = createSkyRig(scene, renderer);
+  skyRig.applyEnvironment(environment.getSnapshot());
+  environment.subscribe((snapshot) => skyRig.applyEnvironment(snapshot));
   if (!skipOverlay) await yieldFrame();
 
   const collider = new FootprintCollider(world.buildings, terrain, world.entrances, 50, buildingDatums);
@@ -145,8 +266,10 @@ export async function boot({ revisions, setProgress, finishLoading, showStartPro
   const player = new Player(camera, collider, terrain, scene, bounds);
   if (!skipOverlay) await yieldFrame();
 
-  const mode = document.getElementById("mode")!;
+  bindCampusInfo(environment);
+  const areaTitle = bindAreaTitle();
   const notice = document.getElementById("notice")!;
+  const bikePrompt = document.getElementById("bike-prompt")!;
   let noticeTime = 0;
   function notify(text: string): void {
     notice.textContent = text;
@@ -186,14 +309,14 @@ export async function boot({ revisions, setProgress, finishLoading, showStartPro
           updateHud();
         }
       },
-      onOpen: () => controls.reset(),
+      onOpen: () => { controls.reset(); areaTitle.dismiss(); },
       onTrailChange: (msg) => { notify(msg); updateHud(); },
     },
     bounds,
     zoneStatus,
     walkTrail,
   );
-  const paused = (): boolean => document.body.classList.contains("loading") || map.open;
+  const paused = (): boolean => document.body.classList.contains("loading") || map.open || guide.open;
   const handleToggleGhost = import.meta.env.MODE === "test"
     ? () => {
         player.toggleGhost();
@@ -207,12 +330,23 @@ export async function boot({ revisions, setProgress, finishLoading, showStartPro
     canvas,
     player,
     paused,
-    () => {
-      if (import.meta.env.MODE === "test" && player.ghost) {
+    action => {
+      if (player.switchingBike) return;
+      notice.hidden = true;
+      if (player.ghost) {
         notify("Exit Ghost mode to ride a bike");
-        return;
+      } else if (!player.grounded) {
+        notify("Land first to use the bike");
+      } else if (player.character.bike.failed) {
+        notify("Bike model failed to load");
+      } else if (action === "spawn") {
+        if (player.riding) notify("Press E to dismount");
+        else if (!player.spawnBike()) notify("Find open ground for the bike");
+      } else if (!player.riding && !player.bikeNearby) {
+        notify(player.character.bike.visible ? "Move closer to the bike" : "Press B to spawn a bike");
+      } else if (!player.toggleBike()) {
+        notify("Find more space beside the bike");
       }
-      if (!player.toggleBike()) notify("Find some open ground to switch");
       updateHud();
     },
     () => {
@@ -222,6 +356,19 @@ export async function boot({ revisions, setProgress, finishLoading, showStartPro
     },
     handleToggleGhost,
   );
+
+  document.getElementById("open-controls")!.onclick = () => {
+    controls.reset();
+    areaTitle.dismiss();
+    guide.querySelector("details")!.open = !matchMedia("(pointer: coarse)").matches;
+    guide.showModal();
+  };
+  guide.addEventListener("click", event => {
+    if (event.target !== guide) return;
+    const rect = guide.getBoundingClientRect();
+    if (event.clientX < rect.left || event.clientX > rect.right ||
+        event.clientY < rect.top || event.clientY > rect.bottom) guide.close();
+  });
 
   // Start on the Arts Quad path with the sign in view. Preserve the original
   // named spawns, survey coordinates and explicit first-person deep links.
@@ -263,6 +410,7 @@ export async function boot({ revisions, setProgress, finishLoading, showStartPro
     };
   }
   if (import.meta.env.MODE === "test" && handleToggleGhost) {
+    document.getElementById("test-bindings")!.hidden = false;
     const { mountTestTools } = await import("./testTools");
     testTools = mountTestTools({
       player,
@@ -273,15 +421,10 @@ export async function boot({ revisions, setProgress, finishLoading, showStartPro
   }
   function updateHud(): void {
     const { x: e, z } = player.position, n = -z;
-    placeEl.textContent = boundaryHintTimer > 0 ? "Campus boundary" :
-      collider.nearestNamed(e, n, 45)?.name ?? "Waterloo Campus";
-    const activity = (import.meta.env.MODE === "test" && player.ghost)
-      ? "Ghost"
-      : player.riding ? "Cycling" : player.speed > 2.9 ? "Running" : player.speed > 0.1 ? "Walking" : "On foot";
-    mode.textContent = "Waterloo  ·  " + activity;
-    const zone = showZones ? zoneAt(e, n) : undefined;
-    zoneEl.hidden = !zone;
-    if (zone) {
+    const zone = zoneAt(e, n);
+    if (!paused()) areaTitle.update(zone, e, n);
+    zoneEl.hidden = !showZones || !zone;
+    if (showZones && zone) {
       const state = zoneStatus?.get(zone);
       zoneEl.textContent = "Zone " + zone;
       zoneEl.style.borderColor = state ? STATUS_COLOR[state] : "";
@@ -296,25 +439,33 @@ export async function boot({ revisions, setProgress, finishLoading, showStartPro
       coordsEl.textContent = `${e.toFixed(0)} m E, ${n.toFixed(0)} m N` +
         (terrain.isFlat ? "" : `, ${terrain.elevationASL(e, n).toFixed(0)} m ASL`);
     }
-    jump.disabled = player.riding || (import.meta.env.MODE === "test" && player.ghost);
+    jump.disabled = player.riding || player.switchingBike || (import.meta.env.MODE === "test" && player.ghost);
+    bikePrompt.hidden = !player.bikeNearby;
   }
 
   let boundaryHintTimer = 0, hudTimer = 0;
-  // Return Space to jumping after closing the map, even if opened by keyboard.
-  bigmapBack.addEventListener("close", () => { if (!paused()) canvas.focus({ preventScroll: true }); });
+  // Return Space to jumping after either dialog closes.
+  for (const dialog of [bigmapBack, guide]) {
+    dialog.addEventListener("close", () => { if (!paused()) canvas.focus({ preventScroll: true }); });
+  }
 
   setProgress(92, "Entering campus…", 180);
   function draw(dt: number, updateMap = true): void {
+    const wasRiding = player.riding;
     player.update(dt, controls.read());
+    if (!wasRiding && player.riding) notify("W to pedal · E to dismount");
     const east = player.position.x, north = -player.position.z;
     if (dt > 0) {
       stream?.update(east, north, player.yaw);
       if (!(import.meta.env.MODE === "test" && player.ghost) && walkTrail?.record(east, north)) hudTimer = 0;
     }
-    followSun(player.position);
+    skyRig.follow(player.position);
     boundaryBarrier.update(east, north);
-    if (player.hitBoundary) boundaryHintTimer = 1.2;
-    else boundaryHintTimer -= dt;
+    boundaryHintTimer -= dt;
+    if (player.hitBoundary && boundaryHintTimer <= 0) {
+      notify("Campus boundary");
+      boundaryHintTimer = 2.5;
+    }
     if ((noticeTime -= dt) <= 0) notice.hidden = true;
     if ((hudTimer -= dt) <= 0) { updateHud(); hudTimer = 0.16; }
     if (updateMap) map.update(east, north, player.yaw);
@@ -323,8 +474,9 @@ export async function boot({ revisions, setProgress, finishLoading, showStartPro
 
   // Position camera & sun, then compile shaders asynchronously on GPU threads (KHR_parallel_shader_compile)
   // so frame 0 never stalls the loading screen animations.
+  await player.ready;
   player.update(0, controls.read());
-  followSun(player.position);
+  skyRig.follow(player.position);
   boundaryBarrier.update(player.position.x, -player.position.z);
   if (!skipOverlay) await yieldFrame();
   if (typeof renderer.compileAsync === "function") {
@@ -344,7 +496,7 @@ export async function boot({ revisions, setProgress, finishLoading, showStartPro
     fromNavStartMs: Math.round(performance.now()),
   };
   if (import.meta.env.DEV) Object.assign(window, {
-    __game: { camera, player, scene, map, terrain, bounds, stream, walkTrail, loadTimeMs, loadBreakdown },
+    __game: { camera, player, scene, map, terrain, bounds, stream, walkTrail, environment, skyRig, loadTimeMs, loadBreakdown },
   });
 
   // Camera inspection links need to go straight to their requested view.
@@ -371,7 +523,7 @@ export async function boot({ revisions, setProgress, finishLoading, showStartPro
     renderer.setAnimationLoop(() => {
       const dt = Math.min(clock.getDelta(), 0.1);
       if (map.open) map.update(player.position.x, -player.position.z, player.yaw);
-      else draw(dt);
+      else if (!guide.open) draw(dt);
     });
   };
   if (skipOverlay) startLoop();

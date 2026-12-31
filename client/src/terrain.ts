@@ -20,7 +20,7 @@ import { A21_LOT_IDS } from "./a21Site";
 import { A22_LOT_IDS, A22_MAIN } from "./a22Site";
 import { A23_LOT_IDS } from "./a23Site";
 import type { GradeZone } from "./a05Grade";
-import { A05_LOT_LEVELS, A05_SLOPED_LOTS, a05LotLevel, a05PadLevel, LESTER_LOTS, type SiteSteps, site } from "./a05Site";
+import { A05_LOT_LEVELS, A05_SLOPED_LOTS, a05LotLevel, a05PadLevel, LESTER_LOTS, type SiteSteps, site, toSite } from "./a05Site";
 import { campusDoors } from "./a03Access";
 import { enToTpr, platformBays, tprToEN, TPR_UN, TPR_UX } from "./transitPlaza";
 import { e7Court, type E5Stair, type IslandAccess } from "./a02Access";
@@ -30,6 +30,7 @@ import type { Building, Entrance, ParkingLot, Path, Railway, TerrainMeta, Vec2, 
 import type { MapBounds } from "./bounds";
 import { distSqToRing } from "./geom2d";
 import {
+  MASK_ALL_PATHS,
   isAnyRoad, isPavedWalk, pathHalfWidth, MASK_ASPHALT_WALK, MASK_ANY_ROAD, MASK_CONCRETE_WALK, MASK_WALKWAY,
   PATH_KIND_BIT, type PavementIndex, pointInRing,
 } from "./pavement";
@@ -45,6 +46,28 @@ export interface FootprintTerrainStats {
   medianY: number;
   /** Recommended level floor datum for placing the building (metres, relative to origin). */
   datumY: number;
+}
+
+/** Half the width of the water of an open creek. */
+export const creekHalf = (creek: Waterway): number => creek.kind === "river" ? 4 : 2.05;
+
+/**
+ * Height of the lower bank along a creek. The line of the map often runs a few metres beside the real channel, so the lowest ground
+ * across the creek counts. Taken from under the line, the water would hang above one bank or lie under the other.
+ */
+export function creekBanks(creek: Waterway, ground: (e: number, n: number) => number): (e: number, n: number) => number {
+  const reach = creekHalf(creek) + 2.4, spots: { e: number; n: number; low: number }[] = [];
+  creek.points.forEach(([e1, n1], i) => {
+    if (!i) return; const [e0, n0] = creek.points[i - 1], l = Math.hypot(e1 - e0, n1 - n0); if (l < 0.01) return;
+    const u = (e1 - e0) / l, v = (n1 - n0) / l, count = Math.ceil(l / 1.5);
+    for (let k = i > 1 ? 1 : 0; k <= count; k++) { const e = e0 + u * l * k / count, n = n0 + v * l * k / count; let low = Infinity; for (let s = -6; s <= 6; s++) low = Math.min(low, ground(e - v * reach * s / 6, n + u * reach * s / 6)); spots.push({ e, n, low }); }
+  });
+  const even = spots.map((_, i) => { let sum = 0, all = 0; for (let k = -4; k <= 4; k++) { const near = spots[i + k]; if (near) { const share = 5 - Math.abs(k); sum += near.low * share; all += share; } } return sum / all; });
+  return (e, n) => {
+    let best = Infinity, height = ground(e, n);
+    for (let i = 1; i < spots.length; i++) { const a = spots[i - 1], du = spots[i].e - a.e, dv = spots[i].n - a.n, t = Math.max(0, Math.min(1, ((e - a.e) * du + (n - a.n) * dv) / (du * du + dv * dv || 1))), d = Math.hypot(e - a.e - du * t, n - a.n - dv * t); if (d < best) { best = d; height = even[i - 1] + (even[i] - even[i - 1]) * t; } }
+    return height;
+  };
 }
 
 export interface WaterTerrainInfo {
@@ -215,6 +238,8 @@ export class Terrain {
   /** Precomputed vertex normals (stride 3, matching `heights` layout) for O(1) `normalAt` lookups. */
   private vertexNormals: Float32Array | null = null;
   private waterBedMask: Float32Array | null = null;
+  /** The ground before the creeks were cut, while the campus is being graded. */
+  private preCarveHeightAt: WaterTerrainInfo["preCarveHeightAt"] | null = null;
   private parkingLockedMask: Uint8Array | null = null;
   private a05BuildingLock: Uint8Array | null = null;
   /** Nodes with a designed grade, where shading stays crisp beside walls. */
@@ -2142,9 +2167,10 @@ export class Terrain {
       const pts = ww.points;
       if (pts.length < 2) continue;
       const halfW = ww.kind === "river" ? 4.2 : 2.1;
-      const bankPad = halfW + 2.4;
+      const banks = creekBanks(ww, waterInfo.preCarveHeightAt);
+      const bankPad = halfW + 2.8;
       const bankPad2 = bankPad * bankPad;
-      const invBank = 1 / (bankPad - halfW);
+      const invBank = 1 / 2.4;
 
       for (let i = 0; i < pts.length - 1; i++) {
         const ax = pts[i][0], ay = pts[i][1];
@@ -2172,7 +2198,9 @@ export class Terrain {
 
             const dist = Math.sqrt(d2);
             const prof = dist <= halfW ? 1.0 : 1.0 - smoothstep((dist - halfW) * invBank);
-            const targetY = rawH[idx] - 0.48 * prof;
+            // The bed is level across and a little past the edge, or a rising bank would stick out of the water.
+            // Beside paving it keeps its slope, or a grid square with one deep corner would tilt the walk.
+            const middle = banks(ax + t * dx, ay + t * dy), cut = isPavedNear(east, north, 3.4) ? 0 : 1 - smoothstep((dist - halfW - 1.2) / 1.6), targetY = rawH[idx] - 0.48 * prof - Math.max(0, rawH[idx] - middle) * cut;
             if (heights[idx] > targetY) heights[idx] = targetY;
             const bm = prof * 0.85;
             if (bm > bedMask[idx]) bedMask[idx] = bm;
@@ -2182,6 +2210,7 @@ export class Terrain {
     }
 
     this.waterBedMask = bedMask;
+    this.preCarveHeightAt = waterInfo.preCarveHeightAt;
     // Refresh road-bridge endpoint elevations against the final graded banks.
     for (let i = 0; i < this.roadBridges.length; i++) {
       const br = this.roadBridges[i];
@@ -2380,6 +2409,65 @@ export class Terrain {
     if (!this.designed) return false;
     const c = Math.round((e - this.meta.minE) * this.invSpanE), r = Math.round((n - this.meta.minN) * this.invSpanN);
     return c >= 0 && r >= 0 && c < this.cols && r < this.rows && this.designed[r * this.cols + c] === 1;
+  }
+
+  /** The levels of the areas come after the creeks and can lift their banks into the water. Cut those stretches free again. */
+  clearCreeks(waterways: Waterway[]): void {
+    const before = this.preCarveHeightAt, pavement = this.walks?.pavement; if (this.isFlat || !before || !pavement) return;
+    const { cols, rows, stepE, stepN, heights } = this, { minE, minN } = this.meta, surface = this.walks!.surface, touched = new Set<number>();
+    // The cut fades out before any paving: 0 within a metre of it, 1 from three metres on
+    const clear = (e: number, n: number): number => {
+      const near = (pad: number) => pavement.inPathMask(e, n, MASK_ALL_PATHS, pad) || pavement.inParking(e, n);
+      if (near(1)) return 0; if (!near(3)) return 1;
+      let low = 1, high = 3; for (let i = 0; i < 7; i++) { const pad = (low + high) / 2; if (near(pad)) high = pad; else low = pad; }
+      return smoothstep((low - 1) / 2);
+    };
+    const cuts: ((e: number, n: number, ground: number) => number)[] = [];
+    for (const creek of waterways) {
+      if (creek.tunnel) continue;
+      const half = creekHalf(creek), wide = half + 3.4, banks = creekBanks(creek, before);
+      const paved = (e: number, n: number) => pavement.inPathMask(e, n, MASK_ALL_PATHS, half + 3.5) || pavement.inParking(e, n);
+      creek.points.forEach((q, i) => {
+        if (!i) return; const p = creek.points[i - 1], l = Math.hypot(q[0] - p[0], q[1] - p[1]), count = Math.ceil(l); if (l < 0.5) return;
+        const u = (q[0] - p[0]) / l, v = (q[1] - p[1]) / l, at = (s: number, side: number): Vec2 => [p[0] + u * s - v * side, p[1] + v * s + u * side];
+        const high = Array.from({ length: count + 1 }, (_, k) => { const s = l * k / count, m = at(s, 0); return m[0] > this.meta.minE && m[0] < this.meta.maxE && m[1] > this.meta.minN && m[1] < this.meta.maxN && !paved(...m) && [-0.8, -0.4, 0, 0.4, 0.8].some(t => this.heightAt(...at(s, t * half)) > banks(...m) - 0.12); });
+        for (let k = 0; k <= count; k++) {
+          if (!high[k]) continue;
+          let end = k; while (high.slice(end + 1, end + 5).some(Boolean)) end++;
+          const from = l * k / count - 3.5, to = l * end / count + 3.5; k = end;
+          cuts.push((e, n, ground) => {
+            const s = (e - p[0]) * u + (n - p[1]) * v, side = Math.abs((n - p[1]) * u - (e - p[0]) * v), middle = at(Math.max(0, Math.min(l, s)), 0);
+            const part = (1 - smoothstep((side - half - 0.3) / 3)) * smoothstep(Math.min(s - from, to - s) / 2.5);
+            return part > 0 ? Math.max(0, ground - (banks(...middle) - 0.48)) * part : 0;
+          });
+          const ends = [at(from, -wide), at(to, -wide), at(to, wide), at(from, wide)], col = (e: number) => Math.floor((e - minE) / stepE), row = (n: number) => Math.floor((n - minN) / stepN);
+          for (let r = Math.max(0, row(Math.min(...ends.map(c => c[1])))); r <= Math.min(rows - 2, row(Math.max(...ends.map(c => c[1])))); r++) for (let c = Math.max(0, col(Math.min(...ends.map(c => c[0])))); c <= Math.min(cols - 2, col(Math.max(...ends.map(c => c[0])))); c++) touched.add(r * cols + c);
+        }
+      });
+    }
+    if (!cuts.length) return;
+    // Stretches overlap where the creek bends, so the deepest cut counts
+    const lower = (e: number, n: number, ground: number): number => { const deep = Math.max(...cuts.map(cut => cut(e, n, ground))); return deep > 0 ? ground - deep * clear(e, n) : ground; };
+    // Cut into the squares themselves. A new zone would drop the fine ground of every path that only partly crosses it.
+    const DIV = 14, corners = new Map<number, [number, number]>();
+    for (const k of touched) {
+      const c = k % cols, r = (k - c) / cols, e0 = minE + c * stepE, n0 = minN + r * stepN;
+      for (const q of [k, k + 1, k + cols, k + cols + 1]) if (!corners.has(q)) { const e = minE + (q % cols) * stepE, n = minN + Math.floor(q / cols) * stepN; corners.set(q, [lower(e, n, heights[q]), lower(e, n, surface.heights[q])]); }
+      const fine = (grid: Terrain): Terrain | null => {
+        const had = grid.refinedCells.get(k), size = had?.cols ?? DIV + 1, out = new Float32Array(size * size), a = grid.heights[k], b = grid.heights[k + 1], d = grid.heights[k + cols], f = grid.heights[k + cols + 1]; let moved = false;
+        for (let j = 0; j < size; j++) for (let i = 0; i < size; i++) {
+          const u = i / (size - 1), v = j / (size - 1), ground = had ? had.heights[j * size + i] : u >= v ? a + u * (b - a) + v * (f - b) : a + u * (f - d) + v * (d - a);
+          const y = out[j * size + i] = lower(e0 + u * stepE, n0 + v * stepN, ground); if (y < ground - 1e-4) moved = true;
+        }
+        return moved ? new Terrain({ ...this.meta, minE: e0, minN: n0, maxE: e0 + stepE, maxN: n0 + stepN, cols: size, rows: size }, size, size, out) : null;
+      };
+      const shared = this.refinedCells.get(k) === surface.refinedCells.get(k), patch = fine(this), walk = shared ? patch : fine(surface);
+      if (patch) this.refinedCells.set(k, patch); if (walk) surface.refinedCells.set(k, walk);
+      // Both grids refine the same squares
+      if (patch && !walk && !surface.refinedCells.has(k)) surface.refinedCells.set(k, patch);
+    }
+    for (const [k, [y, walk]] of corners) { heights[k] = y; surface.heights[k] = walk; }
+    this.syncRefinedGrid(); surface.syncRefinedGrid(); this.lotSurfaces.clear(); this.buildingStatsCache = new WeakMap();
   }
 
   /**

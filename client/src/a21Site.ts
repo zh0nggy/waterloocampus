@@ -36,24 +36,28 @@ export const NETS: [Vec2, Vec2][] = [[[-306.4, -653.8], [-306.4, -643.8]], [[-30
 export const HOME: Vec2 = [-381.6, -717.2];
 export const CLAY: Vec2[] = [...arc(HOME[0], HOME[1], 3.6, 194, 443, 18), [-381.2, -686.3], [-384.2, -684.3], [-387, -682.8], [-390, -681.6], [-393, -680.8], [-396, -680.5], [-399, -680.7], [-402.4, -681.5], [-405.5, -682.6], [-408.4, -684.4], [-411, -686.5], [-413.4, -688.9], [-415.4, -691.5], [-416.8, -694.2], [-417.6, -697], [-418.2, -700], [-418.2, -703], [-418, -706], [-417.6, -709], [-416.8, -712], [-415.4, -715], [-413, -718.1]];
 /** Grass pitches: outline by [x0, z0, x1, z1]. The goals stand at the ends of the long axis. */
-export const PITCHES: { box: Box; long: "x" | "z"; kind: "soccer" | "rugby" }[] = [
-  { box: [-295.1, -760.4, -184.6, -695.7], long: "x", kind: "soccer" }, { box: [-438.6, -613.3, -374.4, -503.9], long: "z", kind: "soccer" }, { box: [-588, -561.4, -444, -492.5], long: "x", kind: "rugby" }, { box: [-480, -727, -443.6, -642], long: "z", kind: "soccer" },
+export const PITCHES: { box: Box; long: "x" | "z"; kind: "soccer" | "rugby" | "flag" }[] = [
+  { box: [-295.1, -760.4, -184.6, -695.7], long: "x", kind: "soccer" }, { box: [-438.6, -613.3, -374.4, -503.9], long: "z", kind: "soccer" }, { box: [-588, -561.4, -444, -492.5], long: "x", kind: "rugby" }, { box: [-480, -727.3, -443.6, -642], long: "z", kind: "flag" },
 ];
+/** Try lines of the rugby field. The posts stand on them. */
+export const TRY: [number, number] = [-566, -466];
 /** Outlines of all fields, in [east, north]. No tufts of grass, bushes or trees stand on them. */
 export const a21Fields = (): Vec2[][] => [...PITCHES.map(({ box: [a, b, c, d] }) => box([a - 2, b - 2, c + 2, d + 2])), LANE, SAND, CLAY].map(r => r.map(p => site(...p)));
 
 // ---- Lots ----
 /** Loop before the lobby, up to the seam with the drive to Hagey Boulevard, round a planted island. */
 export const ISLAND: { x: number; z: number; r: number } = { x: -66.2, z: -614, r: 4.4 };
-const CIRCLE: Vec2[] = eased([[-82.1, -624.5, 0], [-78.1, -624.5, 0], [-73.5, -627.4, 3], [-68, -628.2, 5], [-62, -627.8, 5], [-57, -625, 4], [-53.4, -619.6, 4], [-51, -614, 3], [-46.5, -612.5, 0], [-46.5, -604.2, 0], [-60, -604.2, 4], [-72, -605, 5], [-80.2, -606.5, 0], [-80.2, -620.6, 0]], 3);
+const CIRCLE: Vec2[] = eased([[-82.1, -624.5, 0], [-78.1, -624.5, 0], [-73.5, -627.4, 3], [-69, -628.3, 2], [-66.4, -628.5, 0.8], [-66.4, -634, 0.4], [-58.1, -634, 0.4], [-58.1, -626, 0.8], [-56.4, -624.6, 1.5], [-53.4, -619.6, 4], [-51, -614, 3], [-46.5, -612.5, 0], [-46.5, -604.2, 0], [-60, -604.2, 4], [-72, -605, 5], [-80.2, -606.5, 0], [-80.2, -620.6, 0]], 3);
 export const ISLAND_RING: Vec2[] = arc(ISLAND.x, ISLAND.z, ISLAND.r, 0, 345, 23);
+/** Planted strip in the large gravel lot. */
+export const STRIP: Box = [-43.5, -714, -40.4, -671];
 export const A21_LOTS: Record<string, { ring: Vec2[]; holes?: Vec2[][]; road?: true; gravel?: true }> = {
   // Lot W on Columbia Street
   w141718285: { ring: [[-118.2, -538.3], [-118.5, -499.9], [-118.6, -488.7], [-113.6, -488.6], [-113.6, -483.4], [-25.6, -483.2], [-25.4, -488.4], [-20, -488.2], [-19.7, -514.6], [-24.9, -514.7], [-24.8, -519.9], [-45.3, -520.2], [-45.3, -538.3]] },
   "a21-circle": { ring: CIRCLE, holes: [ISLAND_RING], road: true },
   // Gravel lots: beside Brubacher House, north of the Icefield, in the wood, and the wide place on the drive
-  w167411357: { gravel: true, ring: eased([[-440.6, -749.8, 1.5], [-404.4, -749.2, 1], [-404.4, -768, 2], [-402.6, -778, 2], [-401.2, -783.7, 0], [-417.4, -783.7, 0], [-417, -767, 1.5], [-431.6, -767.2, 0], [-431.6, -763.3, 0], [-440.4, -763.3, 1]], 1) },
-  w170097756: { gravel: true, ring: eased([[-18.1, -740.3], [-79.9, -741.7], [-82.1, -650.5], [-82.1, -639, 0], [-73.9, -639, 0], [-20.2, -638]], 2) },
+  w167411357: { gravel: true, ring: eased([[-440.6, -749.8, 1.5], [-404.4, -749.2, 1], [-404.4, -768, 3], [-403.6, -775.6, 3], [-397.5, -778.86, 0], [-397.44, -783.46, 0], [-401.4, -784.3, 2], [-410, -784.5, 3], [-418.2, -783.4, 0], [-418.2, -780.5, 0], [-417, -779.6, 0.6], [-417, -767, 1.5], [-431.6, -767.2, 0], [-431.6, -763.3, 0], [-440.4, -763.3, 1]], 1) },
+  w170097756: { gravel: true, ring: eased([[-21.4, -740.6], [-82.5, -743.6], [-82.1, -650.5], [-82.1, -639, 0], [-73.9, -639, 0], [-20.9, -639.4]], 2), holes: [box(STRIP)] },
   w175807566: { gravel: true, ring: eased([[-162.1, -753.2], [-163.3, -687.4], [-132.5, -687.4], [-131.4, -753.2]], 1.5) },
   w141711586: { gravel: true, ring: eased([[-353, -660], [-341, -661, 0], [-341.6, -602, 0], [-343.6, -599.2, 0], [-344.6, -556, 0], [-355, -556], [-355, -580], [-352.5, -600]], 3) },
 };
@@ -70,6 +74,8 @@ export const A21_ROWS: BayRow[] = [
   // Where the two stairs and the gravel walk come down the bays are hatched
   bays(-118.1, -538.25, 29, 5.2, { hatched: [0, 1, 2, 10, 11, 17], reserved: [3, 9, 12, 16, 18] }), bays(-105.6, -519.88, 24, -5.2), bays(-105.6, -519.88, 31, 5.2), bays(-105.6, -501.35, 29, -5.2), bays(-105.6, -501.35, 29, 5.2), bays(-113.1, -483.45, 33, -5.2),
   row([-117.85, -532.2], [-118.3, -491.1], 16, [5.2, 0], { hatched: [12] }), row([-19.75, -513.8], [-20, -488.8], 10, [-5.2, 0]),
+  // Two wide accessible bays beside the loop before the lobby
+  row([-66.25, -633.85], [-58.25, -633.85], 2, [0, 5.6], { reserved: [0, 1] }),
 ];
 
 // ---- Entrances ----
@@ -113,7 +119,7 @@ export const LOT_STAIR = { head: -547.6, foot: -539, top: 13.7, end: 10.64 };
 /** The grandstand: ends of its bays, rows of each, and its levels. Every row is 0.8 m deep and 0.256 m high. */
 export const STAND = { x0: -275.204, bay: 7.233, rows: [10, 10, 17, 17, 17, 10, 10], front: -569.546, back: -570.726, deck: D0 + 4.793, foot: PLATE, deep: 0.8, rise: 0.256, /** Steps from the lane to the walk along the front. */ stairs: [-274.45, -260.061, -245.595, -231.129], stairWidth: 1.33, aisles: [-274.605, -267.372, -260.139, -252.906, -245.673, -238.44, -231.207], aisle: 1.2 };
 /** Small stand near the East Gate. */
-export const SMALL_STAND = { x0: -192.5, x1: -185.3, front: -570.55, rows: 4, deep: 0.8, rise: 0.28 };
+export const SMALL_STAND = { x0: -194.1, x1: -185.95, units: [[-194.1, -190.35], [-189.65, -185.95]] as Vec2[], front: -570.55, rows: 5, deep: 0.6, rise: 0.25 };
 const standEnd = STAND.x0 + 7 * STAND.bay;
 const brh = (u: number, v: number, du: number, dv: number): Pick<FlightSpec, "x" | "z" | "dx" | "dz"> => { const [x, z] = at("brh", u, v), [p, q] = at("brh", u + du, v + dv); return { x, z, dx: p - x, dz: q - z }; };
 export const PORCH = { u: -1.713, out: -6.863, steps: -7.883, width: 2.1 }, GALLERY_OUT = 7.36, SIDE_STAIR = { v: 6.223, width: 1.53, foot: -9.155, y: -1.094 };
@@ -131,7 +137,7 @@ const DECKS: FlightSpec[] = [
   { x: standEnd, z: (STAND.front + STAND.back) / 2, dx: 1, dz: 0, width: STAND.front - STAND.back, landing: standEnd - STAND.x0, run: 0.02, top: STAND.deck, foot: STAND.deck, timber: true },
   ...([[0, 2, 10], [2, 5, 17], [5, 7, 10]] as const).map(([a, b, rows]): FlightSpec => ({ x: STAND.x0 + (a + b) / 2 * STAND.bay, z: STAND.back - (rows - 1) * STAND.deep, dx: 0, dz: 1, width: (b - a) * STAND.bay, landing: STAND.deep, run: (rows - 1) * STAND.deep, risers: rows, top: STAND.deck + rows * STAND.rise, foot: STAND.deck, timber: true })),
   ...STAND.aisles.map((x, i): FlightSpec => { const rows = STAND.rows[i]; return { x, z: STAND.back - (rows - 0.5) * STAND.deep, dx: 0, dz: 1, width: STAND.aisle, landing: 0.1, run: (rows - 0.5) * STAND.deep, risers: rows * 2, top: STAND.deck + rows * STAND.rise, foot: STAND.deck, timber: true }; }),
-  { x: (SMALL_STAND.x0 + SMALL_STAND.x1) / 2, z: SMALL_STAND.front - (SMALL_STAND.rows - 1) * SMALL_STAND.deep, dx: 0, dz: 1, width: SMALL_STAND.x1 - SMALL_STAND.x0, landing: SMALL_STAND.deep, run: (SMALL_STAND.rows - 1) * SMALL_STAND.deep, risers: SMALL_STAND.rows, top: PLATE + SMALL_STAND.rows * SMALL_STAND.rise, foot: PLATE, timber: true },
+  ...SMALL_STAND.units.map(([a, c]): FlightSpec => ({ x: (a + c) / 2, z: SMALL_STAND.front - (SMALL_STAND.rows - 1) * SMALL_STAND.deep, dx: 0, dz: 1, width: c - a, landing: SMALL_STAND.deep, run: (SMALL_STAND.rows - 1) * SMALL_STAND.deep, risers: SMALL_STAND.rows, top: PLATE + SMALL_STAND.rows * SMALL_STAND.rise, foot: PLATE, timber: true })),
   { ...brh(HOUSE[2], (HOUSE[3] + GALLERY_OUT) / 2, 1, 0), width: GALLERY_OUT - HOUSE[3], landing: HOUSE[2] - HOUSE[0], run: 0.02, top: B0 + HOUSE_FLOOR, foot: B0 + HOUSE_FLOOR, timber: true, over: true },
 ];
 export const a21Flights: FlightSpec[] = [...GROUND_FLIGHTS, ...DECKS];
@@ -166,7 +172,7 @@ export const COURTS: Court[] = [
   // Paved corner of Columbia Street and Hagey Boulevard, between both sidewalks
   { ring: [[-3.8, -482.2], [-8.4, -479.6], [-14.6, -479.6], [-14.6, -474.5], [-11.6, -470.2], [-7.6, -470], [-4.2, -473], [-3.6, -478]] },
   // Service yard between the Field House and the arena, with the alley south of the arena
-  { road: true, ring: [[FH[2], -664], [-157.4, -664], [-157.4, ARENA[0][1]], ARENA[0], ARENA[7], LOW[0], LOW[1], LOW[2], LOW[3], LOW[4], LOW[5], LOW[6], LOW[7], LOW[8], LOW[9], LOW[10], LOW[11], [GOLD[2], LOW[11][1]], [GOLD[2], GOLD[1]], [FH[2], GOLD[1]]] },
+  { road: true, ring: [[FH[2], FH[1] - 2.2], [-181.6, -666.4], [-160.4, -666.4], [-157.4, -664], [-157.4, ARENA[0][1]], ARENA[0], ARENA[7], LOW[0], LOW[1], LOW[2], LOW[3], LOW[4], LOW[5], LOW[6], LOW[7], LOW[8], LOW[9], LOW[10], LOW[11], [GOLD[2], LOW[11][1]], [GOLD[2], GOLD[1]], [FH[2], GOLD[1]]] },
   // Walk-out of the cellar of Brubacher House, below the gallery
   { ring: ringAt("brh", [[-4.4, HOUSE[3] - 0.1], [6.2, HOUSE[3] - 0.1], [6.2, 8.6], [-4.4, 8.6]]) },
 ];
@@ -192,9 +198,9 @@ const ROUTES: [PathKind, Vec2[], Options?][] = [
   ["footway", line([-279.9, -568.2], [-322.4, -568.1], [-326.6, -563.9], [-326.6, -495], [-322.4, -491.1], [-178, -491.1], [-174, -495], [-174, -564], [-178, -568.1], [-217, -568.2], [-279.9, -568.2]), court],
   ["footway", line([-279.9, -588.6], [-279.9, -568.2]), { ...court, name: "West Gate" }],
   // From the lane round the end of the berm down to Lot W, and the gravel walk from the lot up to the vestibule
-  ["footway", way(5, [-174.4, -493.5, 0], [-169.5, -487.4], [-161, -484.8], [-155.9, -485.3], [-148.8, -487.8], [-140, -496.4], [-134.9, -499.5], [-118.4, -500.2, 0]), { ...asphalt, width: 3 }],
-  ["footway", way(4, [-118.1, -535.4, 0], [-121.8, -535.6, 2.6], [-124.6, -546.6], [-126.6, -551], [-132, -555.2], [-135.5, -560], [-136.8, -567], [-136.9, -580], [-136.9, -587.5, 0]), { ...gravel, width: 3 }], ["footway", line([-136.9, -587.5], [-138, -591.6]), court],
-  to(ICEFIELD, -159.6, -593, [-159.65, -590.8]), to(ICEFIELD, -127.5, -590, [-127.6, -588.8]), ["footway", [...line([-127.6, -588.8]), out(theDoor(ICEFIELD, -126, -585), 1)], court], ["footway", [out(theDoor(ICEFIELD, -122.5, -558), 2.4), out(theDoor(ICEFIELD, -122.5, -558), 0.9)], court], ["footway", [site(-134.6, -558.25), out(theDoor(ICEFIELD, -122.5, -558), 2.8)], { ...gravel, width: 2.2 }],
+  ["footway", way(5, [-174.4, -493.5, 0], [-171, -489.8], [-165.3, -488.2], [-157.6, -487.2], [-150, -489.2], [-144.2, -493.7], [-139.6, -498.2], [-134.9, -500.5], [-118.4, -500.4, 0]), { ...asphalt, width: 3 }],
+  ["footway", way(4, [-114.4, -538.3, 0], [-114.6, -540.8, 2], [-120, -545.4], [-125.8, -551], [-130.8, -554.8], [-133.9, -559.8], [-135.4, -567], [-135.9, -580], [-136.4, -587.5, 0]), { ...gravel, width: 3 }], ["footway", line([-136.4, -587.5], [-138, -591.6]), court],
+  to(ICEFIELD, -159.6, -593, [-159.65, -590.8]), to(ICEFIELD, -127.5, -590, [-127.6, -588.8]), ["footway", [...line([-127.6, -588.8]), out(theDoor(ICEFIELD, -126, -585), 1)], court], ["footway", [out(theDoor(ICEFIELD, -122.5, -558), 2.4), out(theDoor(ICEFIELD, -122.5, -558), 0.9)], court], ["footway", [site(-133.2, -558.25), out(theDoor(ICEFIELD, -122.5, -558), 2.8)], { ...gravel, width: 2.2 }],
   // Walks at the head of both stairs to Lot W
   ["footway", [out(theDoor(ICEFIELD, -90.8, -554.6), 0.9), site(-90.807, -547.8)], court], ["footway", [out(theDoor(ICEFIELD, -74.9, -562.8), 0.4), site(-74.86, -549.1)], { width: 2.2 }],
   // Drive from Hagey Boulevard to the loop, and on north to the gravel lot
@@ -202,10 +208,10 @@ const ROUTES: [PathKind, Vec2[], Options?][] = [
   ["footway", line([-84.4, -600], [-78.6, -604.4], [-85.4, -611], [-85.4, -619.3]), court], ["footway", line([-78.6, -604.4], [-74, -601.6], [-59.2, -600.4], [-51.1, -600.4], [-51.1, -594.9]), court], to(ICEFIELD, -86, -600, [-84.4, -600]), to(ICEFIELD, -89, -619.3, [-85.4, -619.3]),
   to(ICEFIELD, -76.9, -597, [-76.85, -601.8]), to(ICEFIELD, -68, -597, [-68.05, -601.1]), to(ICEFIELD, -59.2, -597, [-59.2, -600.4]), to(ICEFIELD, -52.4, -595, [-51.1, -594.9]), ["footway", [site(-85.4, -619.3), site(-82.9, -621.4), out(theDoor(ICEFIELD, -83.7, -631), 0.8)], court],
   // From the service yard up to the lot in the wood, and out of it to Frank Tompa Drive
-  ["service", way(4, [-166.6, -661, 0], [-161, -666.6], [-150, -676.6], [-144.6, -681.6], [-144.6, -687.4, 0]), { width: 5.2 }], ["service", line([-155.45, -780.92], [-155.45, -753.2]), { ...gravel, width: 5.2 }],
+  ["service", way(4, [-166.6, -661, 0], [-160.4, -664.6], [-152.6, -669.8], [-141.6, -679.8], [-139.6, -683.4], [-139.6, -687.4, 0]), { width: 6.6 }], ["service", way(4, [-155.45, -780.92], [-155.9, -771], [-155.9, -753.2]), { ...gravel, width: 8 }],
   ["service", line([-171.4, -601], [-171.4, -640], [-166.6, -661]), court], ["service", line([-171.4, -614.6], [-150, -614.2]), court],
   // To Brubacher House: its drive, the lake trail, and the walk round the house
-  ["service", way(3, [-356.5, -782.52], [-366, -781.4], [-375.85, -780.6, 0], [-401.2, -781.3]), { ...gravel, width: 4.6 }], ["footway", line([-417.4, -781.9], [-418.21, -781.95]), gravel],
+  ["service", way(3, [-356.5, -782.52], [-366, -781.4], [-375.85, -780.6, 0], [-397.47, -781.16]), { ...gravel, width: 4.6 }],
   ["footway", [site(-375.85, -780.6), ...way(4, [-376.4, -772], house(-1.713, -10.4)), at("brh", PORCH.u, PORCH.steps)].map((p, i, all) => i === all.length - 1 ? site(...p) : p), { width: 1.7 }],
   ["footway", way(3, still(-1.713, -10.4), house(-6.4, -10.4), house(-8.4, -5), still(-8.7, -0.6), house(-11, 3), still(-11.4, SIDE_STAIR.v), house(-11.2, 9.4), house(-9.4, 11.2), house(-0.6, 11.2), still(-0.6, 8.55)), { width: 1.6 }], ["footway", way(0, house(-11.4, SIDE_STAIR.v), house(SIDE_STAIR.foot - 0.02, SIDE_STAIR.v)), { width: 1.6 }], ["footway", way(3, house(-8.7, -0.6), [-392, -757.6], [-406.4, -758.4]), { width: 1.7 }],
   // Gravel stub to the fields
@@ -239,49 +245,4 @@ export function withA21Access(world: WorldData): WorldData {
     ...world, buildings: a21Buildings(world), paths: [...kept, ...routes],
     parking: [...(world.parking ?? []).map(l => A21_LOT_IDS.has(l.id) ? { ...l, ...own(l.id) } : l), ...Object.keys(A21_LOTS).filter(id => !known.has(id)).map(own)],
   };
-}
-
-// ---- Paint ----
-type Quad = [Vec2, Vec2, Vec2, Vec2];
-/** Strokes of the letters in the end zone: metres are added by the painter. The first number runs along the line, the second up the letter. */
-const GLYPHS: Record<string, { wide: number; strokes: Vec2[][] }> = {
-  W: { wide: 1.35, strokes: [[[0.05, 1], [0.35, 0], [0.675, 0.86], [1, 0], [1.3, 1]]] }, A: { wide: 1, strokes: [[[0.02, 0], [0.5, 1], [0.98, 0]], [[0.22, 0.3], [0.78, 0.3]]] }, T: { wide: 0.86, strokes: [[[0, 0.92], [0.86, 0.92]], [[0.43, 0], [0.43, 0.9]]] },
-  E: { wide: 0.72, strokes: [[[0.1, 0], [0.1, 1]], [[0.1, 0.92], [0.72, 0.92]], [[0.1, 0.5], [0.66, 0.5]], [[0.1, 0.08], [0.72, 0.08]]] }, L: { wide: 0.7, strokes: [[[0.1, 0], [0.1, 1]], [[0.1, 0.08], [0.7, 0.08]]] },
-  R: { wide: 0.82, strokes: [[[0.1, 0], [0.1, 1]], [[0.1, 0.92], [0.5, 0.92], [0.7, 0.8], [0.7, 0.58], [0.5, 0.42], [0.1, 0.42]], [[0.42, 0.42], [0.76, 0]]] },
-  O: { wide: 1.05, strokes: [Array.from({ length: 17 }, (_, i): Vec2 => [0.525 + 0.43 * Math.cos(i * Math.PI / 8), 0.5 + 0.42 * Math.sin(i * Math.PI / 8)])] },
-};
-export function a21Paint(): { quads: Quad[]; color: number; lift?: number }[] {
-  const line = (into: Quad[], half: number, ...points: Vec2[]) => points.slice(1).forEach(([x1, z1], i) => {
-    const [x0, z0] = points[i], l = Math.hypot(x1 - x0, z1 - z0); if (l < 0.01) return; const u = (x1 - x0) / l * half, v = (z1 - z0) / l * half;
-    into.push([site(x0 - u - v, z0 - v + u), site(x1 + u - v, z1 + v + u), site(x1 + u + v, z1 + v - u), site(x0 - u + v, z0 - v - u)]);
-  });
-  const slab = (into: Quad[], [a, b, c, d]: Box) => into.push([site(a, b), site(c, b), site(c, d), site(a, d)]);
-  const light: Quad[] = [], navy: Quad[] = [], white: Quad[] = [], gold: Quad[] = [], crest: Quad[] = [], lawn: Quad[] = [], base: Quad[] = [];
-  // Warrior Field: bands of ten yards, dark end zones, the yard lines and the lines for soccer
-  const { x, z, goal, end, side } = PITCH, yards = goal / 11, n = z - side, s = z + side;
-  for (let i = 1; i < 11; i += 2) slab(light, [x - goal + 2 * yards * i, n, x - goal + 2 * yards * (i + 1), s]);
-  slab(navy, [x - end, n, x - goal, s]); slab(navy, [x + goal, n, x + end, s]);
-  line(white, 0.345, [x - end - 0.35, n - 0.35], [x + end + 0.35, n - 0.35], [x + end + 0.35, s + 0.35], [x - end - 0.35, s + 0.35], [x - end - 0.35, n - 0.35]);
-  for (let i = 0; i <= 22; i++) { const p = x - goal + yards * i; line(white, i % 22 ? 0.084 : 0.17, [p, n + 0.1], [p, s - 0.1]); }
-  for (let i = 1; i < 110; i++) if (i % 5) for (const q of [n + 0.5, z - 7.5, z + 7.5, s - 0.5]) { const p = x - goal + yards / 5 * i; line(white, 0.05, [p, q - 0.35], [p, q + 0.35]); }
-  const pitch = (into: Quad[], half: number, [a, b, c, d]: Box, long: "x" | "z", area = 16.5) => {
-    const across = long === "x", mid: Vec2 = [(a + c) / 2, (b + d) / 2], L = (across ? c - a : d - b) / 2, H = (across ? d - b : c - a) / 2, p = (u: number, v: number): Vec2 => across ? [mid[0] + u, mid[1] + v] : [mid[0] + v, mid[1] + u];
-    line(into, half, p(-L, -H), p(L, -H), p(L, H), p(-L, H), p(-L, -H)); line(into, half, p(0, -H), p(0, H)); line(into, half, ...arc(0, 0, 9.15, 0, 360, 32).map(([u, v]) => p(u, v)));
-    for (const q of [-1, 1]) { line(into, half, p(q * L, -20.15), p(q * (L - area), -20.15), p(q * (L - area), 20.15), p(q * L, 20.15)); line(into, half, p(q * L, -9.16), p(q * (L - 5.5), -9.16), p(q * (L - 5.5), 9.16), p(q * L, 9.16)); line(into, half, ...arc(0, 0, 9.15, -52, 52, 10).map(([u, v]) => p(q * (L - 11 - u), v))); }
-  };
-  pitch(gold, 0.05, [x - goal, z - 31.58, x + goal, z + 31.58], "x");
-  // The name runs from north to south, with the tops of its letters to the east
-  const text = "WATERLOO", gap = 0.2, size = 6.4, long = [...text].reduce((sum, c) => sum + GLYPHS[c].wide + gap, -gap) * size; let at0 = z - long / 2;
-  for (const c of text) { const g = GLYPHS[c]; for (const stroke of g.strokes) line(gold, 0.55, ...stroke.map(([p, q]): Vec2 => [x + (goal + end) / 2 - size / 2 + q * size, at0 + p * size])); at0 += (g.wide + gap) * size; }
-  // Plain crest in the middle
-  const shield = (into: Quad[], k: number) => { const p = (u: number, v: number): Vec2 => site(x + u * k, z + v * k); into.push([p(-3.4, -3.8), p(3.4, -3.8), p(3.4, 0.4), p(-3.4, 0.4)], [p(-3.4, 0.4), p(3.4, 0.4), p(2, 3), p(-2, 3)], [p(-2, 3), p(2, 3), p(0.01, 4.6), p(-0.01, 4.6)]); };
-  shield(crest, 1); const inner: Quad[] = []; shield(inner, 0.82);
-  // Grass pitches and the diamond
-  for (const { box: r, long: way, kind } of PITCHES) {
-    if (kind === "soccer" && r[2] - r[0] > 50) pitch(lawn, 0.06, r, way); else if (kind === "soccer") pitch(lawn, 0.06, r, way, 12);
-    else { const [a, b, c, d] = r; line(lawn, 0.06, [a, b], [c, b], [c, d], [a, d], [a, b]); for (const t of [0.08, 0.27, 0.5, 0.73, 0.92]) line(lawn, 0.06, [a + (c - a) * t, b], [a + (c - a) * t, d]); }
-  }
-  line(lawn, 0.07, [-413, HOME[1]], [-470, HOME[1]]); line(lawn, 0.07, [HOME[0], -686], [HOME[0], -630]); line(base, 0.05, [-385.4, HOME[1]], [-413, HOME[1]]); line(base, 0.05, [HOME[0], -713.4], [HOME[0], -686.5]);
-  for (const [u, v] of [[0, 0], [-18.3, 0], [0, 18.3], [-18.3, 18.3], [-6.5, 6.5]]) slab(base, [HOME[0] + u - 0.25, HOME[1] + v - 0.25, HOME[0] + u + 0.25, HOME[1] + v + 0.25]);
-  return [{ quads: light, color: 0x4a8a50 }, { quads: navy, color: 0x232c44 }, { quads: white, color: 0xe9e8e2, lift: 0.02 }, { quads: gold, color: 0xd7a62c, lift: 0.024 }, { quads: crest, color: 0xd7a62c, lift: 0.028 }, { quads: inner, color: 0x232c44, lift: 0.032 }, { quads: base, color: 0xf0eee6, lift: 0.016 }, { quads: lawn, color: 0xe6e8df, lift: -0.13 }];
 }

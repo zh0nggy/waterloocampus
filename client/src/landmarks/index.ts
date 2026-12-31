@@ -22,6 +22,7 @@ import { buildA20Landmarks } from "./a20Core";
 import { buildA21Landmarks } from "./a21Core";
 import { buildA18Landmarks } from "./a18Core";
 import { buildA17Landmarks } from "./a17Core";
+import { buildGreenPlanting } from "./greenPlanting";
 import { buildGuardRails } from "./guardRails";
 import { buildEastCampusLandmarks } from "./eastCampus";
 import { buildEngineeringLandmarks } from "./engineering";
@@ -144,6 +145,15 @@ function createLandmarkPipeline(
     { weightMs: 360, run: () => merge(buildRingRoadCoreLandmarks(world, unclaimedParking(), pavement, terrain, maxAnisotropy), "ringRoadCore") },
     { weightMs: 5, run: () => merge(buildGuardRails(terrain, maxAnisotropy)) },
     {
+      weightMs: 600,
+      run: () => {
+        // The green spaces of A09 to A16 grow round everything that stands there, so they come after all the areas.
+        const greens = buildGreenPlanting(world, pavement, terrain, Object.values(obstaclesByKey).flat(), maxAnisotropy);
+        group.add(greens.group);
+        obstaclesByKey.greens = greens.obstacles;
+      },
+    },
+    {
       weightMs: 270,
       run: () => {
         // Road streetlights, Waterloo street signs, Ontario traffic signals, all roadside GRT bus stops,
@@ -181,6 +191,7 @@ function createLandmarkPipeline(
       ...(obstaclesByKey.universityColleges ?? []),
       ...(obstaclesByKey.colleges ?? []),
       ...(obstaclesByKey.phillip ?? []),
+      ...(obstaclesByKey.greens ?? []),
     ],
   });
 

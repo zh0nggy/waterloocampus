@@ -4,7 +4,7 @@ import { DOORS, doorPoint, onCourt, plantsA20 } from "../a20Site";
 import { ISLAND } from "../a20Shore";
 import { MASK_ALL_PATHS, pointInRing as inside, type PavementIndex } from "../pavement";
 import type { Terrain } from "../terrain";
-import { BENCHES, LAMPS, OUTLETS, PADS, poles, RIPRAP, SIGNS, SPILLWAY, TABLES } from "./a20Grounds";
+import { BENCHES, LAMPS, LOGS, OUTLETS, PADS, PICNIC, PITS, poles, POST_AT, RIPRAP, SIGNS, SPILLWAY, STUMPS, TABLES } from "./a20Grounds";
 import { addLeafyShrub } from "./a05Buildings";
 import { color } from "./a05Shell";
 import { crownRadius, type EastBuckets, type SurveyedTree, type TreeKind } from "./eastShared";
@@ -36,7 +36,10 @@ export const WILD: Record<string, Vec2[]> = {
   // The narrow bank below the lawns in the east and south
   east: [[-859, 368], [-859.5, 350], [-856.5, 332], [-864, 318], [-872, 305], [-875.4, 290], [-877, 270], [-876, 262], [-881, 252], [-889, 241], [-898, 234.6], [-908, 226], [-921, 217], [-935, 209], [-945, 202], [-955, 196], [-966, 191.6], [-974, 196], [-975, 204], [-955, 207], [-930, 220], [-908, 238], [-900, 252], [-884, 285], [-874, 318], [-864, 345], [-858, 370]],
   // The point in the south-west and the bank along Columbia Street
-  point: [[-1001, 209], [-1001, 190], [-998, 180], [-986, 179.5], [-983, 173], [-995, 166.4], [-1005, 160.4], [-1012, 151], [-1016, 142], [-1024, 132], [-1031, 127], [-1035.5, 119.6], [-1042, 113.6], [-1060, 105], [-1078, 96.8], [-1093, 90.4], [-1093, 96], [-1058, 109], [-1040, 120], [-1024, 146], [-1020, 158], [-1018, 190], [-1012, 206]],
+  point: [[-1001, 209], [-1001, 190], [-998, 180], [-986, 179.5], [-983, 173], [-995, 166.4], [-1005, 160.4], [-1012, 151], [-1016, 142], [-1024, 132], [-1027, 127], [-1029.4, 121], [-1032.4, 113.4], [-1040, 108], [-1050, 103.4], [-1060, 99], [-1070, 94.6], [-1080, 89.8], [-1093, 84.4], [-1093, 96], [-1058, 109], [-1040, 120], [-1024, 146], [-1020, 158], [-1018, 190], [-1012, 206]],
+  // Its bank in the north, below the trees, and the strip of the west shore at the edge of the map
+  tip: [[-1002, 207], [-996, 208], [-974, 202], [-974, 198.6], [-985, 199.6], [-996, 202.4], [-1002, 203]],
+  west: [[-1093, 430], [-1090, 424], [-1085, 413], [-1083, 401], [-1087, 390], [-1093, 377]],
   // The stony ditch from the pipe under the trail
   ditch: [[-1068.5, 625], [-1064.5, 625.5], [-1072, 605], [-1078.5, 602.8], [-1079, 608.5]],
   // The field west of the mown track to the offices, and the strip between the track and the trail
@@ -72,7 +75,7 @@ function surroundings(world: WorldData, pavement: PavementIndex) {
   const wet = (e: number, n: number, room: number) => lakes.some(({ ring, holes, a, b, c, d }) => e > a - room && e < c + room && n > b - room && n < d + room && (inside(e, n, ring) && !holes.some(h => inside(e, n, h)) || [ring, ...holes].some(r => r.some((p, i) => away(e, n, p, r[(i + 1) % r.length]) < room))));
   const paved = (e: number, n: number, room: number) => pavement.inPathMask(e, n, MASK_ALL_PATHS, room) || Array.from({ length: 8 }, (_, k): Vec2 => [e + room * Math.cos(k * Math.PI / 4), n + room * Math.sin(k * Math.PI / 4)]).some(q => pavement.inParking(...q) || onCourt(...toSite(...q)));
   const doors = DOORS.map(d => ({ at: doorPoint(d), to: doorPoint(d, 1), half: d.width / 2 + 0.6 })), poleLine = poles(world);
-  const spots: [number, number, number][] = [...PADS.map(({ at, half }): [number, number, number] => [...at, Math.hypot(...half) + 0.4]), ...[...BENCHES, ...TABLES].map(([e, n]): [number, number, number] => [e, n, 1.7]), ...LAMPS.map(([e, n]): [number, number, number] => [e, n, 0.6]), ...SIGNS.map(({ at }): [number, number, number] => [...at, 1.3]), ...OUTLETS.map(([e, n, r]): [number, number, number] => [e, n, r + 0.3]), ...poleLine.map((p): [number, number, number] => [...p, 0.7]), [-932.5, 878.8, 1.8], [-906.6, 892.9, 0.8], [-938.4, 870.1, 0.7], [-936.7, 870.9, 0.6], [-857.9, 735.5, 4.2]];
+  const spots: [number, number, number][] = [...PADS.map(({ at, half }): [number, number, number] => [...at, Math.hypot(...half) + 0.4]), ...[...BENCHES, ...TABLES].map(([e, n]): [number, number, number] => [e, n, 1.7]), ...PITS.map((p): [number, number, number] => [...p, 2.6]), ...PICNIC.map(({ at }): [number, number, number] => [...at, 1.7]), ...LOGS.map(({ at, half }): [number, number, number] => [...at, half + 0.3]), ...[...STUMPS, POST_AT].map((p): [number, number, number] => [...p, 0.7]), ...LAMPS.map(([e, n]): [number, number, number] => [e, n, 0.6]), ...SIGNS.map(({ at }): [number, number, number] => [...at, 1.3]), ...OUTLETS.map(([e, n, r]): [number, number, number] => [e, n, r + 0.3]), ...poleLine.map((p): [number, number, number] => [...p, 0.7]), [-932.5, 878.8, 1.8], [-906.6, 892.9, 0.8], [-938.4, 870.1, 0.7], [-936.7, 870.9, 0.6], [-857.9, 735.5, 4.2]];
   /** Free of doors, seats, signs, outlets, stone and the wires along the street. */
   const kept = (e: number, n: number, r: number) => doors.some(({ at, to, half }) => { const u = to[0] - at[0], v = to[1] - at[1], s = (e - at[0]) * u + (n - at[1]) * v, o = Math.abs((e - at[0]) * v - (n - at[1]) * u); return s > -0.5 - r && s < 4 + r && o < half + r; })
     || spots.some(([a, b, w]) => Math.hypot(a - e, b - n) < w + r) || [...RIPRAP, SPILLWAY].some(([p, q, half]) => away(e, n, p, q) < half + r) || poleLine.length > 1 && away(e, n, poleLine[0], poleLine[1]) < 1.3 + r;
@@ -114,7 +117,7 @@ export function buildA20Planting(b: EastBuckets, world: WorldData, pavement: Pav
     for (let i = Math.floor(w / STEP); i <= e1 / STEP; i++) for (let j = Math.floor(s / STEP); j <= n1 / STEP; j++) {
       const a = i * STEP, c = j * STEP, far = island || !paved(a, c, 11); if (far && ((i & 1) || (j & 1))) continue;
       const e = a + (chance(a, c, 11) - 0.5) * (far ? 1.7 : 1), n = c + (chance(a, c, 12) - 0.5) * (far ? 1.7 : 1); if (!inside(e, n, ring) || e > -855 && n > 640 || n > 901.5) continue;
-      const pick = chance(a, c, 13), size = chance(a, c, 14), bush = waves(e, n, 23), rust = waves(e, n, 17), grow = far ? 1.7 : 1, scrub = name === "east" || name === "point" || name === "north" && n > 556 && e < -925;
+      const pick = chance(a, c, 13), size = chance(a, c, 14), bush = waves(e, n, 23), rust = waves(e, n, 17), grow = far ? 1.7 : 1, scrub = name === "east" || name === "point" || name === "tip" || name === "north" && n > 556 && e < -925;
       if (pick > 0.95) continue;
       if ((scrub ? bush > 0.3 && pick < 0.34 : bush > 0.66 && pick < (island ? 0.3 : 0.14)) && fits(e, n, 0.95 + size * 0.7, 0.9, 1.6)) { plant(e, n, 0.95 + size * 0.7, (island ? 1.3 : 1.6) + size, chance(a, c, 16) < 0.2 ? "warm" : "shrub"); continue; }
       const r = 0.6 * grow, red = RUSTY.some(bed => inside(e, n, bed)), tall = (name === "north" || name === "pond" || name === "marsh" ? 1.25 : 0.95) + size * 0.55;

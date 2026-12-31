@@ -21,6 +21,8 @@ const ANNEX_RING = L([-1042.8, 922.6], [-1026.9, 889.8], [-1025, 890.8], [-1024.
 /** Stair towers behind the glass on the south sides. */
 export const TOWERS: Record<string, Vec2[]> = { [WEST]: L([-1003, 846.3], [-1007.6, 844.1], [-1010.1, 849.2], [-1005.5, 851.4]), [EAST]: L([-945.8, 894.4], [-949.8, 892.4], [-952.4, 897.6], [-948.4, 899.6]) };
 export const PLANT: Record<string, Vec2[]> = { [WEST]: L([-1030.7, 878.6], [-1013.6, 886.7], [-1000.2, 859.4], [-1019, 850.4]), [EAST]: L([-954, 932], [-941.5, 906.4], [-959.5, 897.4], [-975.5, 922]) };
+/** The long white roof that stands up from the roof of the annex. */
+export const RAISED = L([-1051.2, 917.7], [-1044.2, 920.5], [-1029.3, 890.1], [-1035.8, 887.4]), RAISED_TOP = 9.9;
 /** The glass box round the south-west corner of the west offices: along the south side, round the corner, and back along the west side. */
 const along = (a: Vec2, b: Vec2, by: number): Vec2 => { const l = Math.hypot(b[0] - a[0], b[1] - a[1]); return [a[0] + (b[0] - a[0]) * by / l, a[1] + (b[1] - a[1]) * by / l]; };
 export const GLASS_BOX: Vec2[] = (() => {
@@ -32,7 +34,7 @@ const office = (id: string, ring: Vec2[], top: number, more: Volume[] = []): Pla
 export const A20_PLANS: Record<string, Plan> = {
   [WEST]: office(WEST, WEST_RING, TOP, [solid(TOWERS[WEST], TOWER_TOP, TOP), solid(PLANT[WEST], PLANT_TOP, TOP), { ring: GLASS_BOX, from: BOX.from, to: BOX.to }]),
   [EAST]: office(EAST, EAST_RING, TOP, [solid(TOWERS[EAST], TOWER_TOP, TOP), solid(PLANT[EAST], PLANT_TOP, TOP)]),
-  [ANNEX]: office(ANNEX, ANNEX_RING, ANNEX_TOP),
+  [ANNEX]: office(ANNEX, ANNEX_RING, ANNEX_TOP, [solid(RAISED, RAISED_TOP, ANNEX_TOP)]),
 };
 export const A20_BUILDINGS = new Set(Object.keys(A20_PLANS));
 /** Everything solid at the ground. */

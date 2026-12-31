@@ -61,6 +61,22 @@ export function kinkFaults(paths: Path[], inside: Inside, junction: Inside, most
   return faults;
 }
 
+/** The painted line of a bike path curves into the next one where bike paths meet: every line that arrives there goes on within `most` degrees. */
+export function lineTurnFaults(paths: Path[], inside: Inside, most = 35): Fault[] {
+  const joints = new Map<string, { at: Vec2; ways: number[] }>(), faults: Fault[] = [];
+  for (const p of paths) {
+    if (p.kind !== "cycleway" || p.court || p.bridge) continue; const line = p.points.map(q => toSite(...q));
+    line.forEach((at, i) => { const key = at.map(v => v.toFixed(1)).join(), joint = joints.get(key) ?? { at, ways: [] }; joints.set(key, joint); for (const next of [line[i - 1], line[i + 1]]) if (next) joint.ways.push(Math.atan2(next[1] - at[1], next[0] - at[0])); });
+  }
+  const straight = (a: number, b: number) => 180 - Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b))) * 180 / Math.PI;
+  for (const { at, ways } of joints.values()) {
+    if (ways.length < 2 || !inside(...at)) continue;
+    const worst = Math.max(...ways.map((a, i) => Math.min(...ways.filter((_, j) => j !== i).map(b => straight(a, b)))));
+    if (worst > most) faults.push(["bike line", `the line of a bike path turns ${worst.toFixed(0)}° in one point at ${say(...at)}`]);
+  }
+  return faults;
+}
+
 /** What stands on a playing surface or marks it stays on it: hoops, posts and boards. */
 export const surfaceFaults = (name: string, ring: Vec2[], spots: Vec2[]): Fault[] => spots.filter(p => !pointInRing(...p, ring)).map((p): Fault => ["court edge", `a part of ${name} stands beside its surface at ${say(...p)}`]);
 
@@ -78,4 +94,31 @@ export function apronFaults(layers: Layer[], paths: Path[], inside: Inside): Fau
     }
   }
   return faults;
+}
+
+/** The walk at the head of a stair arrives on the level of the top step and as wide as the stair (user, A22, 2026-12-30). */
+export function stairHeadFaults(stairs: { x: number; z: number; dx: number; dz: number; width: number; landing: number; top: number }[], surface: (x: number, z: number) => number, ways: { end: Vec2; width: number }[]): Fault[] {
+  const out: Fault[] = [];
+  for (const { x, z, dx, dz, width, landing, top } of stairs) {
+    for (const back of [0.1, 0.3, 0.6, 1]) for (const t of [-0.42, -0.2, 0, 0.2, 0.42]) {
+      const s = -landing - back, w = width * t, u = x + dx * s - dz * w, v = z + dz * s + dx * w, off = Math.round((surface(u, v) - top) * 100);
+      if (Math.abs(off) > 4) out.push(["stair head", `the walk lies ${off} cm off the top step at ${u.toFixed(1)},${v.toFixed(1)}`]);
+    }
+    for (const { end, width: wide } of ways) if (Math.hypot(end[0] - x, end[1] - z) < 1.2 && (end[0] - x) * dx + (end[1] - z) * dz < 0.2 && Math.abs(wide + 0.2 - width) > 0.15) out.push(["stair head", `a walk of ${wide} m meets a stair of ${width} m at ${x.toFixed(1)},${z.toFixed(1)}`]);
+  }
+  return out;
+}
+
+/** A railing ends where it meets the next one and doesn't run past it (user, A22, 2026-12-30). */
+export function railEndFaults(rails: [Vec2, Vec2][], least = 0.15, most = 2.5): Fault[] {
+  const out: Fault[] = [];
+  rails.forEach(([p, q], i) => rails.forEach(([r, s], j) => {
+    if (i === j) return; const l = Math.hypot(q[0] - p[0], q[1] - p[1]), u = (q[0] - p[0]) / l, v = (q[1] - p[1]) / l;
+    if (Math.abs(u * (s[1] - r[1]) - v * (s[0] - r[0])) < 0.3 * Math.hypot(s[0] - r[0], s[1] - r[1])) return; // They run side by side
+    for (const c of [r, s]) {
+      const along = (c[0] - p[0]) * u + (c[1] - p[1]) * v, aside = Math.abs((c[0] - p[0]) * v - (c[1] - p[1]) * u), past = Math.min(along, l - along);
+      if (aside < 0.2 && past > least && past < most) out.push(["rail end", `a railing runs ${past.toFixed(1)} m past the next one at ${c[0].toFixed(1)},${c[1].toFixed(1)}`]);
+    }
+  }));
+  return out;
 }

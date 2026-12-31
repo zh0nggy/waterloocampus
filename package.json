@@ -10,7 +10,7 @@
     "data": "python tools/fetch_osm.py",
     "data:terrain": "python tools/fetch_terrain.py",
     "streetview": "python tools/fetch_streetview.py",
-    "verify": "esbuild tools/verify_scene.ts --bundle --platform=node --format=esm --outfile=tools/.verify_scene.mjs && node --max-old-space-size=8192 tools/.verify_scene.mjs"
+    "verify": "node tools/verify.mjs"
   },
   "devDependencies": {
     "@napi-rs/canvas": "^1.2.1",

@@ -17,7 +17,7 @@ import { chance, drawMeadowPlant, MEADOW_FROM, MEADOW_STEP, waves, type MeadowPl
 /** Shrubs, flowers and reeds of the last build: place, radius and height in plot metres. The checks read this. */
 export const PARK_PLANTS: [x: number, z: number, r: number, h: number][] = [];
 
-const LEAVES = [0x4c6b34, 0x5b7a37, 0x6d8140, 0x425f35, 0x74893f].map(color), WARM = [0x8a5a34, 0x9c7436, 0x7c4a3a].map(color), GOLD = color(0xd8b23a), WHITE = color(0xdedccb), STEM = color(0x62803d);
+export const LEAVES = [0x4c6b34, 0x5b7a37, 0x6d8140, 0x425f35, 0x74893f].map(color), WARM = [0x8a5a34, 0x9c7436, 0x7c4a3a].map(color), GOLD = color(0xd8b23a), WHITE = color(0xdedccb), STEM = color(0x62803d);
 const REED = [0x8f9a55, 0x7d8c4b, 0xa09a5c].map(color), HEAD = color(0x6b4a30), BARK = color(0x5c4a3a), BIRCH = color(0xd9d5c8), WILLOW = [0x93a552, 0x869a4a, 0xa0ad5c].map(color), PALE = [0x7f9c4a, 0x8ba553].map(color), MAPLE = [0xb5673a, 0xc08a3e, 0x9d5236].map(color);
 /** Greens with shrubs: outline box, and how much grows in the open lawn (0 to 1). */
 const GREENS: [x0: number, z0: number, x1: number, z1: number, lawn: number][] = [[-330, 150, -104, 470, 0.5], [-215, -100, -96, 62, 0.35], [-460, -10, -385, 200, 0.4], [-392, 200, -340, 440, 0.3]];

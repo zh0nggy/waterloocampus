@@ -15,19 +15,27 @@
     <canvas id="scene" tabindex="-1" aria-label="Explore the University of Waterloo"></canvas>
 
     <div id="hud">
-      <div class="location panel">
-        <svg class="location-mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>
-        <div class="place-label">
-          <div id="mode">Waterloo</div>
-          <div id="place">Arts Quad</div>
+      <button id="open-map" aria-label="Campus map" aria-keyshortcuts="M">
+        <canvas id="minimap"></canvas>
+      </button>
+      <div class="campus-info">
+        <div class="clock-row">
+          <time id="campus-clock"><span id="clock-digits"></span> <span id="clock-period"></span></time>
+          <button id="open-controls" aria-label="Settings and controls" aria-haspopup="dialog" aria-controls="controls-guide">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M10.1 2.2h3.8l.6 2.6a8 8 0 0 1 2.4 1.4l2.6-.8 1.9 3.3-2 1.8a8 8 0 0 1 0 3l2 1.8-1.9 3.3-2.6-.8a8 8 0 0 1-2.4 1.4l-.6 2.6h-3.8l-.6-2.6a8 8 0 0 1-2.4-1.4l-2.6.8-1.9-3.3 2-1.8a8 8 0 0 1 0-3l-2-1.8 1.9-3.3 2.6.8a8 8 0 0 1 2.4-1.4Z"/>
+              <circle cx="12" cy="12" r="3.4"/>
+            </svg>
+          </button>
         </div>
+        <div id="campus-weather"></div>
+      </div>
+      <div id="area-title" role="status" aria-atomic="true">
+        <span class="area-parent"></span>
+        <span class="area-name"></span>
       </div>
       <div id="zone" class="panel" hidden></div>
       <div id="coords" hidden></div>
-      <button id="open-map" aria-label="Campus map" aria-keyshortcuts="M">
-        <canvas id="minimap"></canvas>
-        <span class="panel">Map <kbd>M</kbd></span>
-      </button>
       <div id="hud-right-stack">
         <div id="trail-controls" class="panel" hidden>
           <button data-trail-zone disabled title="Reset walked path in current area">Reset area</button>
@@ -37,10 +45,48 @@
 
       <div class="bottom">
         <div id="notice" role="status" class="panel" hidden></div>
+        <div id="bike-prompt" role="status" class="panel" hidden><kbd>E</kbd> Mount bike</div>
       </div>
       <div id="stick" aria-label="Move joystick"><div></div></div>
       <button id="jump" aria-label="Jump"><svg viewBox="0 0 24 24"><path d="M12 18V4M5 11l7-7 7 7M6 21h12"/></svg></button>
     </div>
+
+    <dialog id="controls-guide" aria-labelledby="controls-title">
+      <header>
+        <h2 id="controls-title">Controls</h2>
+        <form method="dialog"><button class="close" aria-label="Close controls">×</button></form>
+      </header>
+      <dl class="touch-controls">
+        <div><dt>Move</dt><dd>Drag the joystick</dd></div>
+        <div><dt>Run</dt><dd>Drag past its edge</dd></div>
+        <div><dt>Look around</dt><dd>Drag the scene</dd></div>
+        <div><dt>Jump</dt><dd>Tap the up arrow</dd></div>
+        <div><dt>Campus map</dt><dd>Tap the minimap</dd></div>
+      </dl>
+      <details open>
+        <summary>Keyboard and mouse</summary>
+        <dl>
+          <div><dt>Move</dt><dd><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd></dd></div>
+          <div><dt>Forward / back</dt><dd><kbd>↑</kbd> <kbd>↓</kbd></dd></div>
+          <div><dt>Turn</dt><dd><kbd>←</kbd> <kbd>→</kbd></dd></div>
+          <div><dt>Run / ride faster</dt><dd>Hold <kbd>Shift</kbd></dd></div>
+          <div><dt>Jump on foot</dt><dd><kbd>Space</kbd></dd></div>
+          <div><dt>Spawn bike</dt><dd><kbd>B</kbd></dd></div>
+          <div><dt>Mount / dismount</dt><dd><kbd>E</kbd></dd></div>
+          <div><dt>Switch view</dt><dd><kbd>V</kbd></dd></div>
+          <div><dt>Look around</dt><dd>Drag the scene</dd></div>
+          <div><dt>Free look</dt><dd>Click the scene</dd></div>
+          <div><dt>Zoom in third person</dt><dd>Scroll</dd></div>
+          <div><dt>Campus map</dt><dd><kbd>M</kbd> or click minimap</dd></div>
+          <div><dt>Release mouse / close</dt><dd><kbd>Esc</kbd></dd></div>
+        </dl>
+      </details>
+      <dl id="test-bindings" hidden>
+        <div><dt>Ghost mode</dt><dd><kbd>G</kbd></dd></div>
+        <div><dt>Fly up / down</dt><dd><kbd>Space</kbd> <kbd>C</kbd></dd></div>
+        <div><dt>Slower / faster</dt><dd><kbd>[</kbd> <kbd>]</kbd></dd></div>
+      </dl>
+    </dialog>
 
     <dialog id="bigmap-back" aria-labelledby="map-title">
       <div class="bigmap">
@@ -267,7 +313,7 @@
         <span>Click to start</span><span>Tap to start</span>
       </button>
     </div>
-    <div id="attribution">Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors</div>
+    <div id="attribution"><span>Weather by <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a> · </span>Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors</div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

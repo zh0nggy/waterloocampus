@@ -4,6 +4,7 @@ import { computeMiterVectors, distToRing, lerp2, pointInRing } from "./geom2d";
 import { GrowableMeshBuilder } from "./meshBuilder";
 import { MASK_ANY_ROAD, MASK_WALKWAY, type PavementIndex } from "./pavement";
 import type { Terrain, WaterTerrainInfo } from "./terrain";
+import { creekBanks, creekHalf } from "./terrain";
 
 const DEEP_WATER = new THREE.Color(0x2a79a3);
 const SHALLOW_WATER = new THREE.Color(0x52a1c4);
@@ -250,9 +251,9 @@ export function buildWater(
   };
 
   // 2. Open streams, creeks & rivers (e.g. Laurel Creek, Clair Creek) seated cleanly in carved channels.
-  const creekYAt = (x: number, y: number): number => {
+  const creekYAt = (x: number, y: number, banks: (e: number, n: number) => number): number => {
     if (terrain.isFlat) return 0.025;
-    const rawH = waterInfo.preCarveHeightAt(x, y);
+    const rawH = banks(x, y);
     const bedH = terrain.heightAt(x, y);
     const target = rawH - 0.16;
     // Beneath crossing walkways, keep water cleanly tucked below the bridge deck; in open channels stay strictly above bed.
@@ -272,7 +273,7 @@ export function buildWater(
     }
     if (pts.length < 2) continue;
 
-    const hw = ww.kind === "river" ? 4.0 : 2.05;
+    const hw = creekHalf(ww), banks = creekBanks(ww, waterInfo.preCarveHeightAt);
     const miters = computeMiterVectors(pts, 0.45, 1.5);
 
     for (let i = 0; i < pts.length - 1; i++) {
@@ -306,8 +307,8 @@ export function buildWater(
         const bl = lerp2(l0, l1, t1), br = lerp2(r0, r1, t1);
         const am = lerp2(p0, p1, t0), bm = lerp2(p0, p1, t1);
 
-        const y0 = creekYAt(am[0], am[1]);
-        const y1 = creekYAt(bm[0], bm[1]);
+        const y0 = creekYAt(am[0], am[1], banks);
+        const y1 = creekYAt(bm[0], bm[1], banks);
 
         // Two lateral strips (left -> center -> right) for gentle shallow-bank-to-deep-center gradient
         builder.pushUpTri(al[0], y0, -al[1], CREEK_EDGE, am[0], y0, -am[1], CREEK_CENTER, bm[0], y1, -bm[1], CREEK_CENTER, WATER_UV_SCALE);

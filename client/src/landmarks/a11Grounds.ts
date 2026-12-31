@@ -185,11 +185,11 @@ const row = (a: Vec2, b: Vec2, count: number, kind: SurveyedTree["kind"], h: num
   return { e: a[0] + (b[0] - a[0]) * t + ((i * 7) % 5 - 2) * 0.35, n: a[1] + (b[1] - a[1]) * t + ((i * 3) % 5 - 2) * 0.35, kind, h: h * (0.86 + ((i * 5) % 7) * 0.045), note: "satellite 2026, Street View 2025-07" };
 });
 export const A11_TREES: SurveyedTree[] = [
-  // Big maples on the lawns along Westmount, and spruces behind the apartments
-  ...row([166, -733], [262, -806], 9, "broad", 12.5), ...row([269, -818], [289, -845], 3, "broad", 11.5),
+  // Big maples on the lawns along Westmount, and spruces behind the apartments. Both rows leave Clair Creek free
+  ...row([166, -733], [262, -806], 9, "broad", 12.5).filter((_, i) => i !== 6), ...row([269, -818], [289, -845], 3, "broad", 11.5),
   // Maples between the bays and the dog run
   ...row([379.9, -709.4], [386.4, -694.4], 3, "broad", 10),
-  ...row([196.6, -789], [205, -801], 3, "spruce", 12), ...row([212, -805], [232, -826], 4, "spruce", 12.5), ...row([246, -841], [255, -853], 3, "spruce", 11.5),
+  ...row([196.6, -789], [205, -801], 3, "spruce", 12), ...row([212, -805], [232, -826], 4, "spruce", 12.5).filter((_, i) => i !== 1), ...row([246, -841], [255, -853], 3, "spruce", 11.5),
   ...row([143, -757], [178, -778], 4, "broad", 9.5), ...row([112, -760], [101, -806], 5, "broad", 11.5), ...row([102.6, -816], [98.4, -836], 3, "pine", 12),
   ...row([140, -797], [134.6, -823], 3, "young", 5), ...row([164, -811.4], [184, -815], 3, "young", 5), ...row([106, -843.8], [116, -844.6], 4, "columnar", 4),
   // Between the station and the park, and along Bauer

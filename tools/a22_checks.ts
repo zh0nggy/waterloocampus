@@ -3,11 +3,11 @@ import type { Vec2, WorldData } from "@wc/shared";
 import { clearBays } from "../client/src/a02Lots";
 import { site, toSite } from "../client/src/a05Site";
 import { A22_BUILDINGS, A22_PLANS, A22_WALLS, COURT_LEVEL, INNO_X, OPTOMETRY, SCHOOL_COURT, VALLEY } from "../client/src/a22Plans";
-import { a22Flights, A22_LOT_IDS, a22Paint, A22_ROAD_LOTS, A22_ROWS, BOXES, COURTS, doorPoint, DOORS, inA22, INNO_ISLANDS, INNO_STRIP, LOOP_ISLAND, LOOP_RING, onCourt, onLot, OWN, RACKS, rackRing, ROUND_BEDS, WALLS, YARDS } from "../client/src/a22Site";
+import { a22Flights, A22_LOT_IDS, a22Paint, A22_ROAD_LOTS, A22_ROWS, BOXES, COURTS, doorPoint, DOORS, HATCHES, inA22, INNO_ISLANDS, INNO_STRIP, LOOP_ISLAND, LOOP_RING, onCourt, onLot, OWN, RACKS, rackRing, ROUND_BEDS, WALLS, YARDS } from "../client/src/a22Site";
 import { FootprintCollider, type Obstacle } from "../client/src/collision";
 import { distToRing } from "../client/src/geom2d";
 import { OPENINGS } from "../client/src/landmarks/a04Walls";
-import { BENCHES, BLOCKS, DISC, GAZEBOS, HYDRANTS, LAMPS, TOTEM } from "../client/src/landmarks/a22Grounds";
+import { BENCHES, BLOCKS, DISC, GAZEBOS, HYDRANTS, LAMPS, RAILS, TOTEM } from "../client/src/landmarks/a22Grounds";
 import { MEADOW_PLANTS, SHRUB_BEDS, WILD } from "../client/src/landmarks/a22Planting";
 import { CROWNS } from "../client/src/landmarks/eastShared";
 import { MASK_ALL_PATHS, PavementIndex, pointInRing } from "../client/src/pavement";
@@ -20,11 +20,14 @@ import {
 import { crossedFaults, crownFaults, fightFaults, jointFaults, landingFaults, plantFaults, seamFaults, throughWallFaults, toothFaults, wallFootFaults } from "./fit_checks";
 import { buriedFaults, curbFaults, hangFaults, openingFaults, overRoadFaults, parts, pavedGrid, wallStepFaults, type Part } from "./part_checks";
 import { pavingFaults } from "./paving_checks";
-import { apronFaults, kinkFaults, paintFaults, standFaults } from "./place_checks";
+import { sharpBends } from "./bend_checks";
+import { apronFaults, kinkFaults, lineTurnFaults, railEndFaults, stairHeadFaults, paintFaults, standFaults } from "./place_checks";
 import { chipFaults, curbScraps, curbSteps, Drawn, foldFaults, notchFaults, paleStubs, pointFaults, sidewalkFaults, strayRoutes, walksOverCourts, windowFaults } from "./structure_checks";
 import { lawnFaults } from "./wild_checks";
 
 /** Places where a narrow strip or a steeper surface is meant to be. */
+/** Doors without a walk on the satellite picture: the south one on its slab in the lawn, and the one on the closed terrace. */
+const NO_WALK: Vec2[] = [[118.9, -488.5], [154, -570.4]];
 const MEANT: [number, number, number, string][] = [[257, -806, 2, "the gravel way ends at the wall of the dam"]];
 const POINTS: [number, number, number][] = [];
 /** Corners where one volume really stands in front of the next. */
@@ -67,6 +70,8 @@ function groundFaults(_scene: THREE.Object3D, world: WorldData, terrain: Terrain
   checkDoorThresholds(world, DOORS.map(d => ({ ...d, face: d.at.join() })), d => { const p = doorPoint(d), q = doorPoint(d, 1); return { p, out: [q[0] - p[0], q[1] - p[1]] as Vec2, y: d.y }; }, surface, paved, collider, expect);
   checkCampusStairs(own, surface, ground, collider, expect, { checkGround: () => false });
   faults.push(...landingFaults(a22Flights.map(f => ({ ...f, run: f.run ?? 0 })), terrain, (x, z) => paved(site(x, z)), (x, z) => inBuilding(x, z) || onStairs(site(x, z), 0.05), inside));
+  // A walk arrives flush at the head of its stair, and no railing runs past the next one
+  faults.push(...stairHeadFaults(a22Flights.map(f => ({ ...f, landing: f.landing ?? 0 })), (x, z) => surface(site(x, z)), world.paths.filter(p => p.width && !p.court).flatMap(p => [p.points[0], p.points[p.points.length - 1]].map(q => ({ end: toSite(...q), width: p.width! })))), ...railEndFaults(RAILS));
 
   // Every route is open, level across and even, first of all the streets
   const mapped = checkMappedRoutes(world, inA22, (e, n) => ground([e, n]), (e, n) => surface([e, n]), collider, expect, { skipGrade: (_path, p) => onStairs(p, 2.2), maxLean: (path, _p, drive) => path.court ? 0.11 : drive ? 0.08 : 0.13, maxClimb: (_path, _p, drive) => drive ? 0.1 : 0.145 });
@@ -83,11 +88,11 @@ function groundFaults(_scene: THREE.Object3D, world: WorldData, terrain: Terrain
   const closed = (x: number, z: number) => inBuilding(x, z) || onCourt(x, z) || pavement.inParking(...site(x, z));
   faults.push(...standFaults([
     ...BENCHES.map(([x, z, u, v]) => ({ name: "bench", ring: block([x, z], 0.35, 0.85, [u, v]), on: onCourt })), ...HYDRANTS.map(p => ({ name: "hydrant", ring: block(p, 0.2, 0.2) })), ...BLOCKS.map(p => ({ name: "stone", ring: block(p, 0.62, 0.36) })),
-    ...BOXES.map(([x, z, w, d]) => ({ name: "transformer", ring: block([x, z], w, d) })), { name: "board", ring: block(TOTEM, 0.16, 0.6), on: onCourt }, { name: "disc", ring: block(DISC, 1, 1) }, ...GAZEBOS.map(([x, z, h]) => ({ name: "roof", ring: block([x, z], h, h), on: onCourt })), ...RACKS.map(r => ({ name: "rack", ring: rackRing(r), on: onCourt })),
+    ...[...BOXES, ...HATCHES].map(([x, z, w, d]) => ({ name: "box", ring: block([x, z], w, d) })), { name: "board", ring: block(TOTEM, 0.16, 0.6), on: onCourt }, { name: "disc", ring: block(DISC, 1, 1) }, ...GAZEBOS.map(([x, z, h]) => ({ name: "roof", ring: block([x, z], h, h), on: onCourt })), ...RACKS.map(r => ({ name: "rack", ring: rackRing(r), on: onCourt })),
   ], world.paths, closed));
   // Every walk passes the buildings with its whole width and without a step
   faults.push(...throughWallFaults(world.paths, inBuilding, inside, (x, z) => nearDoor(x, z, 1.4)));
-  const nodes = world.paths.filter(p => !p.court).flatMap(p => [p.points[0], p.points[p.points.length - 1]]).map(p => toSite(...p)); faults.push(...kinkFaults(world.paths, inside, (x, z) => nodes.some(([a, b]) => Math.hypot(a - x, b - z) < 0.6) || nearDoor(x, z, 6)));
+  const nodes = world.paths.filter(p => !p.court).flatMap(p => [p.points[0], p.points[p.points.length - 1]]).map(p => toSite(...p)); faults.push(...lineTurnFaults(world.paths, inside), ...sharpBends(world, inA22).bends.map(({ at, turn }): Fault => ["bend", `the line of a bike lane turns ${turn} degrees within 3 m at ${toSite(...at).map(v => v.toFixed(1))}`])); faults.push(...kinkFaults(world.paths, inside, (x, z) => nodes.some(([a, b]) => Math.hypot(a - x, b - z) < 0.6) || nearDoor(x, z, 6)));
   faults.push(...wallFootFaults(terrain, A22_WALLS.flatMap(r => r.map((p, i): [Vec2, Vec2] => [p, r[(i + 1) % r.length]])).filter(([p, q]) => Math.hypot(p[0] - q[0], p[1] - q[1]) > 0.8), (x, z) => paved(site(x, z)), inBuilding, (x, z) => inside(x, z) && !onStairs(site(x, z), 0.8)));
   faults.push(...toothFaults(terrain, A22_WALLS, (x, z) => paved(site(x, z)) || inBuilding(x, z) || onStairs(site(x, z), 0.3) || WALLS.some(line => distToRing(x, z, line) < 0.8), inside));
   // No ground covers the floor of the sunken court
@@ -143,7 +148,7 @@ function structureFaults(scene: THREE.Object3D, world: WorldData, terrain: Terra
   // Nothing hangs in the air or stands in a lane, every door leads onto paving that reaches a street, and no wall beside one is open
   const drawn = new Drawn(scene, OWN, 10), all = parts(drawn, inside), grid = pavedGrid(scene.userData.paving ?? [], OWN, (world.parking ?? []).map(l => l.footprint.map(p => toSite(...p))), a22Flights);
   // The fenced yards of the childcare centre are closed.
-  faults.push(...hangFaults(drawn, all, terrain, FLYING), ...overRoadFaults(all, terrain, grid.lane, () => false), ...openingFaults(OPENINGS.filter(o => inside(...toSite(...o.at))), drawn, terrain, { inside, ...grid, linked: (x: number, z: number) => YARDS.some(r => pointInRing(x, z, r)) || grid.linked(x, z), raised: (x, z) => onStairs(site(x, z), 0.5) }));
+  faults.push(...hangFaults(drawn, all, terrain, FLYING), ...overRoadFaults(all, terrain, grid.lane, () => false), ...openingFaults(OPENINGS.filter(o => inside(...toSite(...o.at))), drawn, terrain, { inside, ...grid, linked: (x: number, z: number) => YARDS.some(r => pointInRing(x, z, r)) || NO_WALK.some(([u, v]) => Math.hypot(x - u, z - v) < 2.5) || grid.linked(x, z), raised: (x, z) => onStairs(site(x, z), 0.5) }));
   faults.push(...buriedFaults(drawn, all, terrain), ...wallStepFaults(drawn, inside, OFFSETS), ...curbFaults(drawn, A22_WALLS));
   // No crown reaches into a wall, one wall shows on each side of a house, and no window hangs beside its wall
   faults.push(...crownFaults(drawn, CROWNS.filter(([e, n]) => inA22(e, n)), inside), ...fightFaults(world, terrain, drawn, OPENINGS, inside).faults, ...windowFaults(drawn, terrain, inside));

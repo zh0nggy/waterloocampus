@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import type { Building } from "@wc/shared";
 import { campusPavingMaterial, CAMPUS_PAVING, type CampusSurface } from "./campusPaving";
+import { ringOnMap } from "./mapEdge";
 import type { FootprintCollider } from "./collision";
 import { yieldFrame } from "./lighting";
 import { RuntimeTerrain, type TileObstacle } from "./runtimeTerrain";
@@ -280,7 +281,8 @@ export class CampusStream {
     if (tile.buildings.length > 0) {
       const shells: number[] = [];
       for (const { building, datumY } of tile.buildings) {
-        const ring = building.footprint;
+        const ring = ringOnMap(building.footprint, this.terrain.meta);
+        if (ring.length < 3) continue;
         const top = datumY + building.height;
         const bottom = datumY + (building.minHeight || -5);
         for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {

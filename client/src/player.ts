@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import type { MapBounds } from "./bounds";
 import type { FootprintCollider } from "./collision";
+import { HALF_WHEELBASE } from "./bicycle";
 import { Character } from "./character";
 import type { TerrainSurface } from "./runtimeTerrain";
 
@@ -13,6 +14,17 @@ const WALL_MARGIN = BIKE_RADIUS + 0.1;
 const GRAVITY = 20, JUMP_SPEED = 6;
 const { clamp, damp } = THREE.MathUtils;
 const angleDelta = (a: number, b: number) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
+
+const MOUNT_DURATION = 1.18;
+
+interface BikeTransfer {
+  side: number;
+  stand: THREE.Vector3;
+  start: THREE.Vector3;
+  facing: number;
+  elapsed: number;
+  approach: number;
+}
 
 export interface Motion {
   forward?: number;
@@ -34,6 +46,7 @@ export class Player {
   grounded = true;
   hitBoundary = false;
   riding = false;
+  private transfer?: BikeTransfer;
   speed = 0;
   speedMultiplier = 1;
   ghost = false;
@@ -56,18 +69,127 @@ export class Player {
     private bounds?: MapBounds,
   ) {
     this.character = new Character();
-    scene.add(this.character.root);
+    scene.add(this.character.root, this.character.bike);
   }
 
-  /** Don't materialize the rear wheel in a wall, or leave someone standing mid-jump. */
+  get ready(): Promise<void> {
+    return Promise.all([this.character.ready, this.character.bike.ready]).then(() => {});
+  }
+
+  get switchingBike(): boolean { return !!this.transfer; }
+
+  get bikeNearby(): boolean {
+    const bike = this.character.bike;
+    return bike.visible && !this.ghost && !this.riding && !this.transfer && this.grounded &&
+      Math.abs(this.position.y - bike.position.y) < 0.45 && this.position.distanceToSquared(bike.position) <= 1.65 ** 2;
+  }
+
+  private groundPoint(x: number, z: number, radius: number): THREE.Vector3 | undefined {
+    if (!this.insideBounds(x, -z)) return;
+    const y = this.terrain.surfaceHeightAt(x, -z, this.position.y);
+    if (!Number.isFinite(y) || Math.abs(this.position.y - y) > 0.35 ||
+        this.collider.hit(x, -z, radius, y)) return;
+    return new THREE.Vector3(x, y, z);
+  }
+
+  private bikeSlope(point: THREE.Vector3, yaw: number): number {
+    const e = Math.sin(yaw) * HALF_WHEELBASE, n = Math.cos(yaw) * HALF_WHEELBASE;
+    const { x, y, z } = point;
+    const rise = this.terrain.surfaceHeightAt(x - e, -z + n, y) - this.terrain.surfaceHeightAt(x + e, -z - n, y);
+    return Math.atan2(rise, 2 * HALF_WHEELBASE);
+  }
+
+  /** B places the same free-standing bike each time. Never move it on a failed placement. */
+  spawnBike(): boolean {
+    const bike = this.character.bike;
+    if (this.ghost || !this.grounded || this.riding || this.transfer || bike.failed) return false;
+    const sin = Math.sin(this.yaw), cos = Math.cos(this.yaw);
+    // Try either side, then sites farther in front if next to a wall.
+    for (const [right, forward] of [[0.83, 0.35], [-0.83, 0.35], [0.65, 1.15], [-0.65, 1.15]]) {
+      const spot = this.groundPoint(this.position.x + right * cos - forward * sin,
+        this.position.z - right * sin - forward * cos, BIKE_RADIUS);
+      if (!spot) continue;
+      const slope = this.bikeSlope(spot, this.yaw);
+      if (Math.abs(slope) > 0.32 || !this.standingPoint(spot, this.yaw, -Math.sign(right))) continue;
+      bike.position.copy(spot);
+      bike.rotation.set(slope, this.yaw, 0, "YXZ");
+      bike.visible = true;
+      return true;
+    }
+    return false;
+  }
+
+  /** Check the approach as well as the space beside the saddle. */
+  private standingPoint(bike: THREE.Vector3, yaw: number, side: number): THREE.Vector3 | undefined {
+    const sin = Math.sin(yaw), cos = Math.cos(yaw);
+    const end = this.groundPoint(bike.x + side * 0.46 * cos + 0.15 * sin,
+      bike.z - side * 0.46 * sin + 0.15 * cos, RADIUS);
+    if (!end || Math.abs(end.y - bike.y) > 0.22) return;
+    const count = Math.ceil(this.position.distanceTo(end) / 0.18);
+    for (let i = 1; i < count; i++) {
+      const point = this.position.clone().lerp(end, i / count);
+      if (!this.groundPoint(point.x, point.z, RADIUS)) return;
+    }
+    return end;
+  }
+
+  /** E mounts a nearby parked bike or steps off the current one. */
   toggleBike(): boolean {
-    if (this.ghost) return false;
-    const p = this.position;
-    if (!this.grounded || (!this.riding && this.collider.hit(p.x, -p.z, BIKE_RADIUS, p.y))) return false;
-    this.riding = !this.riding;
-    this.velocity.set(0, 0);
-    this.slope = this.turn = this.speed = 0;
+    if (this.transfer || this.ghost || !this.grounded || (!this.riding && !this.bikeNearby)) return false;
+    const bike = this.character.bike;
+    const { position: center } = bike;
+    const yaw = bike.rotation.y;
+    if (!this.riding && this.collider.hit(center.x, -center.z, BIKE_RADIUS, center.y)) return false;
+    const dx = this.position.x - center.x, dz = this.position.z - center.z;
+    let side = dx * Math.cos(yaw) - dz * Math.sin(yaw) > 0 ? 1 : -1;
+    let stand = this.standingPoint(center, yaw, side);
+    if (!stand && this.riding) {
+      side = -side;
+      stand = this.standingPoint(center, yaw, side);
+    }
+    if (!stand) return false;
+    this.stop();
+    this.turn = 0;
+    bike.rotation.z = 0;
+    this.transfer = {
+      side, stand, start: this.position.clone(), facing: this.facing, elapsed: 0,
+      approach: this.riding ? 0 : Math.max(0.18, this.position.distanceTo(stand) / 2.25),
+    };
     return true;
+  }
+
+  private updateTransfer(dt: number, move: BikeTransfer): void {
+    const bike = this.character.bike;
+    const { stand, approach, start, side } = move;
+    move.elapsed += dt;
+    this.hitBoundary = false;
+    const aligning = move.elapsed < approach;
+    const phase = clamp((move.elapsed - approach) / MOUNT_DURATION, 0, 1);
+    const progress = this.riding ? 1 - phase : phase;
+    const weight = THREE.MathUtils.smoothstep(progress, 0.27, 0.82);
+    this.facing = move.facing + angleDelta(bike.rotation.y, move.facing) *
+      THREE.MathUtils.smoothstep(move.elapsed, 0, approach || 0.01);
+    if (aligning) {
+      this.position.lerpVectors(start, stand, THREE.MathUtils.smoothstep(move.elapsed, 0, approach));
+    } else {
+      this.position.lerpVectors(stand, bike.position, weight);
+    }
+    const c = this.character.root;
+    c.position.copy(this.position);
+    c.rotation.set(0, this.facing, 0, "YXZ");
+    if (aligning) {
+      const stride = start.distanceTo(stand) / approach;
+      this.character.animate(dt, stride * (1 - THREE.MathUtils.smoothstep(move.elapsed / approach, 0.5, 1)), true);
+    } else {
+      this.slope = bike.rotation.x * weight;
+      this.character.animate(dt, 0, true, true, 0, this.slope, 0, { side, progress });
+    }
+    if (phase === 1) {
+      this.riding = !this.riding;
+      this.transfer = undefined;
+    }
+    this.updateCamera(dt, weight);
+    c.visible = !this.firstPerson && this.camDist > 0.65;
   }
 
   setSpeedMultiplier(multiplier: number): number {
@@ -79,6 +201,8 @@ export class Player {
   setGhost(enabled: boolean): boolean {
     if (enabled === this.ghost) return this.ghost;
     if (enabled) {
+      this.transfer = undefined;
+      this.character.bike.rotation.z = 0;
       if (this.riding) {
         this.riding = false;
         this.slope = 0;
@@ -163,6 +287,7 @@ export class Player {
   teleport(east: number, north: number, yaw?: number): void {
     const point = this.landingPoint(east, north);
     if (!point) return;
+    this.transfer = undefined;
     this.position.set(...point);
     this.velocity.set(0, 0);
     this.ghostVel.set(0, 0, 0);
@@ -214,9 +339,14 @@ export class Player {
       c.position.copy(p);
       c.rotation.y = this.facing;
       c.rotation.order = "YXZ";
-      this.character.animate(dt, this.speed, false, false, this.turn, 0);
+      this.character.animate(dt, this.speed, false, false, this.turn, 0, this.ghostVel.y);
       this.updateCamera(dt);
       c.visible = !this.firstPerson && this.camDist > 0.65;
+      return;
+    }
+
+    if (this.transfer) {
+      this.updateTransfer(dt, this.transfer);
       return;
     }
 
@@ -262,21 +392,19 @@ export class Player {
     if (this.grounded) { p.y = ground; this.vy = 0; }
 
     if (bike) {
-      const e = Math.sin(this.facing) * 0.54, n = Math.cos(this.facing) * 0.54;
-      const rise = this.terrain.surfaceHeightAt(p.x - e, -p.z + n, p.y) - this.terrain.surfaceHeightAt(p.x + e, -p.z - n, p.y);
-      this.slope = damp(this.slope, clamp(Math.atan2(rise, 1.08), -0.37, 0.37), 14, dt);
+      this.slope = damp(this.slope, clamp(this.bikeSlope(p, this.facing), -0.37, 0.37), 14, dt);
     }
     const c = this.character.root;
     c.position.copy(p);
     c.rotation.y = this.facing;
     c.rotation.order = "YXZ";
     const backwards = bike && (p.x - x) * Math.sin(yaw) + (p.z - z) * Math.cos(yaw) > 0;
-    this.character.animate(dt, backwards ? -this.speed : this.speed, this.grounded, bike, this.turn, this.slope);
+    this.character.animate(dt, backwards ? -this.speed : this.speed, this.grounded, bike, this.turn, this.slope, this.vy);
     this.updateCamera(dt);
     c.visible = !this.firstPerson && this.camDist > 0.65;
   }
 
-  private updateCamera(dt: number): void {
+  private updateCamera(dt: number, bikeWeight = this.riding ? 1 : 0): void {
     const p = this.position;
     if (this.ghost) {
       this.camY = p.y;
@@ -308,7 +436,7 @@ export class Player {
     const cp = Math.cos(this.pitch);
     const look = this.look.set(-sin * cp, Math.sin(this.pitch), -cos * cp);
     const pivot = this.pivot.set(p.x, this.camY + 1.38, p.z);
-    let allowed = this.zoom + (this.riding ? 0.76 : 0) + Math.min(0.34, this.speed * 0.046);
+    let allowed = this.zoom + 0.76 * bikeWeight + Math.min(0.34, this.speed * 0.046);
     // Pull in immediately at walls. Ease out again when the line of sight clears.
     for (let d = 0.25; d <= allowed + 0.24; d += 0.24) {
       const x = pivot.x - look.x * d, y = pivot.y - look.y * d, z = pivot.z - look.z * d;
