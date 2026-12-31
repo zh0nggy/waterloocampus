@@ -65,9 +65,34 @@ function createWaterNormalTexture(maxAnisotropy: number): THREE.DataTexture {
   return tex;
 }
 
+/** The shores of a lake as [x, y, dx, dy, length squared] for each stretch. The straight cut at the west edge of the map is open water, so it is left out. */
+const shores = new WeakMap<Vec2[], Float64Array>();
+function shoreOf(ring: Vec2[]): Float64Array {
+  let own = shores.get(ring);
+  if (!own) {
+    const cut = Math.min(...ring.map(p => p[0])) + 0.05;
+    own = new Float64Array(ring.flatMap(([ax, ay], i) => {
+      const [bx, by] = ring[(i + 1) % ring.length], dx = bx - ax, dy = by - ay;
+      return ax < cut && bx < cut ? [] : [ax, ay, dx, dy, dx * dx + dy * dy || 1];
+    }));
+    shores.set(ring, own);
+  }
+  return own;
+}
+function shoreDistance(x: number, y: number, ring: Vec2[]): number {
+  const s = shoreOf(ring);
+  let best = Infinity;
+  for (let i = 0; i < s.length; i += 5) {
+    const px = x - s[i], py = y - s[i + 1], t = Math.max(0, Math.min(1, (px * s[i + 2] + py * s[i + 3]) / s[i + 4]));
+    const qx = px - s[i + 2] * t, qy = py - s[i + 3] * t, d = qx * qx + qy * qy;
+    if (d < best) best = d;
+  }
+  return Math.sqrt(best);
+}
+
 /** Smooth shore-to-deep color for a point inside a lake polygon. */
 function lakeColorAt(x: number, y: number, wb: WaterBody, out: THREE.Color): THREE.Color {
-  let d = distToRing(x, y, wb.footprint);
+  let d = wb.level === undefined ? distToRing(x, y, wb.footprint) : shoreDistance(x, y, wb.footprint);
   for (const h of wb.holes ?? []) {
     const hd = distToRing(x, y, h);
     if (hd < d) d = hd;
@@ -83,13 +108,15 @@ function pushFlatLakeTri(
   a: Vec2, b: Vec2, c: Vec2,
   waterY: number,
   wb: WaterBody,
-  maxEdge = 10.0,
+  /** Lakes of known level are large, so they need more and smaller pieces for an even shore. */
+  maxEdge = wb.level === undefined ? 10 : 6,
   depth = 0,
 ): void {
+  const most = wb.level === undefined ? 7 : 16;
   const dab = Math.hypot(b[0] - a[0], b[1] - a[1]);
   const dbc = Math.hypot(c[0] - b[0], c[1] - b[1]);
   const dca = Math.hypot(a[0] - c[0], a[1] - c[1]);
-  if (Math.max(dab, dbc, dca) > maxEdge && depth < 7) {
+  if (Math.max(dab, dbc, dca) > maxEdge && depth < most) {
     if (dab >= dbc && dab >= dca) {
       const m = lerp2(a, b, 0.5);
       pushFlatLakeTri(builder, a, m, c, waterY, wb, maxEdge, depth + 1);

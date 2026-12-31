@@ -6,7 +6,7 @@ import { pointInRing } from "./geom2d";
  * Keeps the runtime bundle completely free of zone-specific TypeScript modules (a01..a28).
  */
 export type StepSurface =
-  | { k: "f"; ring: Vec2[]; y: number; box: [number, number, number, number] }
+  | { k: "f"; ring: Vec2[]; y: number; box: [number, number, number, number]; /** One can walk under it. */ over?: true }
   | {
       k: "p";
       ring: Vec2[];
@@ -107,13 +107,15 @@ export class StepIndex {
     }
   }
 
-  height(e: number, n: number, baseGround: (e: number, n: number) => number): number | undefined {
+  height(e: number, n: number, baseGround: (e: number, n: number) => number, from = Infinity): number | undefined {
     const k = ((Math.floor(e / this.cellSize) + 32768) << 16) | ((Math.floor(n / this.cellSize) + 32768) & 0xffff);
     const list = this.cells.get(k);
     if (!list) return undefined;
     let best: number | undefined;
     for (let i = 0; i < list.length; i++) {
-      const y = evalStepSurface(list[i], e, n, baseGround);
+      const s = list[i];
+      if (s.k === "f" && s.over && s.y > from + 1.2) continue;
+      const y = evalStepSurface(s, e, n, baseGround);
       if (y !== undefined && (best === undefined || y > best)) best = y;
     }
     return best;

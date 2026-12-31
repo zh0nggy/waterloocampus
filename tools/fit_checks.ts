@@ -93,6 +93,20 @@ export function wallFootFaults(terrain: Terrain, faces: [Vec2, Vec2][], paved: I
   return faults;
 }
 
+/** Lawn meets a wall in an even line. Where the ground below a building is much higher than the lawn beside it, its triangles come through the wall as teeth. `covered` is paving, stairs and the inside of buildings. */
+export function toothFaults(terrain: Terrain, rings: Vec2[][], covered: Inside, inside: Inside, most = 0.12): Fault[] {
+  const faults: Fault[] = [];
+  for (const ring of rings) for (const side of [-1, 1]) {
+    // Just beside the wall, one point every 10 cm
+    const spots: Vec2[] = ring.flatMap((p, i) => { const q = ring[(i + 1) % ring.length], l = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1, u = (q[0] - p[0]) / l, v = (q[1] - p[1]) / l; return Array.from({ length: Math.max(1, Math.round(l / 0.1)) }, (_, k): Vec2 => [p[0] + u * k * 0.1 - v * 0.05 * side, p[1] + v * k * 0.1 + u * 0.05 * side]); });
+    const n = spots.length, ys = spots.map(r => !inside(...r) || covered(...r) ? NaN : terrain.heightAt(...site(...r))); let worst = 0, where = spots[0], last = -99;
+    const close = () => { if (worst) faults.push(["tooth", `the ground is jagged by ${(100 * worst).toFixed(0)} cm along a wall at ${say(...where)}`]); worst = 0; };
+    for (let k = 0; k < n; k++) { const tooth = Math.abs(ys[k] - (ys[(k + n - 4) % n] + ys[(k + 4) % n]) / 2); if (tooth <= most || Number.isNaN(tooth)) continue; if (k - last > 60) close(); last = k; if (tooth > worst) { worst = tooth; where = spots[k]; } }
+    close();
+  }
+  return faults;
+}
+
 /** No lawn is left empty: a tree or a shrub stands within `reach` of every spot. `open` is what stays bare on purpose, as a playing field. */
 export function bareFaults(boxes: [number, number, number, number][], stands: Vec2[], lawn: Inside, open: Inside = () => false, reach = 13): { faults: Fault[]; checked: number } {
   const cells = new Map<string, Vec2[]>(), key = (x: number, z: number) => `${Math.floor(x / reach)},${Math.floor(z / reach)}`; for (const p of stands) cells.set(key(...p), [...cells.get(key(...p)) ?? [], p]);
@@ -144,4 +158,16 @@ export function seamFaults(layers: { layer: string; color?: unknown; rings: Vec2
 /** Where a path of one paving ends at another, the joint runs in one straight line from lawn to lawn. `skip` are colours that are no paving. */
 export function jointFaults(layers: { layer: string; color?: unknown; rings: Vec2[][] }[], inside: Inside, skip: number[], roads: ReadonlySet<number>): Fault[] {
   return bentJoints(layers, skip, roads).map(j => toSite(...j.at)).filter(p => inside(...p)).map((p): Fault => ["bent joint", `the joint between two pavings bends at ${say(...p)}`]);
+}
+
+/** Outlines that cross themselves: one side of such a ring is drawn inside out, so an island or a lot loses a piece. `rings` is by name. */
+export function crossedFaults(rings: Iterable<readonly [string, Vec2[]]>): Fault[] {
+  const side = (a: Vec2, b: Vec2, p: Vec2) => (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]), faults: Fault[] = [];
+  for (const [name, all] of rings) {
+    const ring = all.filter((p, i) => { const q = all[(i + 1) % all.length]; return Math.hypot(p[0] - q[0], p[1] - q[1]) > 1e-3; }), n = ring.length;
+    // Tiny loops at a shared corner change nothing that one can see
+    const at = ring.flatMap((a, i) => ring.slice(i + 2, i ? n : n - 1).flatMap((c, k): Vec2[] => { const b = ring[(i + 1) % n], d = ring[(i + 3 + k) % n], s = side(a, b, c), t = side(a, b, d), u = side(c, d, a), v = side(c, d, b); if (s * t >= 0 || u * v >= 0) return []; const f = u / (u - v), p: Vec2 = [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f]; return [a, b, c, d].some(q => Math.hypot(q[0] - p[0], q[1] - p[1]) < 0.05) ? [] : [p]; }));
+    if (at.length) faults.push(["crossed", `the outline of ${name} crosses itself at ${at[0].map(v => v.toFixed(1)).join(",")}`]);
+  }
+  return faults;
 }

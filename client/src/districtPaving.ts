@@ -17,6 +17,10 @@ import { A16_LOT_IDS, A16_PIECES } from "./a16Site";
 import { A17_LOT_IDS } from "./a17Site";
 import { A18_LOT_IDS } from "./a18Site";
 import { A19_LOT_IDS, A19_ROAD_LOTS } from "./a19Site";
+import { A20_LOT_IDS, A20_ROAD_LOTS } from "./a20Site";
+import { A21_GRAVEL_LOTS, A21_LOT_IDS, A21_ROAD_LOTS } from "./a21Site";
+import { A22_LOT_IDS, A22_MAIN, A22_ROAD_LOTS, A22_TAPERS } from "./a22Site";
+import { A23_LOT_IDS } from "./a23Site";
 import { site } from "./a05Site";
 import { CAMPUS_COLORS, RING_ROAD, SOIL } from "./campusPaving";
 import { ZONES } from "./zones";
@@ -39,11 +43,11 @@ const THIN = 0.3;
  * verified. Sidewalks stay on top of all of them, and small pieces left over take the paving beside them. */
 const WIDEST_FIRST = ["A13", "A14", "A15", "A16"];
 /** The same outside Ring Road, where walks are concrete or asphalt. */
-const WIDEST_OUTSIDE = ["A17", "A18", "A19"];
+const WIDEST_OUTSIDE = ["A17", "A18", "A19", "A20", "A21", "A23", "A22"];
 /** Quarters where slits of edging between two pavings are paved over, and the longest such slit in metres. A longer one is the line of a kerb. */
-const CLOSED_SLITS = ["A17", "A18", "A19"], SLIT_LONG = 4;
+const CLOSED_SLITS = ["A17", "A18", "A19", "A20", "A21", "A23", "A22"], SLIT_LONG = 4;
 /** Quarters where a path of another paving ends at the edge of the walk that runs through, and two that follow each other share one straight seam. */
-const SEAMED_IDS = ["A17", "A18", "A19"], SEAMED = SEAMED_IDS.map(id => ZONES.get(id)!), THROUGH = 900, SEAM_REACH = 6, COLOURED = 950;
+const SEAMED_IDS = ["A17", "A18", "A19", "A20", "A21", "A23", "A22"], SEAMED = SEAMED_IDS.map(id => ZONES.get(id)!), THROUGH = 900, SEAM_REACH = 6, COLOURED = 950;
 /** Most paving that may change its kind to give one joint a straight line, in square metres. */
 const MOST_SWAPPED = 4, MOST_POKING = 8, GENTLE = 20; // and the sharpest turn, in degrees, that it may still make along the edge of a path
 /** Paths of the neighbours that end at A17: the gravel loop by the creek. */
@@ -51,10 +55,12 @@ const LOOP_BY_CREEK = [[-250, 500], [-205, 500], [-205, 545], [-250, 545]].map((
 /** In those quarters every inside corner between two walks is a curve of this radius, and one between a walk and a kerb a smaller one, in metres.
  * A strip or wedge of lawn narrower than twice the radius is paved. */
 const CURVE = 1.5, KERB_CURVE = 0.9;
+/** So far beyond its 4 cm wide part a filling gets as thin as nothing. */
+const CURVE_END = 0.4, GRAVEL = 0xb6aea0;
 /** Largest scrap of lawn in those quarters that walks and kerbs may not enclose, in square metres. */
 const ISLET = 10;
-/** A verge along a street in A18 stays lawn from this width and length on, in metres. */
-const VERGE_WIDE = 0.5, VERGE_LONG = 12, VERGED = ZONES.get("A18")!;
+/** A verge along a street in A18 and A23 stays lawn from this width and length on, in metres. */
+const VERGE_WIDE = 0.5, VERGE_LONG = 12, BANKED = ZONES.get("A18")!, VERGED = [BANKED, ZONES.get("A23")!];
 /** Radius of the curves between walks in A18. Two walks at different levels lie closer together there, and a wider wedge between them is a bank of lawn. */
 const BANKED_CURVE = 0.9;
 /** How far that order reaches past the edge of such a quarter, in metres, and the rank of a sidewalk. */
@@ -245,10 +251,11 @@ export class DistrictPaving {
       const rings = [contour(lot.footprint), ...(lot.holes ?? []).map(h => contour(h, true))];
       if (lot.id === STATION_LOT) this.roads.set(STATION_PAVING, rings);
       else if (A09_ROAD_LOTS.has(lot.id)) { const tone = A09_ROAD_LOTS.get(lot.id)!; this.roads.set(tone, [...this.roads.get(tone) ?? [], ...rings]); }
-      else if (A11_ROAD_LOTS.has(lot.id)) this.roads.set(0x4b4f56, [...this.roads.get(0x4b4f56) ?? [], ...rings]);
-      else if (A08_ROAD_LOTS.has(lot.id) || A10_ROAD_LOTS.has(lot.id) || A12_ROAD_LOTS.has(lot.id)) this.roads.set(0x54585f, [...this.roads.get(0x54585f) ?? [], ...rings]);
-      else if (A19_ROAD_LOTS.has(lot.id)) this.roads.set(0x676a6f, [...this.roads.get(0x676a6f) ?? [], ...rings]);
-      else (A06_JOINED_LOTS.has(lot.id) || A04_LOT_IDS.has(lot.id) || A07_LOT_IDS.has(lot.id) || A08_LOT_IDS.has(lot.id) || A09_LOT_IDS.has(lot.id) || A10_LOT_IDS.has(lot.id) || A11_LOT_IDS.has(lot.id) || A12_LOT_IDS.has(lot.id) || A13_LOT_IDS.has(lot.id) || A14_LOT_IDS.has(lot.id) || A15_LOT_IDS.has(lot.id) || A16_LOT_IDS.has(lot.id) || A17_LOT_IDS.has(lot.id) || A18_LOT_IDS.has(lot.id) || A19_LOT_IDS.has(lot.id) ? this.driveLots : this.lots).push(...rings);
+      else if (A11_ROAD_LOTS.has(lot.id) || A22_MAIN.has(lot.id)) this.roads.set(0x4b4f56, [...this.roads.get(0x4b4f56) ?? [], ...rings]);
+      else if (A22_TAPERS.has(lot.id) || lot.id === "a22-bulb" || A08_ROAD_LOTS.has(lot.id) || A10_ROAD_LOTS.has(lot.id) || A12_ROAD_LOTS.has(lot.id)) this.roads.set(0x54585f, [...this.roads.get(0x54585f) ?? [], ...rings]);
+      else if (A21_GRAVEL_LOTS.has(lot.id)) this.court([lot.footprint, ...(lot.holes ?? [])], 0xb6aea0, false);
+      else if (A22_ROAD_LOTS.has(lot.id) || A19_ROAD_LOTS.has(lot.id) || A20_ROAD_LOTS.has(lot.id) || A21_ROAD_LOTS.has(lot.id)) this.roads.set(0x676a6f, [...this.roads.get(0x676a6f) ?? [], ...rings]);
+      else (A21_LOT_IDS.has(lot.id) || A22_LOT_IDS.has(lot.id) || A23_LOT_IDS.has(lot.id) || A06_JOINED_LOTS.has(lot.id) || A04_LOT_IDS.has(lot.id) || A07_LOT_IDS.has(lot.id) || A08_LOT_IDS.has(lot.id) || A09_LOT_IDS.has(lot.id) || A10_LOT_IDS.has(lot.id) || A11_LOT_IDS.has(lot.id) || A12_LOT_IDS.has(lot.id) || A13_LOT_IDS.has(lot.id) || A14_LOT_IDS.has(lot.id) || A15_LOT_IDS.has(lot.id) || A16_LOT_IDS.has(lot.id) || A17_LOT_IDS.has(lot.id) || A18_LOT_IDS.has(lot.id) || A19_LOT_IDS.has(lot.id) || A20_LOT_IDS.has(lot.id) ? this.driveLots : this.lots).push(...rings);
     }
     this.add(PUMP_RING, PUMP_SLAB, true);
   }
@@ -511,17 +518,22 @@ export class DistrictPaving {
       const inside = (paths: C.Paths) => clip(paths, curved, C.ClipType.ctIntersection), ways = clip([...inside(this.pieces.flatMap(p => p.rings)), ...inside(sidewalks)]), lanes = inside(drives), solid = [...lanes, ...ways, ...inside(elevated), ...inside(this.soil), ...expand(inside(this.walls), 0.02), ...inside(this.solid)];
       // A court of coloured slabs keeps its straight edge where a walk meets it
       const slabs = inside(this.pieces.filter(p => !p.rank && !CAMPUS_COLORS.has(p.color) && p.color !== options.concrete && p.color !== options.asphalt).flatMap(p => p.rings));
-      const banked = [contour(VERGED)], curves = [...clip(filled(ways, CURVE), banked), ...clip(filled(ways, BANKED_CURVE), banked, C.ClipType.ctIntersection)];
-      const eased = clip([...curves, ...clip(filled([...ways, ...lanes], KERB_CURVE), filled(lanes, KERB_CURVE))]), islets = (paths: C.Paths) => clipExPolygons(paths).flatMap(({ holes }) => holes.filter(hole => Math.abs(C.Clipper.Area(hole)) < ISLET * scale ** 2).map(hole => [...hole].reverse()));
+      // Nor does a filling start from it, or thin ends of that filling would stay where it is cut off
+      const open = slabs.length ? clip(ways, slabs) : ways, banked = [contour(BANKED)], curves = [...clip(filled(open, CURVE), banked), ...clip(filled(open, BANKED_CURVE), banked, C.ClipType.ctIntersection)];
+      const eased = clip([...curves, ...clip(filled([...open, ...lanes], KERB_CURVE), filled(lanes, KERB_CURVE))]), islets = (paths: C.Paths) => clipExPolygons(paths).flatMap(({ holes }) => holes.filter(hole => Math.abs(C.Clipper.Area(hole)) < ISLET * scale ** 2).map(hole => [...hole].reverse()));
       const filler = clip([...eased, ...clip(islets([...eased, ...lanes]), expand(islets(lanes), 0.1))], [...solid, ...expand(slabs, CURVE * 0.9)]);
-      const verges = clipExPolygons(clip(expand(expand(clip(filler, curves), -VERGE_WIDE / 2), VERGE_WIDE / 2 + 0.3), expand([contour(VERGED)], 4), C.ClipType.ctIntersection)).map(({ outer: ring }) => ring).filter(ring => { const xs = ring.map(p => p.X), ys = ring.map(p => p.Y); return Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) > VERGE_LONG * scale; });
+      const verges = clipExPolygons(clip(expand(expand(clip(filler, curves), -VERGE_WIDE / 2), VERGE_WIDE / 2 + 0.3), expand(VERGED.map(zone => contour(zone)), 4), C.ClipType.ctIntersection)).map(({ outer: ring }) => ring).filter(ring => { const xs = ring.map(p => p.X), ys = ring.map(p => p.Y); return Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) > VERGE_LONG * scale; });
       // What is left of the filling at the ends of a verge would be a nick in the walk
       const rest = verges.length ? expand(verges, 0.1) : [], corners = clipExPolygons(clip(filler, verges)).filter(({ outer: ring }) => !verges.length || Math.abs(C.Clipper.Area(ring)) > 0.6 * scale ** 2 || !clip([ring], rest, C.ClipType.ctIntersection).length).flatMap(({ outer: ring, holes }) => [ring, ...holes]), area = (paths: C.Paths) => Math.abs(paths.reduce((sum, ring) => sum + C.Clipper.Area(ring), 0));
       const kinds = new Map<number, C.Paths>(); for (const { rings, color } of this.pieces) { const part = inside(rings); if (part.length) kinds.set(color, [...kinds.get(color) ?? [], ...part]); }
       // Offsetting out and back leaves hairlines along the edges. Each corner has the paving that it touches most
-      for (const { outer: ring, holes } of clipExPolygons(expand(expand(corners, -0.02), 0.03))) {
-        const beside = expand([ring], 0.06), touch = [...kinds].map(([color, rings]): [number, number] => [color, area(clip(clip(rings, beside, C.ClipType.ctIntersection)))]).sort((a, b) => b[1] - a[1])[0];
-        if (touch && touch[1] > 0) this.pieces.push({ rings: [ring, ...holes], color: touch[0], rank: 0.1 });
+      const bounds = (path: C.Path) => path.reduce(([a, b, c, d], { X, Y }) => [Math.min(a, X), Math.min(b, Y), Math.max(c, X), Math.max(d, Y)], [Infinity, Infinity, -Infinity, -Infinity]);
+      // At the gravel drives of A23 that is the walk, since a filling is never drawn as gravel and the corner would stay square
+      const gravelled = expand([contour(ZONES.get("A23")!)], 2 * WIDEST_MARGIN), walked = (color: number) => CAMPUS_COLORS.has(color) || color === options.concrete || color === options.asphalt, near = [...kinds].map(([color, rings]) => ({ color, rings: rings.map(path => ({ path, box: bounds(path) })) })), sound = expand(expand(corners, -0.02), 0.03);
+      // The filling runs out along the straight edges beside it, or a step of 4 cm would stay at the end of every curve. In A18 it stops short, where it would end in a point
+      for (const { outer: ring, holes } of [...clipExPolygons(sound), ...clipExPolygons(expand(clip(clip(corners, expand(sound, CURVE_END), C.ClipType.ctIntersection), [...sound, ...banked]), 0.003))]) {
+        const beside = expand([ring], 0.06), [a, b, c, d] = bounds(beside.flat()), touches = near.map(({ color, rings }): [number, number] => [color, area(clip(clip(rings.filter(({ box: [e, f, g, h] }) => e <= c && g >= a && f <= d && h >= b).map(r => r.path), beside, C.ClipType.ctIntersection)))]).filter(([, size]) => size > 0).sort((a, b) => b[1] - a[1]), touch = touches[0];
+        if (touch) this.pieces.push({ rings: [ring, ...holes], color: touch[0] !== GRAVEL || !clip([ring], gravelled, C.ClipType.ctIntersection).length ? touch[0] : touches.find(([color]) => walked(color))?.[0] ?? options.asphalt, rank: 0.1 });
       }
     }
     for (const [color, visible] of this.widest(outer, clip([...taken, ...sidewalks, ...elevated], outer, C.ClipType.ctIntersection), clip(sidewalks, outer, C.ClipType.ctIntersection), options.concrete, options.asphalt)) { emitEx(clipExPolygons(visible), color); taken.push(...visible); if (color === options.concrete) pale.push(...visible); }

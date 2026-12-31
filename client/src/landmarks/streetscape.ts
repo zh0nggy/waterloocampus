@@ -2,6 +2,7 @@ import { waterlooIsland } from "../a02Access";
 import { hasA07Lamps } from "../a07Site";
 import { hasA08Lamps } from "../a08Site";
 import { A09_STOPS, hasA09Lamps, seagramPoint } from "../a09Site";
+import { A23_STOPS } from "../a23Site";
 import { inA10, SeagramStop } from "../a10Site";
 import { hasA11Lamps } from "../a11Site";
 import { hasA12Lamps } from "../a12Site";
@@ -91,6 +92,7 @@ interface GrtBusStopSpec {
   note: string;
 }
 
+const spot = (x: number, z: number) => { const [e, n] = site(x, z); return { e, n }; };
 const GRT_BUS_STOPS: GrtBusStopSpec[] = [
   // University Ave W corridor
   { id: "1101", e: 582.6, n: 203.2, routes: "9 12 29 202", shelter: true, note: "Univ & Phillip WB (01_uwp_roadmap + g3Nk29uDCdHdP6wyT-a7JQ 2025-05)" },
@@ -118,11 +120,12 @@ const GRT_BUS_STOPS: GrtBusStopSpec[] = [
   { id: "1120", e: -1006, n: 98, routes: "13 31 201", shelter: false, note: "Columbia & Columbia Lake EB (04_sw_columbia_lake_road + k9Xx22FKZCi_55fMVPCKVA 2025-05)" },
   { id: "1121", e: -649, n: 296, routes: "13 31 201", shelter: false, note: "Columbia & Brubacher/Villages WB (01_west_lake_opentext_road + CctoXid33_E42h-7PCtVmg 2025-05)" },
   { id: "1122", e: -606, n: 296, routes: "13 31 201", shelter: false, note: "Columbia & Ring Rd EB (01_west_lake_opentext_road + CctoXid33_E42h-7PCtVmg 2025-05)" },
-  { id: "1123", e: -276, n: 502, routes: "13 31", shelter: false, note: "Hagey & Columbia NB (02_center_cif_fields_road + yHOzyjVoG1pBoPfSRJ1PDA 2025-05)" },
-  { id: "1124", e: -118, n: 554, routes: "13 31 201", shelter: false, note: "Columbia & Optometry WB (03_east_optometry_rt_road + f6Em-eHyuFH1Jugr3sMvqQ 2025-05)" },
+  { id: "1123", ...spot(32.2, -496.8), routes: "13 31", shelter: true, note: "Hagey & Columbia NB, behind the trail (satellite + D_ZXkaZghhi_9mEeKqh61Q 2015-08, 02_center_cif_fields_road + yHOzyjVoG1pBoPfSRJ1PDA 2025-05)" },
+  { id: "1124", ...spot(182.5, -466.9), routes: "13 31 201", shelter: false, note: "Columbia & Optometry WB, on its pad (03_east_optometry_rt_road + f6Em-eHyuFH1Jugr3sMvqQ 2025-05)" },
   { id: "1125", e: -98, n: 542, routes: "13 31 201", shelter: false, note: "Columbia & Optometry EB (03_east_optometry_rt_road + f6Em-eHyuFH1Jugr3sMvqQ 2025-05)" },
   { id: "1126", e: -368, n: 688, routes: "13 31", shelter: false, note: "Hagey & Lot X NB (03_east_optometry_rt_road + mySlsE0zavQxDh7YFOobyA 2025-05)" },
   { id: "1127", e: -445, n: 792, routes: "13 31", shelter: false, note: "Hagey & Frank Tompa SB (02_center_cif_fields_road + XPNto5O0mNSrmH7HDtIIBQ 2025-05)" },
+  { id: "1134", ...spot(-36, -473.1), routes: "13 31 201", shelter: true, note: "Columbia & Hagey WB, behind the sidewalk (satellite)" },
   // University Colleges / Ring Rd West corridor
   { id: "1128", e: -52, n: -303, routes: "9 13 30", shelter: false, note: "Ring Rd @ EV3 / Colleges EB (04_east_mhr_creek_roadmap + Cvsx3CokuHoshC7JxFoerQ 2025-05)" },
   // West Residences / Federation Hall corridor
@@ -161,7 +164,8 @@ const SIGNALIZED_INTERSECTIONS: SignalizedIntersectionSpec[] = [
   { e: 432.9, n: 807.3, streetA: "COLUMBIA ST W", streetB: "LESTER ST", dirA: [0.89, 0.45], dirB: [-0.45, 0.89], note: "kZVkqP4IHZo6FXJtJp-8Pw 2025-05" },
   { e: 370.9, n: 488.4, streetA: "PHILLIP ST", streetB: "TRANSIT PLAZA RD", dirA: [-0.46, 0.89], dirB: [0.88, 0.47], note: "tsXAp4fR5bYCZcwZWHLaWg 2025-05" },
   { e: 903.9, n: 46.9, streetA: "SEAGRAM DR", streetB: "ALBERT ST", dirA: [0.80, 0.60], dirB: [-0.48, 0.88], note: "08_seagramSouth_roadmap 2026" },
-  { e: -270.0, n: 471.0, streetA: "COLUMBIA ST W", streetB: "HAGEY BLVD", dirA: [0.89, 0.45], dirB: [-0.45, 0.89], note: "yHOzyjVoG1pBoPfSRJ1PDA 2025-05" },
+  { e: -270.0, n: 471.0, streetA: "COLUMBIA ST W", streetB: "HAGEY BLVD", dirA: [0.89, 0.45], dirB: [-0.45, 0.89], note: "yHOzyjVoG1pBoPfSRJ1PDA 2025-05",
+    posts: { 0: site(32.6, -471.2) } }, // on the paved corner, behind its round kerb
 ];
 
 /** Stop-controlled & local intersections (STOP signs + crossed green Waterloo street-name blades). */
@@ -896,7 +900,7 @@ export function buildStreetscape(
     // Search outward from road curb to find clean verge/sidewalk-adjacent pad spot
     let bestPos: Vec2 | null = null;
     // The westbound shelter stands on the verge, in front of the plaza's west gable.
-    const offsets = stop.id === "1101" || stop.id === "1133" ? [outLen] : stop.id === "1128" ? [6.4] : phillip ? [13.5, 14.5, 15.5, 16.5] :
+    const offsets = ["1101", "1123", "1124", "1133", "1134"].includes(stop.id) ? [outLen] : stop.id === "1128" ? [6.4] : phillip ? [13.5, 14.5, 15.5, 16.5] :
       inA16(stop.e, stop.n) ? Array.from({ length: 41 }, (_, i) => roadHW + 1.2 + i * 0.2) : [roadHW + 1.45, roadHW + 2.15, roadHW + 3.25, roadHW + 4.35, roadHW + 5.2];
     for (const off of offsets) {
       const ce = info.pt[0] + outE * off;
@@ -998,6 +1002,14 @@ export function buildStreetscape(
         }
       }
     }
+  }
+
+  // Lanes onto Frank Tompa Drive and Hagey Boulevard. Drivers on the lane see the sign
+  for (const { at: [x, z], to: [dx, dz] } of A23_STOPS) {
+    const [pe, pn] = site(x, z), [fe, fn] = site(x - dx, z - dz), py = terrain.heightAt(pe, pn);
+    buckets.trim.prism(pe, pn, py - 0.1, py + 2.48, 0.032, 0.032, 6, postCol, true);
+    addSignPlate(signGroup, pe, py + 2.24, pn, 0.76, 0.76, fe - pe, fn - pn, stopTex, true);
+    placedPoles.push([pe, pn]);
   }
 
   // =========================================================================

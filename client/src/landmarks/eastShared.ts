@@ -17,6 +17,10 @@ import { A16_LOT_IDS } from "../a16Site";
 import { A17_LOT_IDS } from "../a17Site";
 import { A18_LOT_IDS } from "../a18Site";
 import { A19_LOT_IDS } from "../a19Site";
+import { A20_LOT_IDS } from "../a20Site";
+import { A21_LOT_IDS } from "../a21Site";
+import { A22_LOT_IDS } from "../a22Site";
+import { A23_LOT_IDS } from "../a23Site";
 import { A06_JOINED_LOTS } from "../a06Site";
 import { Terrain } from "../terrain";
 import { forEachConformalTriLeaf } from "../conformal";
@@ -675,6 +679,12 @@ export function addRoofCoping(
     const i0 = ccwI[i], i1 = ccwI[(i + 1) % ccwI.length];
     acc.quad([o0[0], yTop, -o0[1]], [o1[0], yTop, -o1[1]], [i1[0], yTop, -i1[1]], [i0[0], yTop, -i0[1]], col);
   }
+  // It stands out from the wall, so the sky would show between them from below
+  const wall = ensureCCW(offsetRing(ring, -0.01)), low = roofY - 0.12;
+  for (let i = 0; i < ccwO.length; i++) {
+    const j = (i + 1) % ccwO.length, [o0, o1, w0, w1] = [ccwO[i], ccwO[j], wall[i], wall[j]];
+    acc.quad([w0[0], low, -w0[1]], [w1[0], low, -w1[1]], [o1[0], low, -o1[1]], [o0[0], low, -o0[1]], col);
+  }
 }
 
 export function addWallBand(
@@ -1198,7 +1208,7 @@ export function buildEastParkingLots(
     const ring = ensureCCW(lot.footprint);
     const lotTerrain = terrain.parkingSurface(lot.id);
     // District lots share the tone of the drives that open onto them.
-    if ((A06_JOINED_LOTS.has(lot.id) || A04_LOT_IDS.has(lot.id) || A07_LOT_IDS.has(lot.id) || A08_LOT_IDS.has(lot.id) || A09_LOT_IDS.has(lot.id) || A10_LOT_IDS.has(lot.id) || A11_LOT_IDS.has(lot.id) || A12_LOT_IDS.has(lot.id) || A13_LOT_IDS.has(lot.id) || A14_LOT_IDS.has(lot.id) || A15_LOT_IDS.has(lot.id) || A16_LOT_IDS.has(lot.id) || A17_LOT_IDS.has(lot.id) || A18_LOT_IDS.has(lot.id) || A19_LOT_IDS.has(lot.id))) { /* paved together with its drives */ }
+    if ((A21_LOT_IDS.has(lot.id) || A22_LOT_IDS.has(lot.id) || A23_LOT_IDS.has(lot.id) || A06_JOINED_LOTS.has(lot.id) || A04_LOT_IDS.has(lot.id) || A07_LOT_IDS.has(lot.id) || A08_LOT_IDS.has(lot.id) || A09_LOT_IDS.has(lot.id) || A10_LOT_IDS.has(lot.id) || A11_LOT_IDS.has(lot.id) || A12_LOT_IDS.has(lot.id) || A13_LOT_IDS.has(lot.id) || A14_LOT_IDS.has(lot.id) || A15_LOT_IDS.has(lot.id) || A16_LOT_IDS.has(lot.id) || A17_LOT_IDS.has(lot.id) || A18_LOT_IDS.has(lot.id) || A19_LOT_IDS.has(lot.id) || A20_LOT_IDS.has(lot.id))) { /* paved together with its drives */ }
     else addLotSurface(buckets.asphalt, lot, terrain, markedLots?.has(lot.id) ? driveCol : asphaltCol, 1.8);
     const nPts = ring.length;
     // Track placed stall centers from prior edges of this lot so opposite/corner edges never collide

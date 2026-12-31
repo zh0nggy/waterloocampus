@@ -295,6 +295,8 @@ export interface FlightSpec {
   door?: Vec2;
   /** Fixed length for a stair that must reach a known foot. */
   run?: number; rest?: number; tread?: number;
+  /** Number of steps where they are higher than usual, as on a grandstand. */
+  risers?: number;
   /** Open timber stair, drawn by its area instead of as solid steps. */
   timber?: boolean;
   /** Laid in the slabs of the walks round it. */
@@ -313,6 +315,8 @@ export interface FlightSpec {
   flare?: number;
   /** A floor laid on a roof, where the building has the walls. Drawn without sides, which would cover its brick and doors. */
   roof?: boolean;
+  /** A deck that one can walk under, such as a gallery over a cellar door. */
+  over?: boolean;
 }
 const wcriDoors: FlightSpec[] = [];
 export interface WcriRow {
@@ -386,7 +390,7 @@ const flightSpecs = (): FlightSpec[] => [
 ];
 
 export interface Step { ring: Vec2[]; y: number; s0: number; s1: number; half: number }
-export interface Flight { origin: Vec2; dir: Vec2; half: number; steps: Step[]; top: number; foot: number; length: number; landing: number; timber?: boolean; ramp?: boolean; paved?: boolean; asphalt?: boolean; pale?: boolean; roof?: boolean }
+export interface Flight { origin: Vec2; dir: Vec2; half: number; steps: Step[]; top: number; foot: number; length: number; landing: number; timber?: boolean; ramp?: boolean; paved?: boolean; asphalt?: boolean; pale?: boolean; roof?: boolean; over?: boolean }
 
 // A 0.75 m stride crosses at most two risers, so guided walks can use the steps.
 const RISER = 0.178, TREAD = 0.38;
@@ -408,7 +412,7 @@ export class SiteSteps {
       let length = f.run ?? 1.2, count = 1, foot = 0;
       for (let i = 0; i < 4; i++) {
         foot = f.foot ?? ground(...at(length, 0));
-        count = f.ramp ? Math.ceil(length / 0.25) + 1 : Math.max(1, Math.round((top - foot) / RISER));
+        count = f.risers ?? (f.ramp ? Math.ceil(length / 0.25) + 1 : Math.max(1, Math.round((top - foot) / RISER)));
         if (!f.run) length = Math.max(TREAD, (count - 1) * (f.tread ?? TREAD));
       }
       const half = f.width / 2, treads = count - 1;
@@ -423,7 +427,7 @@ export class SiteSteps {
         add(s, end, top - (top - foot) * k / count, half + (f.flare ?? 0) * k / count);
         s = end;
       }
-      return { origin, dir, half, steps, top, foot, length: s, landing: f.landing, timber: f.timber, ramp: f.ramp, paved: f.paved, asphalt: f.asphalt, pale: f.pale, roof: f.roof };
+      return { origin, dir, half, steps, top, foot, length: s, landing: f.landing, timber: f.timber, ramp: f.ramp, paved: f.paved, asphalt: f.asphalt, pale: f.pale, roof: f.roof, over: f.over };
     });
     for (const flight of this.flights) {
       const ring = flight.steps.flatMap(step => step.ring), [es, ns] = [0, 1].map(k => ring.map(p => p[k]));
@@ -434,18 +438,19 @@ export class SiteSteps {
     }
   }
 
-  height(e: number, n: number): number | undefined {
+  /** `from` is the height of the walker, who stays under a deck that is far above. */
+  height(e: number, n: number, from = Infinity): number | undefined {
     for (const r of a05Refuges) {
       const [x, y] = r.at(0, 0);
       if (Math.hypot(e - x, n - y) < r.nose && r.rings.some(ring => pointInRing(e, n, ring))) return this.ground(e, n) + 0.15;
     }
     // Where two flights cross, as on steps that turn a corner, the higher tread is the one in sight
     let highest: number | undefined;
-    for (const { origin: [x, y], dir: [u, v], steps } of this.cells.get(`${Math.floor(e / 8)},${Math.floor(n / 8)}`) ?? []) {
+    for (const { origin: [x, y], dir: [u, v], steps, over } of this.cells.get(`${Math.floor(e / 8)},${Math.floor(n / 8)}`) ?? []) {
       const dx = e - x, dy = n - y;
       const s = dx * u + dy * v, w = Math.abs(dy * u - dx * v);
       const step = steps.find(step => w <= step.half && s >= step.s0 && s <= step.s1);
-      if (step && !(highest! >= step.y)) highest = step.y;
+      if (step && !(highest! >= step.y) && !(over && step.y > from + 1.2)) highest = step.y;
     }
     if (highest !== undefined) return highest;
     const [x, z] = toSite(e, n);

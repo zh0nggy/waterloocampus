@@ -33,6 +33,18 @@ import { A18_BEDS, a18Flights, COURTS as A18_COURTS, withA18Access } from "./a18
 import { a19Grades, a19Walks } from "./a19Grade";
 import { A19_WALLS, levelA19 } from "./a19Plans";
 import { a19Flights, a19Paint, COURTS as A19_COURTS, withA19Access } from "./a19Site";
+import { a20Grades, a20Walks } from "./a20Grade";
+import { A20_WALLS, levelA20 } from "./a20Plans";
+import { a20Paint, COURTS as A20_COURTS, onLakeTrail, withA20Access } from "./a20Site";
+import { a21Grades, a21Walks } from "./a21Grade";
+import { A21_WALLS, levelA21 } from "./a21Plans";
+import { a21Flights, a21Paint, COURTS as A21_COURTS, withA21Access } from "./a21Site";
+import { a22Grades, a22Walks } from "./a22Grade";
+import { A22_WALLS, levelA22 } from "./a22Plans";
+import { A22_BEDS, a22Flights, A22_LANES, A22_MAIN, a22Paint, COURTS as A22_COURTS, withA22Access } from "./a22Site";
+import { a23Grades, a23Walks } from "./a23Grade";
+import { A23_WALLS, levelA23 } from "./a23Plans";
+import { A23_LANES, a23Paint, COURTS as A23_COURTS, withA23Access } from "./a23Site";
 import { TURF_EDGE, turfRise } from "./turfEdge";
 import { CAMPUS_COLORS, CAMPUS_PAVING, campusPavingMaterial, insideRingRoad, isCampusSurface, SOIL, type CampusSurface } from "./campusPaving";
 import { A11_CONTINUATIONS, A11_GRAVEL, A11_LANES, A11_ROAD_LOTS, withA11Access } from "./a11Site";
@@ -284,8 +296,8 @@ function restoreMapParkingLanes(rawPaths: Path[], world: WorldData): Vec2[][] {
 }
 
 function finalizeWorld(data: WorldData): WorldData {
-  const built = withA19Access(withA18Access(withA17Access(withA13Access(withA16Access(withA15Access(withA14Access(withA12Access(withA11Access(withA10Access(withA09Access(withA08Access(withA07Access(
-    withA04Access(withA06Access(withA05Access(withA03Access(withA02Access(withA01Access(withMappedPathFixes(data))))))))))))))))))));
+  const built = withA22Access(withA21Access(withA20Access(withA23Access(withA19Access(withA18Access(withA17Access(withA13Access(withA16Access(withA15Access(withA14Access(withA12Access(withA11Access(withA10Access(withA09Access(withA08Access(withA07Access(
+    withA04Access(withA06Access(withA05Access(withA03Access(withA02Access(withA01Access(withMappedPathFixes(data))))))))))))))))))))))));
   const world = { ...built, paths: joinPaths(clearSidewalks(built.paths, built.parking, built.buildings)) };
   return { ...world, parkingLanes: restoreMapParkingLanes(data.paths, world) };
 }
@@ -338,7 +350,11 @@ class MeshAccumulator {
   private uv?: Float32Array;
   private col: Float32Array;
 
-  constructor(initialVerts = 1024, textured = true) {
+  /** Vertices of upright faces, kept at the far end of the arrays until `joinUpright`. */
+  private upright = 0;
+
+  /** With `split`, upright faces come last, so that they can have a material of their own. */
+  constructor(initialVerts = 1024, textured = true, private split = false) {
     this.cap = initialVerts;
     this.pos = new Float32Array(initialVerts * 3);
     this.norm = new Float32Array(initialVerts * 3);
@@ -347,13 +363,14 @@ class MeshAccumulator {
   }
 
   private ensure(extraVerts: number): void {
-    const needed = this.count + extraVerts;
+    const needed = this.count + this.upright + extraVerts;
     if (needed <= this.cap) return;
     let nextCap = this.cap;
     while (nextCap < needed) nextCap *= 2;
     const grow = (src: Float32Array, stride: number) => {
       const dst = new Float32Array(nextCap * stride);
       dst.set(src.subarray(0, this.count * stride));
+      if (this.upright) dst.set(src.subarray((this.cap - this.upright) * stride), (nextCap - this.upright) * stride);
       return dst;
     };
     this.pos = grow(this.pos, 3);
@@ -399,8 +416,11 @@ class MeshAccumulator {
     nx *= invLen; ny *= invLen; nz *= invLen;
 
     this.ensure(3);
-    let i3 = this.count * 3;
-    let i2 = this.count * 2;
+    const apart = this.split && Math.abs(ny) < 0.5;
+    if (apart) this.upright += 3;
+    const first = apart ? this.cap - this.upright : this.count;
+    let i3 = first * 3;
+    let i2 = first * 2;
     const pos = this.pos, norm = this.norm, uv = this.uv, col = this.col;
 
     pos[i3] = ax; pos[i3 + 1] = ay; pos[i3 + 2] = az;
@@ -420,7 +440,20 @@ class MeshAccumulator {
     col[i3] = r; col[i3 + 1] = g; col[i3 + 2] = b;
     if (uv) { uv[i2] = uc0; uv[i2 + 1] = uc1; }
 
-    this.count += 3;
+    if (!apart) this.count += 3;
+  }
+
+  /** Moves the upright faces behind the others, in the order in which they were added, and returns where they start. */
+  joinUpright(): number {
+    const start = this.count, end = start + this.upright;
+    for (const [array, stride] of [[this.pos, 9], [this.norm, 9], [this.col, 9], ...(this.uv ? [[this.uv, 6]] : [])] as [Float32Array, number][]) {
+      array.copyWithin(start * stride / 3, (this.cap - this.upright) * stride / 3, this.cap * stride / 3);
+      for (let i = start / 3, j = end / 3 - 1; i < j; i++, j--) for (let k = 0; k < stride; k++) {
+        const a = i * stride + k, b = j * stride + k, held = array[a]; array[a] = array[b]; array[b] = held;
+      }
+    }
+    this.count = end; this.upright = 0;
+    return start;
   }
 
   pushSmoothTriUnchecked(
@@ -1042,6 +1075,8 @@ const _pvNy = new Float64Array(16);
 const _pvNz = new Float64Array(16);
 
 /** Emit a terrain-conformal smooth-normal triangle clipped to exact terrain triangles (zero facets, zero cracks!). */
+/** Paint shows from above only, so a strip whose corners run the other way round is turned over. */
+export const faceUp = (q: Vec2[]): Vec2[] => q.reduce((sum, [e, n], i) => { const [e1, n1] = q[(i + 1) % 4]; return sum + e * n1 - e1 * n; }, 0) < 0 ? [q[0], q[3], q[2], q[1]] : q;
 function pushConformalSmoothTri(
   acc: MeshAccumulator,
   a: Vec2,
@@ -1449,7 +1484,7 @@ function buildWalkwayGrade(world: WorldData, pavement: PavementIndex, terrain: T
 function siteGradeArgs(world: WorldData, parking: ParkingLot[], terrain: Terrain) {
   const plazaEases = a02Eases(terrain), courtEases = a01Eases(terrain), driveEases = a03Eases(terrain);
   const plazaZones = a02GradeZones(terrain, parking);
-  const zones = [...a05GradeZones(parking, world.buildings, terrain, [...a03StationZones(terrain, plazaZones), ...plazaZones, ...a03GradeZones(terrain, parking), ...a04Grades(terrain), ...a06Grades(terrain), ...a07Grades(terrain), ...a08Grades(terrain), ...a09Grades(terrain, world.paths), ...a19Grades(terrain, world, a18Grades(terrain, world, a17Grades(terrain, world, a14Overlays(terrain, a13Overlays(terrain, a16Seams(terrain, a15Grades(terrain, world, [...a12Grades(terrain, world, a11Grades(terrain)), ...a10Grades(terrain, world.paths), ...a01GradeZones(terrain), ...a13Grades(terrain, world, a16Grades(terrain, world, a14Grades(terrain, world)))])))))))]),
+  const zones = [...a05GradeZones(parking, world.buildings, terrain, [...a03StationZones(terrain, plazaZones), ...plazaZones, ...a03GradeZones(terrain, parking), ...a04Grades(terrain), ...a06Grades(terrain), ...a07Grades(terrain), ...a08Grades(terrain), ...a09Grades(terrain, world.paths), ...a22Grades(terrain, world, a21Grades(terrain, world, a20Grades(terrain, a23Grades(terrain, world, a19Grades(terrain, world, a18Grades(terrain, world, a17Grades(terrain, world, a14Overlays(terrain, a13Overlays(terrain, a16Seams(terrain, a15Grades(terrain, world, [...a12Grades(terrain, world, a11Grades(terrain)), ...a10Grades(terrain, world.paths), ...a01GradeZones(terrain), ...a13Grades(terrain, world, a16Grades(terrain, world, a14Grades(terrain, world)))])))))))))))]),
     ...a02Holds(parking, world.buildings), ...a03Holds(parking, world.buildings), ...a01Holds(parking, world.buildings), ...a06Holds(parking, world.buildings)];
   const eases = (x: number, z: number) => a05Eases(x, z) || plazaEases(x, z) || courtEases(x, z) || driveEases(x, z);
   return { zones, eases };
@@ -1464,6 +1499,10 @@ function finishSiteGrade(world: WorldData, terrain: Terrain): void {
   levelA17(world.buildings, terrain);
   levelA18(world.buildings, terrain);
   levelA19(world.buildings, terrain);
+  levelA20(world.buildings, terrain);
+  levelA22(world.buildings, terrain);
+  levelA23(world.buildings, terrain);
+  levelA21(world.buildings, terrain);
 }
 
 function applySiteGrade(world: WorldData, parking: ParkingLot[], terrain: Terrain): void {
@@ -1474,6 +1513,10 @@ function applySiteGrade(world: WorldData, parking: ParkingLot[], terrain: Terrai
   terrain.gradeSite(a17Walks(world, parking, terrain), () => false);
   terrain.gradeSite(a18Walks(world, parking, terrain), () => false);
   terrain.gradeSite(a19Walks(world, parking, terrain), () => false);
+  terrain.gradeSite(a20Walks(world, parking, terrain), () => false);
+  terrain.gradeSite(a23Walks(world, parking, terrain), () => false);
+  terrain.gradeSite(a22Walks(world, parking, terrain), () => false);
+  terrain.gradeSite(a21Walks(world, parking, terrain), () => false);
   finishSiteGrade(world, terrain);
 }
 
@@ -1491,6 +1534,10 @@ async function applySiteGradeAsync(
   await terrain.gradeSiteAsync(a17Walks(world, parking, terrain), () => false);
   await terrain.gradeSiteAsync(a18Walks(world, parking, terrain), () => false);
   await terrain.gradeSiteAsync(a19Walks(world, parking, terrain), () => false);
+  await terrain.gradeSiteAsync(a20Walks(world, parking, terrain), () => false);
+  await terrain.gradeSiteAsync(a23Walks(world, parking, terrain), () => false);
+  await terrain.gradeSiteAsync(a22Walks(world, parking, terrain), () => false);
+  await terrain.gradeSiteAsync(a21Walks(world, parking, terrain), () => false);
   finishSiteGrade(world, terrain);
 }
 
@@ -1508,7 +1555,7 @@ export function prepareSteps(terrain: Terrain): void {
     terrain.heightAt(...e5Point(12.8, 40)) + terrain.parkingLift,
   );
   terrain.millar = terrain.isFlat ? undefined : new MillarLevels();
-  terrain.a05Steps = new SiteSteps((e, n) => terrain.heightAt(e, n) + terrain.parkingLift, [...a13Flights, ...a17Flights, ...a18Flights, ...a19Flights, ...a16Flights, ...a15Flights, ...a14Flights, ...a12Flights, ...a06Flights, ...a07Flights, ...a08Flights, ...a04Flights]);
+  terrain.a05Steps = new SiteSteps((e, n) => terrain.heightAt(e, n) + terrain.parkingLift, [...a13Flights, ...a17Flights, ...a18Flights, ...a19Flights, ...a21Flights, ...a22Flights, ...a16Flights, ...a15Flights, ...a14Flights, ...a12Flights, ...a06Flights, ...a07Flights, ...a08Flights, ...a04Flights]);
 }
 
 const TRAIL_ASPHALT = 0x5c6168;
@@ -1520,7 +1567,7 @@ export function beginPaths(paths: Path[], parking: ParkingLot[], pavement: Pavem
   const concrete = PATH_STYLE.footway.color;
   // Size for the full campus to avoid copying gigabytes of buffers as the mesh grows.
   const surfaceAcc = new MeshAccumulator(ground.isFlat ? 65536 : 34_000_000, false);
-  const curbAcc = new MeshAccumulator(ground.isFlat ? 65536 : 24_000_000, false);
+  const curbAcc = new MeshAccumulator(ground.isFlat ? 65536 : 24_000_000, false, true);
   const markingAcc = new MeshAccumulator(ground.isFlat ? 32768 : 2_500_000, false);
 
   const curbCol = new THREE.Color(0xcbc7be);
@@ -1573,7 +1620,7 @@ export function beginPaths(paths: Path[], parking: ParkingLot[], pavement: Pavem
   // OSM often splits a continuous drive at a lot boundary. Join equal-width
   // pairs with the same cross-section as an internal bend, without a round cap.
   const ends = new Map<string, Vec2[]>();
-  const bikeEnds = new Map<string, number>();
+  const bikeEnds = new Map<string, number>(), bikeCourts = new Set(paths.flatMap(p => p.kind === "cycleway" && p.court ? [p.points[0], p.points[p.points.length - 1]].map(q => q.join("/")) : []));
   const key = (q: Vec2, p: Path) => [q[0], q[1], pathHalfWidth(p)].join("/");
   for (const p of paths) {
     const pts = p.points, last = pts.length - 1;
@@ -1679,7 +1726,7 @@ export function beginPaths(paths: Path[], parking: ParkingLot[], pavement: Pavem
     return run;
   };
   /** Outlines that carry a street from one width to the next, below its own lines. */
-  const streetPieces = parking.filter(l => A11_ROAD_LOTS.has(l.id)).map(l => l.footprint);
+  const streetPieces = parking.filter(l => A11_ROAD_LOTS.has(l.id) || A22_MAIN.has(l.id)).map(l => l.footprint);
   const streets = paths.flatMap((p, path) => p.bridge || p.kind !== "arterial" && p.kind !== "road" ? [] : p.points.slice(1).map((b, i) => ({ a: p.points[i], b, half: pathHalfWidth(p) - 0.3, path })));
   /** On the asphalt of another street, between its square ends. */
   const onStreetPiece = (x: number, y: number, near: typeof streets) => near.some(({ a, b, half }) => {
@@ -1740,6 +1787,9 @@ export function beginPaths(paths: Path[], parking: ParkingLot[], pavement: Pavem
     let surfYOff = CONCRETE_OFFSET;
     if (p.kind === "service" && p.width === STATION_DRIVE) pathColor = STATION_PAVING;
     if (p.kind === "service" && HOME_DRIVES.has(p.width ?? 0)) pathColor = PUMP_SLAB;
+    // A gravel drive lies level with the grass, without kerbs
+    const loose = p.kind === "service" && p.surface === "gravel";
+    if (loose) pathColor = GRAVEL;
     const slabWalk = (p.kind === "sidewalk" || p.kind === "cycleway") && isCampusSurface(p.surface);
     if (slabWalk && isCampusSurface(p.surface)) pathColor = CAMPUS_PAVING[p.surface];
     if (p.kind === "footway" && p.surface) {
@@ -1880,7 +1930,8 @@ export function beginPaths(paths: Path[], parking: ParkingLot[], pavement: Pavem
       if (cycling) for (const [k, half] of lanes.entries()) {
         // The lane widens into the road, without a kerb end in its corners. Its edge along a sidewalk stays straight.
         const run = k ? [...pts].reverse() : pts, mouth = roadMouth(run);
-        if (!mouth) continue;
+        // A bike path that is part of a court ends there in the paving of the court
+        if (!mouth || bikeCourts.has(run[0].join("/"))) continue;
         const { at: [e, n], dir: [u, v] } = mouth, side = (d: number, w: number): Vec2 => [e + u * d - v * w, n + v * d + u * w];
         const edge = (s: number): Vec2[] => {
           const by = side(-1, s * (half! + 0.5));
@@ -1984,7 +2035,7 @@ export function beginPaths(paths: Path[], parking: ParkingLot[], pavement: Pavem
       district.continuation([side(reach, 0), side(-reach, 0), side(-reach, 2), side(reach, 2)]);
     }
     const isWalk = p.kind === "sidewalk" || p.kind === "footway" || p.kind === "cycleway";
-    const lanes = p.width === undefined || isWalk || p.kind === "service" ? undefined : A11_LANES.get(p.width) ?? A12_LANES.get(p.width);
+    const lanes = p.width === undefined || isWalk || p.kind === "service" ? undefined : A11_LANES.get(p.width) ?? A12_LANES.get(p.width) ?? A22_LANES.get(p.width) ?? A23_LANES.get(p.width);
     const leftOf = (i: number) => Math.sign(-(pts[i + 1][1] - pts[i][1]) * miters[i][0] + (pts[i + 1][0] - pts[i][0]) * miters[i][1]);
     const [west, east, south, north] = lanes ? [Math.min(...pts.map(q => q[0])), Math.max(...pts.map(q => q[0])), Math.min(...pts.map(q => q[1])), Math.max(...pts.map(q => q[1]))] : [0, 0, 0, 0];
     const beside = (a: Vec2, b: Vec2) => Math.max(a[0], b[0]) > west - 20 && Math.min(a[0], b[0]) < east + 20 && Math.max(a[1], b[1]) > south - 20 && Math.min(a[1], b[1]) < north + 20;
@@ -2021,7 +2072,7 @@ export function beginPaths(paths: Path[], parking: ParkingLot[], pavement: Pavem
       const r1: Vec2 = [p1[0] - m1[0] * hw, p1[1] - m1[1] * hw];
       const merged = !p.bridge;
       if (merged) {
-        district.segment(p0, p1, [l0, r0, r1, l1], p.kind === "sidewalk" && !slabWalk ? concrete : pathColor, !isWalk, hw, p.kind === "sidewalk" && !slabWalk, undefined, p.through, [i === 0 ? p.cut?.[0] : undefined, i === pts.length - 2 ? p.cut?.[1] : undefined]);
+        district.segment(p0, p1, [l0, r0, r1, l1], p.kind === "sidewalk" && !slabWalk ? concrete : pathColor, !isWalk && !loose, hw, p.kind === "sidewalk" && !slabWalk, undefined, p.through, [i === 0 ? p.cut?.[0] : undefined, i === pts.length - 2 ? p.cut?.[1] : undefined]);
       }
 
       const walkNearRoadOrLot = isWalk
@@ -2084,7 +2135,7 @@ export function beginPaths(paths: Path[], parking: ParkingLot[], pavement: Pavem
         if (!quad) for (const off of [hw - 0.30, -(hw - 0.30)]) pushMiterStripe(markingAcc, p0, p1, m0, m1, off, 0.11, paintHeight + 0.008, 0, 0, whitePaint, paintSurface, skipRoad);
       } else if (p.kind === "cycleway" && p.width !== UNIVERSITY_LANE && !slabWalk) {
         // The trail beside Ring Road has one unbroken line from Columbia Street to University Avenue
-        const solid = [p0, p1].every(q => !!p.name?.startsWith("Laurel") && onLaurel(...q) || LAUREL_TRAIL.some(v => { const [x, z] = toSite(...q); return Math.hypot(x - v[0], z - v[1]) < 0.5; }));
+        const solid = [p0, p1].every(q => !!p.name?.startsWith("Laurel") && (onLaurel(...q) || onLakeTrail(...q)) || LAUREL_TRAIL.some(v => { const [x, z] = toSite(...q); return Math.hypot(x - v[0], z - v[1]) < 0.5; }));
         pushMiterStripe(markingAcc, p0, p1, m0, m1, 0, 0.08, paintHeight + 0.008, solid ? 0 : 2.0, solid ? 0 : 2.8, solid ? yellowPaint : whitePaint, paintSurface, (cx, cn) =>
           (walkNearRoadOrLot && insideRoadOrLotBorderXY(cx, cn)) || (!!p.name && onStreet(cx, cn)) || !solid && (onBikeCourt(cx, cn) || walkCrossings.some(([a, b]) => distToSegment(cx, cn, a, b) < 1.7) || inA16(cx, cn) && LAUREL.some((v, j) => j > 0 && distToSegment(...toSite(cx, cn), LAUREL[j - 1], v) < 4.5)));
       }
@@ -2200,14 +2251,18 @@ function planPaving(pavement: PavementIndex, ground: Terrain, district: District
   // A pad at the foot of a stair on the quad has the slabs of the walk it meets
   for (const pad of pavement.concretePads) district.add(pad, inA14(...pad[0]) && insideRingRoad(...toSite(...pad[0])) ? CAMPUS_PAVING.slabs : concrete, false);
   for (const { ring, lawns = [], color = concrete, road = false, street } of COURTS) district.court([ring, ...lawns].map(r => r.map(p => site(...p))), street ? PATH_STYLE.road.color : road ? PATH_STYLE.service.color : color, road);
-  for (const { ring, lawns = [], color = concrete, road = false, street } of [...SOUTH_COURTS, ...A17_COURTS, ...A18_COURTS, ...A19_COURTS, ...NORTH_COURTS, ...WEST_COURTS.map(c => ({ ...c, street: false }))]) district.court([ring, ...lawns].map(r => r.map(p => site(...p))), street ? PATH_STYLE.road.color : road ? PATH_STYLE.service.color : color, road);
-  for (const bed of [...SOUTH_BEDS, ...SOUTH_LAWNS, ...A17_BEDS, ...A18_BEDS]) district.bed(bed.map(p => site(...p)));
+  for (const { ring, lawns = [], color = concrete, road = false, street } of [...SOUTH_COURTS, ...A17_COURTS, ...A18_COURTS, ...A19_COURTS, ...A20_COURTS, ...A21_COURTS, ...A22_COURTS, ...A23_COURTS, ...NORTH_COURTS, ...WEST_COURTS.map(c => ({ ...c, street: false }))]) district.court([ring, ...lawns].map(r => r.map(p => site(...p))), street ? PATH_STYLE.road.color : road ? PATH_STYLE.service.color : color, road);
+  for (const bed of [...SOUTH_BEDS, ...SOUTH_LAWNS, ...A17_BEDS, ...A18_BEDS, ...A22_BEDS]) district.bed(bed.map(p => site(...p)));
   for (const ring of [...FLUSH, ...A13_FLUSH, LANE_EDGE]) district.flush(ring);
   for (const ring of A13_WALLS) district.wall(ring.map(p => site(...p)));
   for (const ring of A16_WALLS) district.indoors(ring.map(p => site(...p)));
   for (const ring of A17_WALLS) district.indoors(ring.map(p => site(...p)));
   for (const ring of A18_WALLS) district.indoors(ring.map(p => site(...p)));
   for (const ring of A19_WALLS) district.indoors(ring.map(p => site(...p)));
+  for (const ring of A20_WALLS) district.indoors(ring.map(p => site(...p)));
+  for (const ring of A22_WALLS) district.indoors(ring.map(p => site(...p)));
+  for (const ring of A23_WALLS) district.indoors(ring.map(p => site(...p)));
+  for (const ring of A21_WALLS) district.indoors(ring.map(p => site(...p)));
   district.add(CMH_PLAZA, concrete, false);
   district.add(CMH_SIDE, concrete, false);
   // Paving between the receiving drive and Millar's garden terrace.
@@ -2405,9 +2460,9 @@ function finishPaths(pavement: PavementIndex, ground: Terrain, { layers, footpri
     if (kind === "slabs") for (const { ring: [a, b, c, d], ys } of slopes) surfaceAcc.pushFlatQuadXYZ(a[0], ys[0], -a[1], b[0], ys[1], -b[1], c[0], ys[2], -c[1], d[0], ys[3], -d[1], col.r, col.g, col.b);
   }
 
-  for (const { quads, color, lift = 0.012 } of [...a13Paint(), ...a14Paint(), ...a15Paint(), ...a16Paint(), ...a17Paint(), ...a18Paint(), ...a19Paint()]) {
+  for (const { quads, color, lift = 0.012 } of [...a13Paint(), ...a14Paint(), ...a15Paint(), ...a16Paint(), ...a17Paint(), ...a18Paint(), ...a19Paint(), ...a20Paint(), ...a21Paint(), ...a22Paint(), ...a23Paint()]) {
     const tint = new THREE.Color(color);
-    for (const [a, b, c, d] of quads) {
+    for (const [a, b, c, d] of quads.map(faceUp)) {
       pushConformalSmoothTri(markingAcc, a, b, c, ground.parkingLift + lift, tint, ground);
       pushConformalSmoothTri(markingAcc, a, c, d, ground.parkingLift + lift, tint, ground);
     }
@@ -2420,15 +2475,16 @@ function finishPaths(pavement: PavementIndex, ground: Terrain, { layers, footpri
     markingAcc.pushFlatQuadXYZ(...p, ...q, ...r, ...s, 0.82, 0.6, 0.06);
   }
 
+  const upright = curbAcc.joinUpright();
   return {
-    surface: surfaceAcc.pathBuffers(), curb: curbAcc.pathBuffers(),
+    surface: surfaceAcc.pathBuffers(), curb: curbAcc.pathBuffers(), upright,
     sides: millarSides.pathBuffers(), markings: markingAcc.pathBuffers(), biased, unitRuns, footprint, turf: { edges: turf, lift: ground.parkingLift },
   };
 }
 
 export type PathGeometry = ReturnType<typeof finishPaths>;
 
-function pathGroup({ surface, curb, sides, markings, biased, unitRuns }: PathGeometry): THREE.Group {
+function pathGroup({ surface, curb, upright, sides, markings, biased, unitRuns }: PathGeometry): THREE.Group {
   const group = new THREE.Group();
   group.name = "campus-roads-and-sidewalks";
   const add = (buffers: PathGeometry["surface"], name: string, roughness: number, polyOffset: number) => {
@@ -2458,6 +2514,14 @@ function pathGroup({ surface, curb, sides, markings, biased, unitRuns }: PathGeo
         finishes.push(campusPavingMaterial(kind, mat));
       }
       mesh.material = finishes;
+    }
+    if (buffers === curb && count > upright) {
+      // Seen edge-on, an upright side with a depth bias shows through everything in front of it as a dark slit
+      const plain = mat.clone();
+      plain.polygonOffset = false;
+      if (upright) geo.addGroup(0, upright, 0);
+      geo.addGroup(upright, count - upright, 1);
+      mesh.material = [mat, plain];
     }
     mesh.name = name;
     mesh.receiveShadow = true;

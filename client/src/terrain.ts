@@ -15,6 +15,10 @@ import { A16_LOT_IDS } from "./a16Site";
 import { A17_LOT_IDS } from "./a17Site";
 import { A18_LOT_IDS } from "./a18Site";
 import { A19_LOT_IDS } from "./a19Site";
+import { A20_LOT_IDS } from "./a20Site";
+import { A21_LOT_IDS } from "./a21Site";
+import { A22_LOT_IDS, A22_MAIN } from "./a22Site";
+import { A23_LOT_IDS } from "./a23Site";
 import type { GradeZone } from "./a05Grade";
 import { A05_LOT_LEVELS, A05_SLOPED_LOTS, a05LotLevel, a05PadLevel, LESTER_LOTS, type SiteSteps, site } from "./a05Site";
 import { campusDoors } from "./a03Access";
@@ -942,7 +946,7 @@ export class Terrain {
     // Cluster nearby/touching lots (within 7.0 m) via Union-Find so adjacent lots share ONE exact flat elevation
     // and never fight over shared 3 m terrain vertices.
     // Seagram Lots' streets take their level from the road and rail rules
-    lots = lots.filter(({ id }) => !A09_ROAD_LOTS.has(id) && !A11_ROAD_LOTS.has(id));
+    lots = lots.filter(({ id }) => !A09_ROAD_LOTS.has(id) && !A11_ROAD_LOTS.has(id) && !A22_MAIN.has(id));
     const nLots = lots.length;
     const lotBoxes = lots.map((lot) => {
       let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
@@ -969,7 +973,7 @@ export class Terrain {
       return ring.some(([x, y]) => pointInRing(x, y, A01_GUARD));
     });
     // The WCRI drives and the lots between Phillip and Lester climb with the hill the same way.
-    const climbs = (id: string) => A05_SLOPED_LOTS.has(id) || A06_SLOPED_LOTS.has(id) || A04_LOT_IDS.has(id) || A07_LOT_IDS.has(id) || A08_LOT_IDS.has(id) || A09_LOT_IDS.has(id) || A10_LOT_IDS.has(id) || A11_LOT_IDS.has(id) || A12_LOT_IDS.has(id) || A13_LOT_IDS.has(id) || A14_LOT_IDS.has(id) || A15_LOT_IDS.has(id) || A16_LOT_IDS.has(id) || A17_LOT_IDS.has(id) || A18_LOT_IDS.has(id) || A19_LOT_IDS.has(id);
+    const climbs = (id: string) => A22_LOT_IDS.has(id) || A21_LOT_IDS.has(id) || A23_LOT_IDS.has(id) || A05_SLOPED_LOTS.has(id) || A06_SLOPED_LOTS.has(id) || A04_LOT_IDS.has(id) || A07_LOT_IDS.has(id) || A08_LOT_IDS.has(id) || A09_LOT_IDS.has(id) || A10_LOT_IDS.has(id) || A11_LOT_IDS.has(id) || A12_LOT_IDS.has(id) || A13_LOT_IDS.has(id) || A14_LOT_IDS.has(id) || A15_LOT_IDS.has(id) || A16_LOT_IDS.has(id) || A17_LOT_IDS.has(id) || A18_LOT_IDS.has(id) || A19_LOT_IDS.has(id) || A20_LOT_IDS.has(id);
     const sloped = lots.map((lot, i) => lotInA01[i] || climbs(lot.id));
     const levels = { ...A05_LOT_LEVELS, ...a06LotLevels(this.parkingLift) };
     const ownLevel = (id: string) => id in levels || climbs(id);
@@ -2026,7 +2030,9 @@ export class Terrain {
     const safeMaxN = m.maxN - 4;
 
     // 1. Interior lakes & ponds: compute level water elevation and carve a shallow underwater basin.
-    for (const wb of water) {
+    // The highest pond of known level comes last, so that a lower one beside it takes nothing from its bank.
+    const order = [...water.filter(w => w.level === undefined), ...water.filter(w => w.level !== undefined).sort((a, b) => a.level! - b.level!)];
+    for (const wb of order) {
       const ring = wb.footprint;
       if (ring.length < 3) continue;
       let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
@@ -2044,12 +2050,18 @@ export class Terrain {
       const inWater = (x: number, y: number) =>
         pointInRing(x, y, ring) && (holes.length === 0 || !holes.some((h) => pointInRing(x, y, h)));
 
-      const c0 = Math.max(1, Math.floor((minX - 3.5 - minE) * invSpanE));
-      const c1 = Math.min(cols - 2, Math.ceil((maxX + 3.5 - minE) * invSpanE));
-      const r0 = Math.max(1, Math.floor((minY - 3.5 - minN) * invSpanN));
-      const r1 = Math.min(rows - 2, Math.ceil((maxY + 3.5 - minN) * invSpanN));
+      // Ground below another pond of known level stays below it, however close the two lie
+      const others = wb.level !== undefined ? order.filter((o) => o !== wb && o.level !== undefined) : [], wetElsewhere = (x: number, y: number) =>
+        others.some((o) => pointInRing(x, y, o.footprint) && !(o.holes ?? []).some((h) => pointInRing(x, y, h)));
 
-      if (!allInsideSafe) {
+      // A lake of known level is carved right up to the edge of the map, or a wall of ground would stand there
+      const known = wb.level !== undefined, rim = known ? 0 : 1, reach = known ? 5.2 : 3.5;
+      const c0 = Math.max(rim, Math.floor((minX - reach - minE) * invSpanE));
+      const c1 = Math.min(cols - 1 - rim, Math.ceil((maxX + reach - minE) * invSpanE));
+      const r0 = Math.max(rim, Math.floor((minY - reach - minN) * invSpanN));
+      const r1 = Math.min(rows - 1 - rim, Math.ceil((maxY + reach - minN) * invSpanN));
+
+      if (!allInsideSafe && !known) {
         // Border-straddling lake (e.g. Columbia Lake): mark shoreline bed color only; surface drapes cleanly.
         for (let r = r0; r <= r1; r++) {
           const north = minN + r * stepN;
@@ -2080,7 +2092,7 @@ export class Terrain {
       if (samples.length === 0) continue;
       samples.sort((a, b) => a - b);
       // 35th percentile sits naturally right inside the LiDAR lake surface (below steep grassy rim).
-      const waterY = samples[Math.floor(samples.length * 0.35)] + 0.06;
+      const waterY = (wb.level ?? samples[Math.floor(samples.length * 0.35)]) + 0.06;
       lakeHeights.set(wb.id, waterY);
 
       for (let r = r0; r <= r1; r++) {
@@ -2104,7 +2116,8 @@ export class Terrain {
             if (bm > bedMask[idx]) bedMask[idx] = bm;
           } else {
             // Gentle shoreline transition collar & sandy bank tint within 3.2 m outside the water edge.
-            const d2 = distSqToRing(east, north, ring);
+            let d2 = distSqToRing(east, north, ring);
+            if (known) for (const h of holes) d2 = Math.min(d2, distSqToRing(east, north, h));
             if (d2 < 3.2 * 3.2) {
               const dist = Math.sqrt(d2);
               const tBank = smoothstep(dist / 3.2);
@@ -2115,6 +2128,9 @@ export class Terrain {
               const bm = (1 - dist / 3.2) * 0.38;
               if (bm > bedMask[idx]) bedMask[idx] = bm;
             }
+            // A flat marsh beside the water lies a little above it, so that the water never stands higher than its bank.
+            // The strip is wider than two cells of the ground, or lower ground behind it would pull the bank down.
+            if (known && d2 < 5 * 5 && !wetElsewhere(east, north)) heights[idx] = Math.max(heights[idx], waterY + 0.18 * (1 - smoothstep((Math.sqrt(d2) - 3.2) / 1.8)));
           }
         }
       }
@@ -3403,7 +3419,7 @@ export class Terrain {
       }
     }
     const step = this.e5Stair?.height(east, north) ?? this.island?.height(east, north) ?? this.seagramStop?.height(east, north) ??
-      this.a05Steps?.height(east, north) ?? this.millar?.height(east, north);
+      this.a05Steps?.height(east, north, from) ?? this.millar?.height(east, north);
     return step === undefined ? y : Math.max(y, step);
   }
 

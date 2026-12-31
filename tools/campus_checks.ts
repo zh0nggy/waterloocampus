@@ -6,11 +6,11 @@ import { DIAMONDS as SEAGRAM_DIAMONDS, SOCCER } from "../client/src/a10Site";
 import { DIAMONDS as PARK_DIAMONDS } from "../client/src/a12Site";
 import { ZEBRAS } from "../client/src/a17Paint";
 import { SOCCER_FIELD } from "../client/src/a17Site";
-import { columbiaFields } from "../client/src/landmarks/columbiaNorth";
+import { a21Fields } from "../client/src/a21Site";
 import { pointInRing } from "../client/src/pavement";
 import type { Terrain } from "../client/src/terrain";
 import { ZONES } from "../client/src/zones";
-import { jointFaults } from "./fit_checks";
+import { crossedFaults, jointFaults } from "./fit_checks";
 
 // Checks of the whole map in one go, for faults that the user asked to look for everywhere (A17, 2026-12-30): joints between
 // pavings, open edges of ramps and landings, crossings that miss their sidewalk, and plants on sports fields. Positions are in plot metres.
@@ -22,9 +22,9 @@ const say = (x: number, z: number) => `${areaOf(x, z)} ${x.toFixed(1)},${z.toFix
 
 /** Joints that turn a corner because the paving does, with the reason. */
 const SQUARE: [string, Vec2[]][] = [
-  ["the square corner of a court, terrace or plaza", [[264.6, -302.4], [230.6, -176.6], [97.8, -48.5], [316.5, 46.4], [107.6, 225], [-55, 291.6], [175.3, -14.2], [-219.3, -278.9], [-257.7, 256.8], [-129, 333.7], [-112.9, 287.2], [-64, 119.3], [282.8, -175.5], [-420.6, -306.4], [-809.3, -325.7], [-55.5, 193.7], [84.5, -15.2], [-48.5, 1.1], [-107.3, 272.2], [352, 222.2], [161.9, -45.2]]],
+  ["the square corner of a court, terrace or plaza", [[192.4, -505.7], [192.4, -494.1], [264.6, -302.4], [230.6, -176.6], [97.8, -48.5], [316.5, 46.4], [107.6, 225], [-55, 291.6], [175.3, -14.2], [-219.3, -278.9], [-257.7, 256.8], [-129, 333.7], [-112.9, 287.2], [-64, 119.3], [282.8, -175.5], [-420.6, -306.4], [-809.3, -325.7], [-55.5, 193.7], [84.5, -15.2], [-48.5, 1.1], [-107.3, 272.2], [352, 222.2], [161.9, -45.2]]],
   ["the walk reaches into the road or lot at a crossing, or ends in the tip between two drives", [[-159.8, 774.7], [1139.5, -334.4], [836.7, 218.8], [219.4, 347.9], [-417, -446.6], [213.2, 1049.9]]],
-  ["the square corner of a lot, drive or lay-by beside a walk", [[605.2, 182.4], [597.7, -558.2], [1022.7, -369], [894.9, -454.8], [603.3, -515.3], [603.3, -507.9], [1019.3, -324.7], [603.6, -489.9], [600.9, -481.3], [1023.5, -258.2], [495.7, -288.5], [607.9, -142.1], [821.3, 37.3], [904, 113.1], [949.7, 166], [901.1, 189.6], [615.1, 74], [615.7, 91.2], [934, 432.1], [836.5, 468.5], [828.3, 470.4], [560.6, 901.8], [439.6, -105.7], [36.9, -440.6], [460.9, 25.8], [601, 115.6], [624.7, 131.2], [649.9, 609], [-225.2, 764.4], [860.1, 164.8], [-290.9, -379.3], [-376.2, 182.9], [-149.3, 74.8], [-203, -27.6], [781.7, -371.4], [-1164.1, 370.7]]],
+  ["the square corner of a lot, drive or lay-by beside a walk", [[605.2, 182.4], [597.7, -558.2], [1022.7, -369], [894.9, -454.8], [603.3, -515.3], [603.3, -507.9], [1019.3, -324.7], [603.6, -489.9], [600.9, -481.3], [1023.5, -258.2], [495.7, -288.5], [607.9, -142.1], [821.3, 37.3], [904, 113.1], [949.7, 166], [901.1, 189.6], [615.1, 74], [615.7, 91.2], [934, 432.1], [836.5, 468.5], [828.3, 470.4], [560.6, 901.8], [439.6, -105.7], [36.9, -440.6], [460.9, 25.8], [601, 115.6], [624.7, 131.2], [649.9, 609], [-225.2, 764.4], [860.1, 164.8], [-290.9, -379.3], [-376.2, 182.9], [-149.3, 74.8], [-203, -27.6], [781.7, -371.4], [-1164.1, 370.7], [-196.7, -856.6]]],
 ];
 /** Crossings that end beside paving on purpose, with the reason. */
 const MISSED: [number, number, string][] = [[-1037.7, 2.7, "A24 is not verified yet, and the lawn beside the road lies between this crossing and its walk"], [-1046.5, -7.7, "the other end of the same crossing in A24"]];
@@ -123,7 +123,7 @@ export function crossingFaults(layers: Layer[], world: WorldData): { faults: str
 
 /** Bushes, tall grass and trees stay off the fields. */
 export function fieldFaults(scene: THREE.Object3D, terrain: Terrain): { faults: string[]; checked: number } {
-  const fields: [string, Vec2[]][] = [["soccer field on V1 Green", SOCCER_FIELD.map(p => site(...p))], ["soccer field by Seagram", SOCCER], ...columbiaFields().map((ring, i): [string, Vec2[]] => [`field ${i} north of Columbia`, ring]), ...PARK_DIAMONDS.map((d, i): [string, Vec2[]] => [`ball field ${i} in the park`, d.grass]), ...SEAGRAM_DIAMONDS.map(({ home, way }, i): [string, Vec2[]] => [`ball field ${i} by Seagram`, [[0, 4], [28, 32], [0, 60], [-28, 32]].map(([a, b]): Vec2 => [home[0] + way[1] * a + way[0] * b, home[1] - way[0] * a + way[1] * b])])];
+  const fields: [string, Vec2[]][] = [["soccer field on V1 Green", SOCCER_FIELD.map(p => site(...p))], ["soccer field by Seagram", SOCCER], ...a21Fields().map((ring, i): [string, Vec2[]] => [`field ${i} north of Columbia`, ring]), ...PARK_DIAMONDS.map((d, i): [string, Vec2[]] => [`ball field ${i} in the park`, d.grass]), ...SEAGRAM_DIAMONDS.map(({ home, way }, i): [string, Vec2[]] => [`ball field ${i} by Seagram`, [[0, 4], [28, 32], [0, 60], [-28, 32]].map(([a, b]): Vec2 => [home[0] + way[1] * a + way[0] * b, home[1] - way[0] * a + way[1] * b])])];
   const count = new Map<string, { n: number; at: Set<string> }>(), v = new THREE.Vector3(), m = new THREE.Matrix4(); let checked = 0;
   const see = (name: string, e: number, y: number, n: number) => { for (const [field, ring] of fields) if (pointInRing(e, n, ring) && y > terrain.heightAt(e, n) + 0.12 && y < terrain.heightAt(e, n) + 2.4) { const key = `${field}: ${name}`, own = count.get(key) ?? { n: 0, at: new Set<string>() }; own.n++; if (own.at.size < 400) own.at.add(toSite(e, n).map(q => Math.round(q)).join()); count.set(key, own); } };
   scene.traverse(o => {
@@ -137,11 +137,34 @@ export function fieldFaults(scene: THREE.Object3D, terrain: Terrain): { faults: 
 /** Squares that hold an edge with a drop, and what could stand on it. */
 export const besideDrops = (rows: Edge[][]) => new Set(rows.flat().filter(r => r.down >= MOST_DROP).flatMap(({ a, b }) => [-0.7, 0, 0.6, 1, 1.9].map(t => square(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t))));
 
+/** Painted lines that face the ground. They are there, but nobody sees them (yield teeth of A23, ovals of A19). */
+export function paintDown(scene: THREE.Object3D): { faults: string[]; checked: number } {
+  const faults = new Set<string>(); let checked = 0;
+  scene.traverse(o => {
+    if (!(o instanceof THREE.Mesh) || !o.name.startsWith("paths-markings")) return; const at = o.geometry.getAttribute("position"), index = o.geometry.index, n = index ? index.count : at.count;
+    for (let i = 0; i < n; i += 3) {
+      const [a, b, c] = [0, 1, 2].map(k => index ? index.getX(i + k) : i + k), area = (at.getZ(b) - at.getZ(a)) * (at.getX(c) - at.getX(a)) - (at.getX(b) - at.getX(a)) * (at.getZ(c) - at.getZ(a)); checked++;
+      // Rounding leaves slivers thinner than a millimetre that nobody can see
+      const longest = Math.max(...[[a, b], [b, c], [c, a]].map(([p, q]) => Math.hypot(at.getX(p) - at.getX(q), at.getZ(p) - at.getZ(q))));
+      if (area < -1e-3 * longest) faults.add(`paint faces down at ${say(...toSite(at.getX(a), -at.getZ(a)))}`);
+    }
+  });
+  return { faults: [...faults], checked };
+}
+
+/** An upright kerb face with a depth bias shows through the paving in front of it as a dark slit when it is seen edge-on. */
+function slitFaults(scene: THREE.Object3D): string[] {
+  const kerbs = scene.getObjectByName("paths-curbs"); if (!(kerbs instanceof THREE.Mesh)) return ["the kerbs are missing"];
+  const normal = kerbs.geometry.getAttribute("normal"), finishes = [kerbs.material].flat() as THREE.Material[], groups = kerbs.geometry.groups.length ? kerbs.geometry.groups : [{ start: 0, count: normal.count, materialIndex: 0 }];
+  let slits = 0; for (const { start, count, materialIndex = 0 } of groups) if (finishes[materialIndex].polygonOffset) for (let i = start; i < start + count; i += 3) if (Math.abs(normal.getY(i)) < 0.5) slits++;
+  return slits ? [`${slits} upright kerb faces are drawn with a depth bias`] : [];
+}
+
 export function checkWholeCampus(scene: THREE.Object3D, world: WorldData, terrain: Terrain): void {
   const layers = (scene.userData.paving ?? []) as Layer[];
   const joints = jointFaults(layers, (x, z) => !SQUARE.some(([, places]) => places.some(([a, b]) => Math.hypot(a - x, b - z) < 1.5)), [SOIL], ROADS).map(([, text]) => { const [x, z] = text.split(" at ")[1].split(",").map(Number); return `${text} (${areaOf(x, z)})`; });
-  const rows = flightEdges(terrain), edges = openEdges(rows, facesNear(scene, besideDrops(rows))), crossings = crossingFaults(layers, world), fields = fieldFaults(scene, terrain), faults = [...joints, ...edges.faults, ...crossings.faults, ...fields.faults];
-  assert(layers.length > 100 && edges.checked > 500 && crossings.checked > 80 && fields.checked > 3, `The campus checks saw too little: ${[layers.length, edges.checked, crossings.checked, fields.checked]}`);
+  const rows = flightEdges(terrain), edges = openEdges(rows, facesNear(scene, besideDrops(rows))), crossings = crossingFaults(layers, world), fields = fieldFaults(scene, terrain), paint = paintDown(scene), faults = [...slitFaults(scene), ...crossedFaults((world.parking ?? []).flatMap(l => [l.footprint, ...(l.holes ?? [])].map((ring, i): [string, Vec2[]] => [i ? `island ${i} in lot ${l.id}` : `lot ${l.id}`, ring]))).map(f => f[1]), ...paint.faults, ...joints, ...edges.faults, ...crossings.faults, ...fields.faults];
+  assert(layers.length > 100 && edges.checked > 500 && crossings.checked > 80 && fields.checked > 3 && paint.checked > 1000, `The campus checks saw too little: ${[layers.length, edges.checked, crossings.checked, fields.checked, paint.checked]}`);
   assert(!faults.length, `${faults.length} faults across the campus:\n  ${faults.join("\n  ")}`);
   console.log(`Campus: straight joints in ${layers.length} pieces of paving, rails at ${edges.checked} edges, ${crossings.checked} ends of crossings, and no plants on sports fields.`);
 }

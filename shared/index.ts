@@ -120,6 +120,8 @@ export interface WaterBody {
   footprint: Vec2[];
   /** Island cutouts, clockwise, first point not repeated. */
   holes?: Vec2[][];
+  /** Level of the ground at the water in the survey, in metres. The surface is flat there, also where the lake runs past the edge of the map. */
+  level?: number;
 }
 
 export type WaterwayKind = "river" | "stream" | "canal";

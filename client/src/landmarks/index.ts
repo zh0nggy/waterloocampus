@@ -4,7 +4,6 @@ import type { PavementIndex } from "../pavement";
 import type { Obstacle } from "../collision";
 import { Terrain } from "../terrain";
 import { buildCollegesLandmarks } from "./colleges";
-import { buildColumbiaNorthLandmarks } from "./columbiaNorth";
 import { buildA04Landmarks } from "./a04Columbia";
 import { buildA07Landmarks } from "./a07Lester";
 import { buildA08Landmarks } from "./a08Batavia";
@@ -17,6 +16,10 @@ import { buildA14Landmarks } from "./a14Core";
 import { buildA15Landmarks } from "./a15Core";
 import { buildA16Landmarks } from "./a16Core";
 import { buildA19Landmarks } from "./a19Core";
+import { buildA22Landmarks } from "./a22Core";
+import { buildA23Landmarks } from "./a23Core";
+import { buildA20Landmarks } from "./a20Core";
+import { buildA21Landmarks } from "./a21Core";
 import { buildA18Landmarks } from "./a18Core";
 import { buildA17Landmarks } from "./a17Core";
 import { buildGuardRails } from "./guardRails";
@@ -106,7 +109,11 @@ function createLandmarkPipeline(
     { weightMs: 340, run: () => merge(buildA13Landmarks(world, unclaimedParking(), pavement, terrain, maxAnisotropy), "southCampus") },
     { weightMs: 340, run: () => merge(buildA15Landmarks(world, unclaimedParking(), pavement, terrain, maxAnisotropy), "studentScience") },
     { weightMs: 340, run: () => merge(buildA16Landmarks(world, unclaimedParking(), pavement, terrain, maxAnisotropy), "northCampus") },
+    { weightMs: 340, run: () => merge(buildA22Landmarks(world, unclaimedParking(), pavement, terrain, maxAnisotropy), "optometry") },
+    { weightMs: 300, run: () => merge(buildA23Landmarks(world, unclaimedParking(), pavement, terrain, maxAnisotropy), "technologyPark") },
     { weightMs: 300, run: () => merge(buildA19Landmarks(world, unclaimedParking(), pavement, terrain, maxAnisotropy), "residencesWest") },
+    { weightMs: 300, run: () => merge(buildA20Landmarks(world, unclaimedParking(), pavement, terrain, maxAnisotropy), "columbiaLake") },
+    { weightMs: 340, run: () => merge(buildA21Landmarks(world, unclaimedParking(), pavement, terrain, maxAnisotropy), "icefield") },
     { weightMs: 340, run: () => merge(buildA18Landmarks(world, unclaimedParking(), pavement, terrain, maxAnisotropy), "village") },
     { weightMs: 380, run: () => merge(buildA17Landmarks(world, unclaimedParking(), pavement, terrain, maxAnisotropy), "universityColleges") },
     { weightMs: 260, run: () => merge(buildEastCampusLandmarks(world, unclaimedParking(), pavement, terrain, maxAnisotropy), "eastCampus") },
@@ -127,7 +134,6 @@ function createLandmarkPipeline(
     },
     { weightMs: 580, run: () => merge(buildWaterlooParkSouthLandmarks(world, unclaimedParking(), pavement, terrain, maxAnisotropy)) },
     { weightMs: 460, run: () => merge(buildWestmountSouthLandmarks(world, unclaimedParking(), pavement, terrain, maxAnisotropy)) },
-    { weightMs: 410, run: () => merge(buildColumbiaNorthLandmarks(world, unclaimedParking(), pavement, terrain, maxAnisotropy)) },
     {
       weightMs: 410,
       run: () => {
@@ -168,6 +174,9 @@ function createLandmarkPipeline(
       ...(obstaclesByKey.southCampus ?? []),
       ...(obstaclesByKey.northCampus ?? []),
       ...(obstaclesByKey.residencesWest ?? []),
+      ...(obstaclesByKey.optometry ?? []),
+      ...(obstaclesByKey.technologyPark ?? []),
+      ...(obstaclesByKey.icefield ?? []),
       ...(obstaclesByKey.eastCampus ?? []),
       ...(obstaclesByKey.universityColleges ?? []),
       ...(obstaclesByKey.colleges ?? []),

@@ -39,6 +39,10 @@ import { A16_LOT_IDS } from "../client/src/a16Site";
 import { A17_LOT_IDS } from "../client/src/a17Site";
 import { A18_LOT_IDS } from "../client/src/a18Site";
 import { A19_LOT_IDS } from "../client/src/a19Site";
+import { A20_LOT_IDS } from "../client/src/a20Site";
+import { A21_LOT_IDS } from "../client/src/a21Site";
+import { A22_LOT_IDS } from "../client/src/a22Site";
+import { A23_LOT_IDS } from "../client/src/a23Site";
 import { A06_SLOPED_LOTS, icon, ICON_FLOOR, society } from "../client/src/a06Site";
 import { A05_BAY_ROWS, A05_MARKED_LOTS } from "../client/src/landmarks/a05Lots";
 import { Shell } from "../client/src/landmarks/a05Shell";
@@ -59,6 +63,10 @@ import { checkScienceQuarter } from "./a15_checks";
 import { checkNorthCampus } from "./a16_checks";
 import { checkVillage } from "./a18_checks";
 import { checkWestResidences } from "./a19_checks";
+import { checkIcefield } from "./a21_checks";
+import { checkOptometry } from "./a22_checks";
+import { checkTechnologyPark } from "./a23_checks";
+import { checkColumbiaLake } from "./a20_checks";
 import { checkUniversityColleges } from "./a17_checks";
 import { checkWholeCampus } from "./campus_checks";
 import { checkWcri } from "./a06_checks";
@@ -937,6 +945,10 @@ async function main() {
   checkNorthCampus(scene, world, terrain, obstacles);
   checkVillage(scene, world, terrain, obstacles);
   checkWestResidences(scene, world, terrain, obstacles);
+  checkIcefield(scene, world, terrain, obstacles);
+  checkOptometry(scene, world, terrain, obstacles);
+  checkTechnologyPark(scene, world, terrain, obstacles);
+  checkColumbiaLake(scene, world, terrain, obstacles);
   checkUniversityColleges(scene, world, terrain, obstacles);
   // Numbers such as 134A may stay. The only words are STOP and the cut letters of the WATERLOO sign.
   const wordy = [...signText].filter(text => text !== "STOP" && /\p{L}{2}/u.test(text));
@@ -994,7 +1006,7 @@ async function main() {
 
     // 2. Car chassis OBB extraction across EVERY car mesh
     if (obj.name.toLowerCase().includes("car") && count > 0) {
-      const cars: { cx: number; cz: number; pts: [number, number][] }[] = [];
+      const cars: { cx: number; cz: number; y: number; pts: [number, number][] }[] = [];
       for (let off = 0; off + 36 <= count; off += 36) {
         const uniq: [number, number][] = [];
         for (let k = 0; k < 36; k++) {
@@ -1010,13 +1022,15 @@ async function main() {
         const cx = uniq.reduce((s, p) => s + p[0], 0) / 4;
         const cz = uniq.reduce((s, p) => s + p[1], 0) / 4;
         uniq.sort((p, q) => Math.atan2(p[1] - cz, p[0] - cx) - Math.atan2(q[1] - cz, q[0] - cx));
-        cars.push({ cx, cz, pts: uniq });
+        cars.push({ cx, cz, y: pos.getY(off), pts: uniq });
         allCarsGlobal.push({ mesh: obj.name, cx, cz, pts: uniq });
       }
       let overlaps = 0;
       for (let i = 0; i < cars.length; i++) {
         for (let j = i + 1; j < cars.length; j++) {
           if (Math.hypot(cars[i].cx - cars[j].cx, cars[i].cz - cars[j].cz) > 6.0) continue;
+          // Cars park below a parking deck and on top of it
+          if (Math.abs(cars[i].y - cars[j].y) > 2) continue;
           if (polyOverlapSAT(cars[i].pts, cars[j].pts)) overlaps++;
         }
       }
@@ -1126,14 +1140,14 @@ async function main() {
     samples.splice(0, samples.length, ...samples.filter(([e, n]) => !onPlazaRamp(e, n) && !(lot.id === "w133945881" && onCourtRamp(e, n))));
     let resid = samples.map((q) => q[2]);
     let where = fp[0];
-    if (A05_SLOPED_LOTS.has(lot.id) || A17_LOT_IDS.has(lot.id) || A18_LOT_IDS.has(lot.id) || A19_LOT_IDS.has(lot.id) || A06_SLOPED_LOTS.has(lot.id) || A04_LOT_IDS.has(lot.id) || A07_LOT_IDS.has(lot.id) || A08_LOT_IDS.has(lot.id) || A09_LOT_IDS.has(lot.id) || A10_LOT_IDS.has(lot.id) || A11_LOT_IDS.has(lot.id) || A12_LOT_IDS.has(lot.id) || A14_LOT_IDS.has(lot.id) || A13_LOT_IDS.has(lot.id) || A15_LOT_IDS.has(lot.id) || A16_LOT_IDS.has(lot.id) || lot.id === A14_YARD || lot.id === "w87329207" || fp.some(([x, y]) => pointInRing(x, y, A01_GUARD))) {
+    if (A21_LOT_IDS.has(lot.id) || A22_LOT_IDS.has(lot.id) || A23_LOT_IDS.has(lot.id) || A05_SLOPED_LOTS.has(lot.id) || A17_LOT_IDS.has(lot.id) || A18_LOT_IDS.has(lot.id) || A19_LOT_IDS.has(lot.id) || A20_LOT_IDS.has(lot.id) || A06_SLOPED_LOTS.has(lot.id) || A04_LOT_IDS.has(lot.id) || A07_LOT_IDS.has(lot.id) || A08_LOT_IDS.has(lot.id) || A09_LOT_IDS.has(lot.id) || A10_LOT_IDS.has(lot.id) || A11_LOT_IDS.has(lot.id) || A12_LOT_IDS.has(lot.id) || A14_LOT_IDS.has(lot.id) || A13_LOT_IDS.has(lot.id) || A15_LOT_IDS.has(lot.id) || A16_LOT_IDS.has(lot.id) || lot.id === A14_YARD || lot.id === "w87329207" || fp.some(([x, y]) => pointInRing(x, y, A01_GUARD))) {
       // A01 lots and the two WCRI drives have their own fitted surface: check they are smooth,
       // i.e. no 4 m step deviates from a straight line by more than 5 mm per metre of local curvature budget.
       let worstBump = 0;
       for (let e = minE + 2; e < maxE - 4; e += 2) for (let n = minN + 2; n < maxN - 4; n += 2) {
         const pts3 = [[e, n], [e + 2, n], [e + 4, n], [e, n + 2], [e, n + 4]] as Vec2[];
-        // Interior only: lot edges may meet a retaining wall or bank (Phillip St lot, 2025-05 Street View).
-        if (!pts3.every(([x, y]) => pointInRing(x, y, fp) && distToRing(x, y, fp) >= 2.0)) continue;
+        // Interior only: lot edges may meet a retaining wall or bank (Phillip St lot, 2025-05 Street View). Nor does a building or a lawn inside the lot count.
+        if (!pts3.every(([x, y]) => pointInRing(x, y, fp) && distToRing(x, y, fp) >= 2.0 && !holes.some(h => pointInRing(x, y, h)))) continue;
         const h = pts3.map(([x, y]) => lotSurface.heightAt(x, y));
         const bump = Math.max(Math.abs(h[0] - 2 * h[1] + h[2]), Math.abs(h[0] - 2 * h[3] + h[4]));
         if (bump > worstBump) { worstBump = bump; where = [e, n]; }

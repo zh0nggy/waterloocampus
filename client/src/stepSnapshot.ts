@@ -146,7 +146,7 @@ export function snapshotSteps(terrain: Terrain): StepSurface[] {
     }
     for (const flight of terrain.a05Steps.flights) {
       for (const step of flight.steps) {
-        out.push({ k: "f", ring: step.ring, y: step.y, box: stepBox(step.ring) });
+        out.push({ k: "f", ring: step.ring, y: step.y, box: stepBox(step.ring), ...(flight.over ? { over: true as const } : {}) });
       }
     }
     out.push({ k: "f", ring: GALLERY_RING, y: CLAYFIELD_DECK, box: stepBox(GALLERY_RING) });

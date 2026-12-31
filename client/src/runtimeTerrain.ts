@@ -332,7 +332,7 @@ export class RuntimeTerrain implements TerrainSurface {
     }
 
     if (tile?.steps) {
-      const step = tile.steps.height(east, north, (e, n) => this.heightAt(e, n));
+      const step = tile.steps.height(east, north, (e, n) => this.heightAt(e, n), from);
       if (step !== undefined && step > y) y = step;
     }
     return y;

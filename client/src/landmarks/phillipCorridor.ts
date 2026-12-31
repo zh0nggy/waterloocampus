@@ -174,8 +174,9 @@ export function buildPhillipCorridorLandmarks(
   obstacles.push(...buildClayfieldShelters(buckets, terrain));
   buildPlaza(districtBuildings, buckets, terrain, pavement);
   // Join the foot of each apartment stair to the nearest walk or drive.
-  for (const { origin: [e, n], dir: [u, v], half, length } of terrain.a05Steps?.flights.slice(5) ?? []) {
-    if (e < 560 && n > 380 && !inA04(e, n) && !inA08(e, n)) entrancePad(pavement, e + length * u, n + length * v, u, v, half);
+  for (const { origin: [e, n], dir: [u, v], half, length, over } of terrain.a05Steps?.flights.slice(5) ?? []) {
+    // A deck that one can walk under has no foot
+    if (!over && e < 560 && n > 380 && !inA04(e, n) && !inA08(e, n)) entrancePad(pavement, e + length * u, n + length * v, u, v, half);
   }
   buildA05Streetscape(buckets, pavement, terrain);
   buildA05Streets(buckets, world, terrain);
