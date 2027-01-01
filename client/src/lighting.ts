@@ -1,6 +1,10 @@
 import * as THREE from "three";
 import type { CampusEnvironmentSnapshot } from "./environmentStore";
 import { BASELINE_DAYLIGHT_LIGHTING } from "./solarLighting";
+import { Clouds, SKY_MAP_GLSL } from "./clouds";
+import { Precipitation } from "./precipitation";
+import { easeLook, settledGround, weatherGround, weatherLook, type GroundCover, type WeatherLook } from "./weatherLook";
+import { surfaceUniforms, WeatherSurfaces } from "./weatherSurfaces";
 
 interface DaylightRig {
   hemi: THREE.HemisphereLight;
@@ -11,6 +15,12 @@ interface DaylightRig {
 export interface SkyRig {
   applyEnvironment(snapshot: CampusEnvironmentSnapshot): void;
   follow(focus: THREE.Vector3): void;
+  /** Move the clouds, the rain and snow and the weather on the ground along. Call it before each frame is drawn. */
+  update(dt: number, camera: THREE.PerspectiveCamera): void;
+  /** Snap sky, sun, moon, fog, exposure, and cloud-tint lighting immediately without redrawing clouds or resetting ground cover. */
+  snapLighting(): void;
+  /** Skip the slow change to new weather and show how it ends up. */
+  settle(): void;
 }
 
 function smoothstep(edge0: number, edge1: number, x: number): number {
@@ -90,9 +100,22 @@ uniform float uMoonAltDeg;
 uniform float uMoonIllum;
 uniform float uCloudAttenuation;
 uniform float uNightFactor;
+uniform highp sampler3D uCloudNoise;
+uniform sampler2D uCloudsOld;
+uniform sampler2D uCloudsNew;
+uniform float uCloudsMix;
+uniform vec3 uCloudLit;
+uniform vec3 uCloudDark;
+uniform vec3 uLightDir;
+uniform vec2 uCloudDrift;
+uniform float uCirrus;
+uniform float uFog;
+uniform float uFlash;
+uniform vec4 uBolt; // where on the horizon lightning strikes, and a number for its shape
+uniform float uTime;
 
 varying vec3 vDir;
-
+${SKY_MAP_GLSL}
 const float SUN_RADIUS = 0.0245;
 const float MOON_RADIUS = 0.026;
 
@@ -157,7 +180,37 @@ vec3 starLayer(vec3 dir, float scale, float threshold, float radius, float brigh
 
   float temp = fract(rnd.x * 17.3 + rnd.y * 29.1);
   vec3 tint = mix(vec3(0.76, 0.86, 1.0), vec3(1.0, 0.92, 0.78), temp);
-  return tint * intensity;
+  // Stars twinkle, and more so near the horizon.
+  float twinkle = sin(uTime * (2.0 + 5.0 * rnd.y) + rnd.x * 60.0);
+  return tint * intensity * (1.0 + twinkle * mix(0.32, 0.1, smoothstep(0.05, 0.6, dir.y)));
+}
+
+/** Thin ice cloud, high up and combed out by the wind. */
+float cirrusAt(vec3 dir) {
+  vec2 p = dir.xz / (dir.y + 0.16) + uCloudDrift * 0.000035;
+  p = vec2(p.x * 0.8 + p.y * 0.6, p.y * 0.8 - p.x * 0.6);
+  float warp = texture(uCloudNoise, vec3(p * 0.09, 0.21)).g;
+  vec2 q = vec2(p.x * 0.13, p.y * 0.26) + warp * 0.6;
+  float bands = texture(uCloudNoise, vec3(q, 0.63)).g;
+  float fibres = texture(uCloudNoise, vec3(q.x * 2.3, q.y * 3.4, 0.12)).g * 0.6 + texture(uCloudNoise, vec3(q.x * 5.1, q.y * 7.7, 0.4)).b * 0.4;
+  return smoothstep(0.45, 0.8, bands) * (0.35 + 0.65 * smoothstep(0.3, 0.8, fibres));
+}
+
+/** A forked line from the base of the cloud to the ground. */
+float boltAt(vec3 dir) {
+  vec2 side = normalize(vec2(-uBolt.z, uBolt.x));
+  float across = dot(dir.xz, side), up = dir.y;
+  if (dot(dir.xz, uBolt.xz) < 0.0 || up > 0.36) return 0.0;
+  float bend = 0.0, size = 0.05;
+  for (float f = 7.0; f < 120.0; f *= 2.3) {
+    float x = up * f + uBolt.w * 31.0, i = floor(x);
+    bend += (mix(hash13(vec3(i, f, uBolt.w)), hash13(vec3(i + 1.0, f, uBolt.w)), fract(x)) - 0.5) * size;
+    size *= 0.5;
+  }
+  float d = abs(across - bend * smoothstep(0.38, 0.2, up));
+  float fork = abs(across - bend * 1.7 - (0.2 - up) * 0.35) + smoothstep(0.17, 0.22, up) + smoothstep(0.1, 0.04, up);
+  float cloudBase = smoothstep(0.36, 0.26, up);
+  return (smoothstep(0.0032, 0.0006, d) + 0.5 * smoothstep(0.002, 0.0004, fork) + 0.16 * exp(-d * 55.0)) * cloudBase;
 }
 
 void main() {
@@ -204,16 +257,16 @@ void main() {
   float sunDist = length(dir - uSunDir);
   float sunElevT = smoothstep(-1.0, 24.0, uSunAltDeg);
   vec3 sunDiscColor = mix(vec3(1.0, 0.80, 0.44), vec3(1.0, 0.98, 0.92), sunElevT);
-  vec3 sunHaloTarget = mix(vec3(0.92, 0.44, 0.11), vec3(0.84, 0.84, 0.80), sunElevT);
+  vec3 sunHaloTarget = mix(vec3(0.92, 0.44, 0.11), vec3(0.96, 0.95, 0.90), sunElevT);
 
   float sunHaloVis = smoothstep(-5.0, 3.0, uSunAltDeg)
                    * mix(0.04, 1.0, skyClear)
                    * uCloudAttenuation
                    * smoothstep(-0.045, 0.035, dir.y);
   if (sunHaloVis > 0.001) {
-    float sunCorona = exp(-sunDist * 19.0) * 0.34;
+    float sunCorona = exp(-sunDist * 19.0) * 0.42 + exp(-sunDist * 6.0) * 0.20;
     float sunMie = safePow(sunForward, 10.0) * 0.14 + safePow(sunForward, 42.0) * 0.18;
-    float haloFactor = clamp((sunCorona + sunMie) * sunHaloVis, 0.0, 0.62);
+    float haloFactor = clamp((sunCorona + sunMie) * sunHaloVis, 0.0, 0.8);
     skyBase = mix(skyBase, max(skyBase, sunHaloTarget), haloFactor)
             + sunHaloTarget * (sunCorona * 0.16 * sunHaloVis);
   }
@@ -277,7 +330,12 @@ void main() {
 
       float mariaNoise = valueNoise3(lunarLocal * 2.7 + vec3(2.1, -1.4, 0.7)) * 0.65
                        + valueNoise3(lunarLocal * 5.8 + vec3(-3.3, 4.2, 1.9)) * 0.35;
-      float mariaTone = mix(0.84, 1.02, smoothstep(0.28, 0.72, mariaNoise));
+      float mariaTone = mix(0.66, 1.04, smoothstep(0.3, 0.66, mariaNoise));
+      // Small bright craters with darker floors
+      vec3 craterCell = floor(lunarLocal * 7.0);
+      vec4 crater = hash43(craterCell + 11.0);
+      float craterDist = length(fract(lunarLocal * 7.0) - 0.3 - 0.4 * crater.xyz);
+      mariaTone += step(0.45, crater.w) * (0.10 * smoothstep(0.30, 0.22, craterDist) - 0.16 * smoothstep(0.21, 0.12, craterDist));
 
       // Shaded by real dot(moonNormal, uSunDir) -> exact astronomical phase and crescent tilt.
       float ndotl = dot(moonNormal, uSunDir);
@@ -315,6 +373,34 @@ void main() {
     color = mix(color, discCol, sunDisc * sunDiscVis);
   }
 
+  // (f) Clouds: thin cirrus first, then the marched layer in front of everything else in the sky.
+  float towardLight = max(dot(dir, uLightDir), 0.0);
+  float cirrusVis = uCirrus * smoothstep(0.02, 0.28, dir.y);
+  if (cirrusVis > 0.004) {
+    float wisps = cirrusAt(dir) * cirrusVis;
+    vec3 ice = uCloudLit * (0.78 + 0.5 * safePow(towardLight, 12.0)) + uCloudDark * 0.35;
+    color = mix(color, max(color, ice), wisps * 0.5);
+  }
+  vec4 cloud = mix(texture2D(uCloudsOld, skyMapUv(dir)), texture2D(uCloudsNew, skyMapUv(dir)), uCloudsMix) * step(0.0, dir.y);
+  if (cloud.a > 0.001) {
+    // Thin edges in front of the sun or moon light up.
+    float glow = 0.9 + 0.32 * safePow(towardLight, 5.0) + (1.5 + 7.0 * uNightFactor * uMoonIllum) * safePow(towardLight, 48.0) * (1.0 - 0.7 * cloud.a);
+    vec3 body = uCloudLit * cloud.r * glow + uCloudDark * cloud.g;
+    if (uFlash > 0.001) {
+      float near = exp(-3.2 * length(dir - normalize(uBolt.xyz + vec3(0.0, 0.3, 0.0))));
+      body += vec3(0.62, 0.68, 0.95) * uFlash * cloud.g * (0.12 + 1.1 * near);
+    }
+    // Far cloud takes on the colour of the air in front of it.
+    body = mix(body, skyBase * cloud.a, clamp(cloud.b / cloud.a, 0.0, 1.0) * 0.85);
+    color = color * (1.0 - cloud.a) + body;
+  }
+  if (uFlash > 0.001) color += vec3(0.86, 0.88, 1.0) * boltAt(dir) * min(1.0, uFlash * 1.6) * smoothstep(-0.02, 0.01, dir.y);
+
+  // (g) Fog hides the sky from the horizon up.
+  color = mix(color, uFogColor, uFog * exp(-up * 0.45) * 0.97);
+
+  // A trace of noise keeps the smooth gradients from showing bands.
+  color += (hash13(vec3(gl_FragCoord.xy, 7.0)) - 0.5) / 255.0;
   gl_FragColor = vec4(clamp(color, 0.0, 1.0), 1.0);
   #include <colorspace_fragment>
 }
@@ -342,6 +428,10 @@ function createDirectionalSun(scene: THREE.Scene): THREE.DirectionalLight {
  */
 export function createSkyRig(scene: THREE.Scene, renderer: THREE.WebGLRenderer): SkyRig {
   const { hemi, fog, background } = ensureDaylightRig(scene);
+  const clouds = new Clouds(renderer);
+  const surfaces = new WeatherSurfaces(renderer, scene, clouds.uniforms);
+  const precipitation = new Precipitation();
+  scene.add(precipitation.group);
 
   const uniforms = {
     uZenithColor: { value: new THREE.Color(BASELINE_DAYLIGHT_LIGHTING.skyZenithColor) },
@@ -355,6 +445,16 @@ export function createSkyRig(scene: THREE.Scene, renderer: THREE.WebGLRenderer):
     uMoonIllum: { value: 0.5 },
     uCloudAttenuation: { value: BASELINE_DAYLIGHT_LIGHTING.cloudAttenuation },
     uNightFactor: { value: 0 },
+    ...clouds.uniforms,
+    uCloudLit: surfaceUniforms.uCloudLit,
+    uCloudDark: surfaceUniforms.uCloudDark,
+    uLightDir: { value: new THREE.Vector3(0, 1, 0) },
+    uCloudDrift: { value: clouds.drift },
+    uCirrus: { value: 0 },
+    uFog: { value: 0 },
+    uFlash: { value: 0 },
+    uBolt: { value: new THREE.Vector4(1, 0, 0, 0) },
+    uTime: { value: 0 },
   };
 
   const dome = new THREE.SphereGeometry(1070, 48, 32);
@@ -374,62 +474,160 @@ export function createSkyRig(scene: THREE.Scene, renderer: THREE.WebGLRenderer):
   scene.add(sky);
 
   const sun = createDirectionalSun(scene);
+  // Shadows fade with the strength of the light. Switching them off would rebuild every material.
+  sun.castShadow = true;
   const currentOffset = new THREE.Vector3(...BASELINE_DAYLIGHT_LIGHTING.sunOffset);
   sun.position.copy(sun.target.position).add(currentOffset);
 
+  // Each value eases from what is on screen to what the latest snapshot asks for.
+  const colours = {
+    zenith: uniforms.uZenithColor.value, horizon: uniforms.uHorizonColor.value, fog: uniforms.uFogColor.value,
+    sun: sun.color, hemiSky: hemi.color, hemiGround: hemi.groundColor,
+    cloudLit: uniforms.uCloudLit.value, cloudDark: uniforms.uCloudDark.value,
+  };
+  const goalColours = Object.fromEntries(Object.keys(colours).map(key => [key, new THREE.Color()])) as typeof colours;
+  const levels = {
+    exponent: 0.65, sunAlt: 45, moonAlt: -45, moonIllum: 0.5, attenuation: 1, night: 0, sunLight: 2.4, hemiLight: 1.45,
+    fogNear: 150, fogFar: 950, exposure: 1, shadow: 1, air: 1,
+  };
+  const goalLevels = { ...levels };
+  const goalSunDir = new THREE.Vector3(), goalMoonDir = new THREE.Vector3(), goalOffset = new THREE.Vector3();
+  let look: WeatherLook | undefined, goalLook: WeatherLook | undefined;
+  let ground: GroundCover = { wet: 0, puddles: 0, snow: 0 };
+  const focus = new THREE.Vector3();
+  const air = { rain: new THREE.Color(), snow: new THREE.Color() };
+  const white = new THREE.Color(1, 1, 1);
+  const cloudGrey = new THREE.Color();
+  const calm = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : undefined;
+  let untilFlash = 3, sinceFlash = Infinity;
+
+  /** Cloud colours from the light on them: the side towards the sun or moon, and the side the sky lights. */
+  function paintClouds(sunAlt: number, storm: number, sheet: number, moonlight: number): void {
+    const { zenith, horizon, sun: sunColour, cloudLit, cloudDark } = goalColours;
+    const day = smoothstep(-7, 12, sunAlt), low = smoothstep(-6, 2, sunAlt) * (1 - smoothstep(6, 24, sunAlt));
+    cloudLit.copy(sunColour).lerp(white, 0.5 * smoothstep(8, 28, sunAlt)).multiplyScalar((0.035 + 0.05 * moonlight + 0.82 * day) * (1 + 0.55 * low));
+    cloudLit.multiplyScalar((1 - 0.45 * storm) * (1 - 0.3 * sheet));
+    cloudDark.copy(zenith).lerp(horizon, 0.62 - 0.25 * low);
+    const grey = cloudDark.r * 0.3 + cloudDark.g * 0.5 + cloudDark.b * 0.2;
+    cloudDark.lerp(cloudGrey.setRGB(grey, grey, grey * 1.06), 0.45).multiplyScalar((0.66 + 0.12 * sheet) * (1 - 0.3 * storm));
+  }
+
   function applyEnvironment(snapshot: CampusEnvironmentSnapshot): void {
     const { lighting, solar, lunar } = snapshot;
+    goalLook = weatherLook(snapshot);
 
-    uniforms.uZenithColor.value.setHex(lighting.skyZenithColor);
-    uniforms.uHorizonColor.value.setHex(lighting.skyHorizonColor);
-    uniforms.uFogColor.value.setHex(lighting.fogColor);
-    uniforms.uSkyExponent.value = lighting.skyExponent;
+    goalColours.zenith.setHex(lighting.skyZenithColor);
+    goalColours.horizon.setHex(lighting.skyHorizonColor);
+    goalColours.fog.setHex(lighting.fogColor);
+    goalColours.sun.setHex(lighting.sunColor);
+    goalColours.hemiSky.setHex(lighting.hemiSkyColor);
+    goalColours.hemiGround.setHex(lighting.hemiGroundColor);
+    paintClouds(solar.altitudeDeg, goalLook.storm, goalLook.sheet, lunar.altitudeDeg > 0 ? lunar.illumination : 0);
 
-    uniforms.uSunDir.value.set(
-      solar.sunDirection[0],
-      solar.sunDirection[1],
-      solar.sunDirection[2],
-    );
-    if (uniforms.uSunDir.value.lengthSq() > 1e-8) uniforms.uSunDir.value.normalize();
-    uniforms.uSunAltDeg.value = solar.altitudeDeg;
-
-    uniforms.uMoonDir.value.set(
-      lunar.moonDirection[0],
-      lunar.moonDirection[1],
-      lunar.moonDirection[2],
-    );
-    if (uniforms.uMoonDir.value.lengthSq() > 1e-8) uniforms.uMoonDir.value.normalize();
-    uniforms.uMoonAltDeg.value = lunar.altitudeDeg;
-    uniforms.uMoonIllum.value = lunar.illumination;
-
-    uniforms.uCloudAttenuation.value = lighting.cloudAttenuation;
-    uniforms.uNightFactor.value = 1 - smoothstep(-11, -2, solar.altitudeDeg);
-
-    sun.color.setHex(lighting.sunColor);
-    sun.intensity = lighting.sunIntensity;
-    sun.castShadow = lighting.sunCastShadow;
-    currentOffset.set(lighting.sunOffset[0], lighting.sunOffset[1], lighting.sunOffset[2]);
-    sun.position.copy(sun.target.position).add(currentOffset);
-
-    hemi.color.setHex(lighting.hemiSkyColor);
-    hemi.groundColor.setHex(lighting.hemiGroundColor);
-    hemi.intensity = lighting.hemiIntensity;
-
-    background.setHex(lighting.fogColor);
-    fog.color.setHex(lighting.fogColor);
-    fog.near = lighting.fogNear;
-    fog.far = lighting.fogFar;
-
-    renderer.toneMappingExposure = lighting.exposure;
+    goalSunDir.set(...solar.sunDirection).normalize();
+    goalMoonDir.set(...lunar.moonDirection).normalize();
+    goalOffset.set(...lighting.sunOffset);
+    Object.assign(goalLevels, {
+      exponent: lighting.skyExponent, sunAlt: solar.altitudeDeg, moonAlt: lunar.altitudeDeg, moonIllum: lunar.illumination,
+      attenuation: lighting.cloudAttenuation, night: 1 - smoothstep(-11, -2, solar.altitudeDeg),
+      sunLight: lighting.sunIntensity, hemiLight: lighting.hemiIntensity, fogNear: lighting.fogNear, fogFar: lighting.fogFar,
+      exposure: lighting.exposure, shadow: smoothstep(0, 0.35, lighting.shadowStrength), air: lighting.ambientFactor,
+    });
+    if (!look) settle();
   }
 
-  function follow(focus: THREE.Vector3): void {
-    sky.position.copy(focus);
-    sun.target.position.set(Math.round(focus.x), Math.round(focus.y), Math.round(focus.z));
+  function snapLighting(): void {
+    if (!look || !goalLook) return;
+    ease(1);
+  }
+
+  function settle(): void {
+    if (!goalLook) return;
+    look = { ...goalLook };
+    ground = settledGround(goalLook);
+    ease(1);
+    clouds.redraw(look, currentOffset, focus);
+  }
+
+  /** Move everything that share of the way to its goal. */
+  function ease(share: number): void {
+    for (const key of Object.keys(colours) as (keyof typeof colours)[]) colours[key].lerp(goalColours[key], share);
+    for (const key of Object.keys(levels) as (keyof typeof levels)[]) levels[key] += (goalLevels[key] - levels[key]) * share;
+    uniforms.uSunDir.value.lerp(goalSunDir, share).normalize();
+    uniforms.uMoonDir.value.lerp(goalMoonDir, share).normalize();
+    currentOffset.lerp(goalOffset, share);
+
+    uniforms.uSkyExponent.value = levels.exponent;
+    uniforms.uSunAltDeg.value = levels.sunAlt;
+    uniforms.uMoonAltDeg.value = levels.moonAlt;
+    uniforms.uMoonIllum.value = levels.moonIllum;
+    uniforms.uCloudAttenuation.value = levels.attenuation;
+    uniforms.uNightFactor.value = levels.night;
+    uniforms.uLightDir.value.copy(currentOffset).normalize();
+    surfaceUniforms.uTowardLight.value.copy(uniforms.uLightDir.value);
+    uniforms.uCirrus.value = look!.cirrus * (1 - 0.85 * look!.sheet);
+    uniforms.uFog.value = look!.fog;
+    sun.position.copy(sun.target.position).add(currentOffset);
+    sun.intensity = levels.sunLight;
+    sun.shadow.intensity = levels.shadow;
+    sun.shadow.autoUpdate = levels.shadow > 0.01;
+    hemi.intensity = levels.hemiLight;
+    background.copy(colours.fog);
+    fog.color.copy(colours.fog);
+    fog.near = levels.fogNear;
+    fog.far = levels.fogFar;
+    renderer.toneMappingExposure = levels.exposure;
+
+    surfaceUniforms.uSkyTop.value.copy(colours.zenith);
+    surfaceUniforms.uSkySide.value.copy(colours.horizon);
+    // Under a closed sheet the light is even, and the sun is already dimmed for it.
+    const broken = smoothstep(0.03, 0.3, look!.coverage) * (1 - smoothstep(0.62, 0.92, look!.coverage));
+    surfaceUniforms.uShadeStrength.value = 0.72 * broken * smoothstep(-2, 6, levels.sunAlt);
+    surfaceUniforms.uShine.value = levels.shadow ** 2;
+    surfaceUniforms.uSparkle.value = 0.9 * levels.shadow ** 4 * smoothstep(0, 10, levels.sunAlt);
+    air.rain.copy(colours.horizon).lerp(white, 0.35 * smoothstep(-8, 10, levels.sunAlt)).addScalar(0.02);
+    air.snow.copy(colours.hemiSky).multiplyScalar(0.35 + 0.75 * levels.air).lerp(white, 0.3 * smoothstep(-6, 12, levels.sunAlt));
+  }
+
+  /** Lightning now and then. It brightens the cloud and the ground for a moment, twice at most. */
+  function thunder(dt: number): void {
+    sinceFlash += dt;
+    if (look!.lightning > 0.5 && (untilFlash -= dt) <= 0) {
+      untilFlash = 6 + Math.random() * 13;
+      sinceFlash = 0;
+      const angle = Math.random() * Math.PI * 2;
+      uniforms.uBolt.value.set(Math.cos(angle), 0, Math.sin(angle), Math.random());
+    }
+    const t = sinceFlash, soft = calm?.matches;
+    const flash = soft ? 0.35 * Math.min(1, t / 0.4) * Math.exp(-t * 1.6)
+      : Math.exp(-t * 9) + (t > 0.34 ? 0.55 * Math.exp(-(t - 0.34) * 6) : 0);
+    uniforms.uFlash.value = flash > 0.004 ? flash : 0;
+    hemi.intensity = levels.hemiLight + uniforms.uFlash.value * (soft ? 0.4 : 1.1);
+  }
+
+  function update(dt: number, camera: THREE.PerspectiveCamera): void {
+    if (!look || !goalLook) return;
+    if (dt > 0) {
+      easeLook(look, goalLook, dt);
+      weatherGround(ground, look, dt);
+      ease(1 - Math.exp(-dt / 2.5));
+      uniforms.uTime.value = (uniforms.uTime.value + dt) % 3600;
+      thunder(dt);
+      clouds.update(dt, look, currentOffset, camera.position);
+    }
+    // Rain leaves no rings on frozen ground.
+    surfaces.update(dt, ground, look.temperatureC > -1 ? look.rain : 0, clouds.uniforms, focus);
+    precipitation.update(dt, look, air, camera, renderer.domElement.height);
+  }
+
+  function follow(at: THREE.Vector3): void {
+    focus.copy(at);
+    sky.position.copy(at);
+    sun.target.position.set(Math.round(at.x), Math.round(at.y), Math.round(at.z));
     sun.position.copy(sun.target.position).add(currentOffset);
   }
 
-  return { applyEnvironment, follow };
+  return { applyEnvironment, follow, update, snapLighting, settle };
 }
 
 /** Sun whose shadow frustum follows the player, so shadows stay sharp near you. */

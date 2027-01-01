@@ -72,6 +72,10 @@ const VALID_CONDITIONS = new Set<WeatherCondition>([
   "unknown",
 ]);
 
+export function isWeatherCondition(value: string): value is WeatherCondition {
+  return VALID_CONDITIONS.has(value as WeatherCondition);
+}
+
 const VALID_STATUSES = new Set<WeatherStatus>([
   "idle",
   "loading",

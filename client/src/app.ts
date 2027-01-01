@@ -11,6 +11,7 @@ import { ExplorerControls } from "./controls";
 import { setupSettings } from "./settings";
 import { destinations } from "./walkways";
 import { WalkTrail } from "./walkTrail";
+import { weatherScenery } from "./weatherSurfaces";
 import { areaName, createZoneBorders, STATUS_COLOR, zoneAt } from "./zones";
 import {
   createCampusEnvironmentStore,
@@ -18,6 +19,7 @@ import {
   type CampusEnvironmentSnapshot,
   type CampusEnvironmentStore,
 } from "./environmentStore";
+import { isWeatherCondition } from "./weatherData";
 import type { LoadingHooks } from "./main";
 
 function bindAreaTitle() {
@@ -126,6 +128,21 @@ function applyEnvironmentUrlOverrides(
     if (parsedMs !== null && Number.isFinite(parsedMs)) {
       environment.setTimeOverride(new Date(parsedMs));
     }
+  }
+
+  const weatherParam = params.get("weather")?.trim().toLowerCase();
+  if (weatherParam && isWeatherCondition(weatherParam)) {
+    const degrees = Number(params.get("temp")?.trim() || NaN), wind = Number(params.get("wind")?.trim() || NaN);
+    environment.setWeatherOverride({
+      condition: weatherParam,
+      cloudCoverPct: null,
+      precipitationMm: null,
+      rainMm: null,
+      snowfallCm: null,
+      ...(Number.isFinite(degrees) ? { temperatureC: degrees } : {}),
+      ...(Number.isFinite(wind) ? { windSpeedKmh: wind } : {}),
+    });
+    return;
   }
 
   const cloudsParam = params.get("clouds")?.trim();
@@ -267,6 +284,8 @@ export async function boot({ revisions, setProgress, finishLoading, showStartPro
   setProgress(82, "Preparing your map…", 180);
   if (!skipOverlay) await yieldFrame();
 
+  // Streamed tiles take care of this as they arrive.
+  if (!stream) weatherScenery(scene);
   const boundaryBarrier = createBoundaryBarrier(bounds, terrain);
   scene.add(boundaryBarrier.group);
   if (showZones) scene.add(createZoneBorders(terrain));
@@ -430,6 +449,8 @@ export async function boot({ revisions, setProgress, finishLoading, showStartPro
     const { mountTestTools } = await import("./testTools");
     testTools = mountTestTools({
       player,
+      environment,
+      skyRig,
       paused,
       onToggleGhost: handleToggleGhost,
       notify,
@@ -493,6 +514,7 @@ export async function boot({ revisions, setProgress, finishLoading, showStartPro
     if ((noticeTime -= dt) <= 0) notice.hidden = true;
     if ((hudTimer -= dt) <= 0) { updateHud(); hudTimer = 0.16; }
     if (updateMap) map.update(east, north, player.yaw);
+    skyRig.update(dt, camera);
     renderer.render(scene, camera);
   }
 
@@ -524,7 +546,7 @@ export async function boot({ revisions, setProgress, finishLoading, showStartPro
     fromNavStartMs: Math.round(performance.now()),
   };
   if (import.meta.env.DEV) Object.assign(window, {
-    __game: { camera, player, scene, map, terrain, bounds, stream, walkTrail, environment, skyRig, loadTimeMs, loadBreakdown },
+    __game: { camera, player, scene, map, terrain, bounds, stream, walkTrail, environment, skyRig, renderer, loadTimeMs, loadBreakdown },
   });
 
   // Camera inspection links need to go straight to their requested view.

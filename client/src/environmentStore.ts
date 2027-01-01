@@ -331,6 +331,8 @@ function toLightingWeatherInput(weather: CampusWeatherInfo): LightingWeatherInpu
 }
 
 export class CampusEnvironmentStore {
+  private static readonly PERSIST_MIN_INTERVAL_MS = 250;
+
   private readonly timeUpdateIntervalMs: number;
   private readonly weatherRefreshIntervalMs: number;
   private readonly weatherTtlMs: number;
@@ -345,6 +347,8 @@ export class CampusEnvironmentStore {
 
   private timeTimer: ReturnType<typeof setInterval> | null = null;
   private weatherTimer: ReturnType<typeof setInterval> | null = null;
+  private persistTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastPersistAtMs = 0;
   private inFlightController: AbortController | null = null;
   private inFlightPromise: Promise<CampusWeatherInfo> | null = null;
 
@@ -500,18 +504,63 @@ export class CampusEnvironmentStore {
       }
       this.timeOverrideMs = ms;
     }
-    return this.recomputeAndEmit();
+    return this.recomputeAndEmit(date === null);
   }
 
   setWeatherOverride(override: Partial<CampusWeatherInfo> | null): CampusEnvironmentSnapshot {
     this.weatherOverride = override ? { ...override } : null;
-    return this.recomputeAndEmit();
+    return this.recomputeAndEmit(override === null);
+  }
+
+  patchWeatherOverride(patch: Partial<CampusWeatherInfo>): CampusEnvironmentSnapshot {
+    const next: Partial<CampusWeatherInfo> = this.weatherOverride
+      ? { ...this.weatherOverride }
+      : {};
+
+    for (const [key, value] of Object.entries(patch) as [
+      keyof CampusWeatherInfo,
+      CampusWeatherInfo[keyof CampusWeatherInfo] | undefined,
+    ][]) {
+      if (value !== undefined) {
+        (next as Record<string, unknown>)[key] = value;
+      }
+    }
+
+    if (patch.condition !== undefined) {
+      if (patch.weatherCode === undefined) {
+        next.weatherCode = null;
+      }
+      if (patch.conditionLabel === undefined) {
+        delete next.conditionLabel;
+      }
+      if (patch.precipitationMm === undefined) {
+        next.precipitationMm = null;
+      }
+      if (patch.rainMm === undefined) {
+        next.rainMm = null;
+      }
+      if (patch.snowfallCm === undefined) {
+        next.snowfallCm = null;
+      }
+    } else if (patch.weatherCode !== undefined && patch.weatherCode !== null) {
+      delete next.condition;
+      if (patch.conditionLabel === undefined) {
+        delete next.conditionLabel;
+      }
+    }
+
+    this.weatherOverride = next;
+    return this.recomputeAndEmit(false);
+  }
+
+  clearWeatherOverride(): CampusEnvironmentSnapshot {
+    return this.setWeatherOverride(null);
   }
 
   resetOverrides(): CampusEnvironmentSnapshot {
     this.timeOverrideMs = null;
     this.weatherOverride = null;
-    return this.recomputeAndEmit();
+    return this.recomputeAndEmit(true);
   }
 
   dispose(): void {
@@ -519,6 +568,12 @@ export class CampusEnvironmentStore {
     this.disposed = true;
     this.started = false;
     this.stopPolling();
+
+    if (this.persistTimer !== null) {
+      clearTimeout(this.persistTimer);
+      this.persistTimer = null;
+      persistEnvironmentSnapshot(this.snapshot);
+    }
 
     this.inFlightController?.abort();
     this.inFlightController = null;
@@ -635,10 +690,43 @@ export class CampusEnvironmentStore {
     };
   }
 
-  private recomputeAndEmit(): CampusEnvironmentSnapshot {
+  private schedulePersist(snapshot: CampusEnvironmentSnapshot, immediate: boolean): void {
+    if (!getSafeStorage()) return;
+
+    const now = Date.now();
+    const elapsed = now - this.lastPersistAtMs;
+    if (immediate || elapsed >= CampusEnvironmentStore.PERSIST_MIN_INTERVAL_MS) {
+      if (this.persistTimer !== null) {
+        clearTimeout(this.persistTimer);
+        this.persistTimer = null;
+      }
+      this.lastPersistAtMs = now;
+      persistEnvironmentSnapshot(snapshot);
+      return;
+    }
+
+    if (this.persistTimer === null) {
+      const delay = CampusEnvironmentStore.PERSIST_MIN_INTERVAL_MS - elapsed;
+      this.persistTimer = setTimeout(() => {
+        this.persistTimer = null;
+        if (this.disposed) return;
+        this.lastPersistAtMs = Date.now();
+        persistEnvironmentSnapshot(this.snapshot);
+      }, delay);
+      if (
+        typeof this.persistTimer === "object" &&
+        this.persistTimer !== null &&
+        "unref" in this.persistTimer
+      ) {
+        (this.persistTimer as { unref?: () => void }).unref?.();
+      }
+    }
+  }
+
+  private recomputeAndEmit(immediatePersist = true): CampusEnvironmentSnapshot {
     const next = this.buildSnapshot();
     this.snapshot = next;
-    persistEnvironmentSnapshot(next);
+    this.schedulePersist(next, immediatePersist);
 
     for (const listener of [...this.listeners]) {
       try {

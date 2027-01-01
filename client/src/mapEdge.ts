@@ -17,26 +17,60 @@ export const sidesOfMap = (b: MapBounds): Side[] => [
   { axis: 0, at: b.minE, out: -1 }, { axis: 0, at: b.maxE, out: 1 }, { axis: 1, at: b.minN, out: -1 }, { axis: 1, at: b.maxN, out: 1 },
 ];
 
-/** Corners of triangles with everything that belongs to them, `width` numbers a corner. The first three are the position. */
+/** What a mesh draws, read in place: the paving alone is 80 million corners, so it is never copied as a whole. */
+class Source {
+  readonly names: string[]; readonly sizes: number[]; readonly width: number; readonly count: number;
+  private readonly index: THREE.BufferAttribute | null; private position: THREE.BufferAttribute | THREE.InterleavedBufferAttribute | undefined;
+  constructor(readonly geometry: THREE.BufferGeometry) {
+    this.names = Object.keys(geometry.attributes).sort((a, b) => Number(b === "position") - Number(a === "position"));
+    this.sizes = this.names.map(n => geometry.getAttribute(n).itemSize); this.width = this.sizes.reduce((a, b) => a + b, 0);
+    this.index = geometry.index; this.position = geometry.getAttribute("position"); this.count = (this.index ?? this.position).count;
+  }
+  private vertex(i: number): number { return this.index ? this.index.getX(i) : i; }
+  past(s: Side, i: number): number { const v = this.vertex(i); return past(s, Math.fround(this.position!.getX(v)), Math.fround(this.position!.getZ(v))); }
+  /** Everything of one corner. */
+  corner(i: number): number[] { const v = this.vertex(i); return this.names.flatMap((n, k) => { const a = this.geometry.getAttribute(n); return Array.from({ length: this.sizes[k] }, (_, c) => Math.fround(a.getComponent(v, c))); }); }
+  /** Lets go of an attribute that has been written. */
+  drop(name: string): void { if (name === "position") this.position = undefined; this.geometry.deleteAttribute(name); }
+  /** Writes one attribute of a run of corners. */
+  copy(name: string, start: number, count: number, to: Float32Array, at: number): void {
+    const a = this.geometry.getAttribute(name), size = a.itemSize;
+    if (!this.index && a instanceof THREE.BufferAttribute && a.array instanceof Float32Array) { to.set(a.array.subarray(start * size, (start + count) * size), at); return; }
+    for (let i = start; i < start + count; i++) { const v = this.vertex(i); for (let c = 0; c < size; c++) to[at++] = a.getComponent(v, c); }
+  }
+}
+
+/** The corners of the cut mesh, in order: runs that stay as they were, and between them the new ones, `width` numbers a corner. */
 class Soup {
-  data: Float32Array;
-  size = 0;
-  constructor(readonly width: number, room = 1 << 14) { this.data = new Float32Array(room); }
-  get count(): number { return this.size / this.width; }
-  private room(more: number): void { if (this.size + more <= this.data.length) return; const wider = new Float32Array(Math.max(this.data.length * 2, this.size + more)); wider.set(this.data.subarray(0, this.size)); this.data = wider; }
-  add(...corners: ArrayLike<number>[]): void { this.room(corners.length * this.width); for (const c of corners) { this.data.set(c, this.size); this.size += this.width; } }
-  copy(from: Float32Array): void { this.room(from.length); this.data.set(from, this.size); this.size += from.length; }
+  private fresh = new Float32Array(1 << 14);
+  private size = 0;
+  private readonly runs: { fresh: boolean; start: number; count: number }[] = [];
+  count = 0;
+  constructor(readonly width: number) {}
+  private run(fresh: boolean, start: number, count: number): void {
+    const last = this.runs[this.runs.length - 1]; this.count += count;
+    if (last && last.fresh === fresh && last.start + last.count === start) last.count += count; else this.runs.push({ fresh, start, count });
+  }
+  get hasNew(): boolean { return this.size > 0; }
+  /** Corners of the source that stay. */
+  keep(start: number, count: number): void { this.run(false, start, count); }
+  add(...corners: ArrayLike<number>[]): void {
+    const more = corners.length * this.width; this.run(true, this.size / this.width, corners.length);
+    if (this.size + more > this.fresh.length) { const wider = new Float32Array(Math.max(this.fresh.length * 2, this.size + more)); wider.set(this.fresh.subarray(0, this.size)); this.fresh = wider; }
+    for (const c of corners) { this.fresh.set(c, this.size); this.size += this.width; }
+  }
+  /** One attribute of every corner. `offset` is its place among the numbers of a new corner. */
+  attribute(source: Source, name: string, size: number, offset: number): Float32Array {
+    const to = new Float32Array(this.count * size); let at = 0;
+    for (const r of this.runs) {
+      if (!r.fresh) { source.copy(name, r.start, r.count, to, at); at += r.count * size; continue; }
+      for (let i = r.start; i < r.start + r.count; i++) for (let c = 0; c < size; c++) to[at++] = this.fresh[i * this.width + offset + c];
+    }
+    return to;
+  }
 }
 /** Metres past the line, in the world. */
 const past = (s: Side, x: number, z: number): number => ((s.axis ? -z : x) - s.at) * s.out;
-
-function readSoup(geometry: THREE.BufferGeometry): { soup: Float32Array; width: number; names: string[]; sizes: number[] } {
-  const names = Object.keys(geometry.attributes).sort((a, b) => Number(b === "position") - Number(a === "position"));
-  const sizes = names.map(n => geometry.getAttribute(n).itemSize), width = sizes.reduce((a, b) => a + b, 0), count = geometry.getAttribute("position").count, soup = new Float32Array(count * width);
-  let offset = 0;
-  names.forEach((name, k) => { const a = geometry.getAttribute(name); for (let i = 0; i < count; i++) for (let c = 0; c < sizes[k]; c++) soup[i * width + offset + c] = a.getComponent(i, c); offset += sizes[k]; });
-  return { soup, width, names, sizes };
-}
 
 /** Cuts one triangle along a side. Returns what stays inside, and the piece of the line where it was cut. */
 function cutTriangle(corners: number[][], s: Side): { keep: number[][]; line: number[][] } {
@@ -93,23 +127,22 @@ function outwards(tris: number[][][], normalAt: number): number[][][] {
 /** Pieces of the roofs of a building along a line, for the wall that closes it. */
 type Ridge = [from: Vec2, to: Vec2];
 
-function cutMesh(mesh: THREE.Mesh, sides: Side[], ridges: Map<Side, Ridge[]>): boolean {
+function cutMesh(mesh: THREE.Mesh, sides: Side[], ridges: Map<Side, Ridge[]>, shared: boolean): boolean {
   const from = mesh.geometry; if (!from.boundingBox) from.computeBoundingBox();
   const box = from.boundingBox!.clone().applyMatrix4(mesh.matrixWorld), near = sides.filter(s => (s.axis ? s.out > 0 ? -box.min.z - s.at : s.at + box.max.z : s.out > 0 ? box.max.x - s.at : s.at - box.min.x) > EPS);
   if (!near.length) return false;
   if (!mesh.matrixWorld.equals(IDENTITY)) { console.warn(`${mesh.name} is moved, so it is not cut at the edge of the map`); return false; }
-  const geometry = from.index ? from.toNonIndexed() : from;
-  const { soup, width, names, sizes } = readSoup(geometry), plant = PLANT.test(mesh.name), groups = geometry.groups.length ? geometry.groups : [{ start: 0, count: soup.length / width, materialIndex: 0 }];
+  const source = new Source(from), { width, names, sizes } = source, plant = PLANT.test(mesh.name), groups = from.groups.length ? from.groups : [{ start: 0, count: source.count, materialIndex: 0 }];
   const [colourAt, normalAt] = ["color", "normal"].map(n => names.indexOf(n) < 0 ? -1 : sizes.slice(0, names.indexOf(n)).reduce((a, b) => a + b, 0));
-  const out = new Soup(width, soup.length), kept: { start: number; count: number; materialIndex?: number }[] = []; let changed = false;
-  const reachOf = (i: number): number => { let most = -Infinity; for (let k = 0; k < 3; k++) for (const s of near) most = Math.max(most, past(s, soup[(i + k) * width], soup[(i + k) * width + 2])); return most; };
-  const read = (i: number): number[][] => [0, 1, 2].map(k => Array.from(soup.subarray((i + k) * width, (i + k + 1) * width)));
+  const out = new Soup(width), kept: { start: number; count: number; materialIndex?: number }[] = []; let changed = false;
+  const reachOf = (i: number): number => { let most = -Infinity; for (let k = 0; k < 3; k++) for (const s of near) most = Math.max(most, source.past(s, i + k)); return most; };
+  const read = (i: number): number[][] => [0, 1, 2].map(k => source.corner(i + k));
   for (const group of groups) {
-    const start = out.count, end = Math.min(group.start + group.count, soup.length / width);
+    const start = out.count, end = Math.min(group.start + group.count, source.count);
     // Plants near the line are cut clump by clump
     const close: number[][][] = [];
     for (let i = group.start; i + 2 < end; i += 3) {
-      const reach = reachOf(i); if (reach <= EPS && !(plant && reach > -TREE_ROOM)) { out.copy(soup.subarray(i * width, (i + 3) * width)); continue; }
+      const reach = reachOf(i); if (reach <= EPS && !(plant && reach > -TREE_ROOM)) { out.keep(i, 3); continue; }
       const t = read(i); if (plant) { close.push(t); continue; }
       changed = true; let left = t;
       for (const s of near) {
@@ -138,16 +171,20 @@ function cutMesh(mesh: THREE.Mesh, sides: Side[], ridges: Map<Side, Ridge[]>): b
     });
     kept.push({ start, count: out.count - start, materialIndex: group.materialIndex });
   }
-  if (changed) write(mesh, out, names, sizes, geometry.groups.length ? kept : []);
+  if (changed) write(mesh, source, out, from.groups.length ? kept : [], shared);
   return changed;
 }
 const IDENTITY = new THREE.Matrix4();
 
-function write(mesh: THREE.Mesh, { data, width, count }: Soup, names: string[], sizes: number[], groups: { start: number; count: number; materialIndex?: number }[]): void {
-  const made = new THREE.BufferGeometry(); let offset = 0;
-  names.forEach((name, k) => { const a = new Float32Array(count * sizes[k]); for (let i = 0; i < count; i++) for (let c = 0; c < sizes[k]; c++) a[i * sizes[k] + c] = data[i * width + offset + c]; made.setAttribute(name, new THREE.BufferAttribute(a, sizes[k])); offset += sizes[k]; });
+/** Gives a mesh its cut geometry. Each old attribute goes as soon as the new one is made, unless another mesh draws it too. */
+function write(mesh: THREE.Mesh, source: Source, soup: Soup, groups: { start: number; count: number; materialIndex?: number }[], shared: boolean): void {
+  const made = new THREE.BufferGeometry(), from = source.geometry; let offset = 0;
+  source.names.forEach((name, k) => {
+    const size = source.sizes[k]; made.setAttribute(name, new THREE.BufferAttribute(soup.attribute(source, name, size, offset), size)); offset += size;
+    if (!shared) source.drop(name);
+  });
   for (const g of groups) made.addGroup(g.start, g.count, g.materialIndex);
-  mesh.geometry.dispose(); mesh.geometry = made;
+  from.dispose(); mesh.geometry = made;
 }
 
 /** The part of an outline that lies on the map. */
@@ -163,8 +200,9 @@ export function roomsOnSide(ring: Vec2[], s: Side): [number, number][] {
 }
 
 /** Closes the cut through each building with a plain wall from the ground up to its roof. It becomes part of the trim of that district. */
-function closeRooms(trim: THREE.Mesh, s: Side, rooms: [number, number][], ridges: Ridge[], terrain: Terrain): void {
-  const { soup, width, names, sizes } = readSoup(trim.geometry.index ? trim.geometry.toNonIndexed() : trim.geometry), add = new Soup(width), corner = cornerOn(s, names, sizes), fill = [FILL.r, FILL.g, FILL.b], ground = (t: number) => { const inside = s.at - s.out * 0.02; return s.axis ? terrain.heightAt(t, inside) : terrain.heightAt(inside, t); };
+function closeRooms(trim: THREE.Mesh, s: Side, rooms: [number, number][], ridges: Ridge[], terrain: Terrain, shared: boolean): void {
+  const source = new Source(trim.geometry), { names, sizes } = source, whole = new Soup(source.width), corner = cornerOn(s, names, sizes), fill = [FILL.r, FILL.g, FILL.b], ground = (t: number) => { const inside = s.at - s.out * 0.02; return s.axis ? terrain.heightAt(t, inside) : terrain.heightAt(inside, t); };
+  whole.keep(0, source.count);
   for (const [from, to] of rooms) {
     const mine = ridges.map(([a, b]): Ridge => a[0] < b[0] ? [a, b] : [b, a]).filter(([a, b]) => b[0] - a[0] > 0.01 && b[0] > from - 0.01 && a[0] < to + 0.01);
     const stops = [from, to, ...mine.flatMap(r => [r[0][0], r[1][0]]), ...Array.from({ length: Math.floor((to - from) / 1.5) }, (_, k) => from + (k + 1) * 1.5)].filter(t => t >= from && t <= to).sort((a, b) => a - b);
@@ -174,25 +212,25 @@ function closeRooms(trim: THREE.Mesh, s: Side, rooms: [number, number][], ridges
       // The highest surface over this piece, which is the roof
       const top = mine.filter(([p, q]) => p[0] <= mid && q[0] >= mid).reduce<Ridge | null>((best, r) => !best || height(r, mid) > height(best, mid) ? r : best, null); if (!top) continue;
       const quad = [corner(a, ground(a) - 0.4, fill), corner(b, ground(b) - 0.4, fill), corner(b, height(top, b), fill), corner(a, height(top, a), fill)]; if (quad[2][1] < quad[1][1] + 0.5) continue;
-      facing(add, s, quad[0], quad[1], quad[2]); facing(add, s, quad[0], quad[2], quad[3]);
+      facing(whole, s, quad[0], quad[1], quad[2]); facing(whole, s, quad[0], quad[2], quad[3]);
     }
   }
-  if (!add.size) return;
-  const whole = new Soup(width); whole.copy(soup); whole.copy(add.data.subarray(0, add.size)); write(trim, whole, names, sizes, []);
+  if (whole.hasNew) write(trim, source, whole, [], shared);
 }
 
 /** Cuts a finished campus off along all four sides of the map. */
 export function cutAtMapEdge(scene: THREE.Object3D, buildings: { footprint: Vec2[] }[], terrain: Terrain): void {
   if (terrain.isFlat) return;
   scene.updateMatrixWorld(true);
-  const sides = sidesOfMap(terrain.meta), districts = new Map<THREE.Object3D, Map<Side, Ridge[]>>();
+  const sides = sidesOfMap(terrain.meta), districts = new Map<THREE.Object3D, Map<Side, Ridge[]>>(), uses = new Map<THREE.BufferGeometry, number>(), shared = (mesh: THREE.Mesh) => (uses.get(mesh.geometry) ?? 0) > 1;
+  scene.traverse(object => { const { geometry } = object as THREE.Mesh; if (geometry) uses.set(geometry, (uses.get(geometry) ?? 0) + 1); });
   scene.traverse(object => {
     const mesh = object as THREE.Mesh; if (!mesh.isMesh || (mesh as THREE.InstancedMesh).isInstancedMesh || KEEP.test(mesh.name)) return;
-    const group = mesh.parent ?? scene, ridges = districts.get(group) ?? new Map<Side, Ridge[]>(); if (cutMesh(mesh, sides, ridges)) districts.set(group, ridges);
+    const group = mesh.parent ?? scene, ridges = districts.get(group) ?? new Map<Side, Ridge[]>(); if (cutMesh(mesh, sides, ridges, shared(mesh))) districts.set(group, ridges);
   });
   for (const [group, ridges] of districts) for (const [s, lines] of ridges) {
     const trim = group.children.find(c => /-trim$/.test(c.name)) as THREE.Mesh | undefined; if (!trim) continue;
     // Only the district whose own walls were cut there closes the building
-    const rooms = buildings.flatMap(b => roomsOnSide(b.footprint, s)).filter(([a, b]) => lines.some(([p, q]) => Math.abs(q[0] - p[0]) > 0.5 && (p[0] + q[0]) / 2 > a && (p[0] + q[0]) / 2 < b)); if (rooms.length) closeRooms(trim, s, rooms, lines, terrain);
+    const rooms = buildings.flatMap(b => roomsOnSide(b.footprint, s)).filter(([a, b]) => lines.some(([p, q]) => Math.abs(q[0] - p[0]) > 0.5 && (p[0] + q[0]) / 2 > a && (p[0] + q[0]) / 2 < b)); if (rooms.length) closeRooms(trim, s, rooms, lines, terrain, shared(trim));
   }
 }

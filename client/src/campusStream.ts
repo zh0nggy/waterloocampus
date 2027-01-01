@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { Building } from "@wc/shared";
+import { weatherScenery } from "./weatherSurfaces";
 import { campusPavingMaterial, CAMPUS_PAVING, type CampusSurface } from "./campusPaving";
 import { ringOnMap } from "./mapEdge";
 import type { FootprintCollider } from "./collision";
@@ -303,6 +304,7 @@ export class CampusStream {
     }
 
     tile.preview = preview;
+    weatherScenery(preview);
     this.group.add(preview);
     return preview;
   }
@@ -400,6 +402,7 @@ export class CampusStream {
     if (this.collider && tile.obstacles && tile.obstacles.length > 0) {
       this.collider.mountTileObstacles(tile.id, tile.obstacles);
     }
+    weatherScenery(detail);
     this.group.add(detail);
     tile.detail = detail;
     if (tile.preview) tile.preview.visible = false;

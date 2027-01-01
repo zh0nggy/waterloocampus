@@ -72,6 +72,15 @@ and tap the arrow to jump. Tap again while the arrow is gold for a front flip.
 
 See [character movement](docs/character-motion.md) for animation details, controls, tests and motion credits.
 
+## Sky and weather
+
+The sky, rain, snow and wet ground follow the live time and weather in Waterloo. To see other weather, add
+`weather` to the address, with `temp` (°C), `wind` (km/h) and `time` if you like:
+[snow at dusk](http://localhost:5173/?weather=snow&temp=-6&time=16:40),
+[a thunderstorm](http://localhost:5173/?weather=thunderstorm&temp=21&wind=35&time=15:00) or
+[broken cloud](http://localhost:5173/?weather=partly-cloudy&time=13:00). `weather` takes `clear`, `partly-cloudy`,
+`overcast`, `fog`, `drizzle`, `rain`, `freezing-rain`, `snow` and `thunderstorm`.
+
 ## Ring Road details
 
 The [model library](docs/ring-road/) includes ten GLB files, a GeoJSON layer of placed sites,

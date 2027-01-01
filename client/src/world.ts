@@ -367,8 +367,8 @@ class MeshAccumulator {
   private ensure(extraVerts: number): void {
     const needed = this.count + this.upright + extraVerts;
     if (needed <= this.cap) return;
-    let nextCap = this.cap;
-    while (nextCap < needed) nextCap *= 2;
+    // Doubling a buffer of gigabytes would mostly make empty room.
+    const nextCap = Math.max(needed, Math.ceil(this.cap * (this.cap < 16_000_000 ? 2 : 1.2)));
     const grow = (src: Float32Array, stride: number) => {
       const dst = new Float32Array(nextCap * stride);
       dst.set(src.subarray(0, this.count * stride));
@@ -551,10 +551,11 @@ class MeshAccumulator {
     );
   }
 
-  /** Roads use vertex colors only. Transfer the actual buffers without copying them. */
+  /** Roads use vertex colors only. Hands over the actual buffers without copying them, and lets go of them. */
   pathBuffers() {
-    const end = this.count * 3;
-    return { position: this.pos.subarray(0, end), normal: this.norm.subarray(0, end), color: this.col.subarray(0, end) };
+    const end = this.count * 3, buffers = { position: this.pos.subarray(0, end), normal: this.norm.subarray(0, end), color: this.col.subarray(0, end) };
+    this.pos = this.norm = this.col = new Float32Array(0); this.cap = this.count = 0;
+    return buffers;
   }
 
   toGeometry(): THREE.BufferGeometry | null {
@@ -1568,9 +1569,9 @@ const JOINT_COLOR = 0xbdb9b0;
 export function beginPaths(paths: Path[], parking: ParkingLot[], pavement: PavementIndex, ground: Terrain) {
   const district = new DistrictPaving(parking, ground.railways);
   const concrete = PATH_STYLE.footway.color;
-  // Size for the full campus to avoid copying gigabytes of buffers as the mesh grows.
-  const surfaceAcc = new MeshAccumulator(ground.isFlat ? 65536 : 34_000_000, false);
-  const curbAcc = new MeshAccumulator(ground.isFlat ? 65536 : 24_000_000, false, true);
+  // Size for the full campus to avoid copying gigabytes of buffers as the mesh grows (A23: 79 and 48 million corners).
+  const surfaceAcc = new MeshAccumulator(ground.isFlat ? 65536 : 84_000_000, false);
+  const curbAcc = new MeshAccumulator(ground.isFlat ? 65536 : 52_000_000, false, true);
   const markingAcc = new MeshAccumulator(ground.isFlat ? 32768 : 2_500_000, false);
 
   const curbCol = new THREE.Color(0xcbc7be);
@@ -2624,7 +2625,12 @@ function bindPaving(pavement: PavementIndex, data: PavingData): void {
 function buildPaths(paths: Path[], parking: ParkingLot[], pavement: PavementIndex, ground: Terrain,
   capture?: (paving: PavingData) => void) {
   const roads = beginPaths(paths, parking, pavement, ground);
-  const data = roads.finish(roads.plan());
+  return drawPaths(roads, roads.plan(), capture);
+}
+
+/** A function of its own, so that nothing but the meshes holds the paths once they are built. They are gigabytes. */
+function drawPaths(roads: ReturnType<typeof beginPaths>, plan: PavingPlan, capture?: (paving: PavingData) => void) {
+  const data = roads.finish(plan);
   capture?.({ footprint: data.footprint, turf: data.turf });
   return pathGroup(data);
 }
@@ -2687,9 +2693,7 @@ export function buildScene(
   const plan = cachedPlan ?? roads.plan();
   scene.userData.paving = plan.layers; // Read by the checks of each area
   if (!cachedPlan) hooks.onPavingComputed?.(padsJson, plan);
-  const pathData = roads.finish(plan);
-  hooks.capture?.({ footprint: pathData.footprint, turf: pathData.turf });
-  scene.add(pathGroup(pathData));
+  scene.add(drawPaths(roads, plan, hooks.capture));
   scene.add(buildRailways(terrain.railways, pavement, terrain, maxAnisotropy));
   if (parking.length) {
     const parkingMesh = buildParkingLots(parking, terrain, landmarks.handledParkingIds);
@@ -2712,7 +2716,7 @@ function startRoadWorker(createWorker: () => Worker) {
   let worker: Worker | undefined;
   let padCount = -1;
   let fail: (reason: unknown) => void;
-  const geometry = new Promise<PathGeometry>((resolve, reject) => {
+  let geometry: Promise<PathGeometry | undefined> | undefined = new Promise<PathGeometry>((resolve, reject) => {
     fail = reject;
     worker = createWorker();
     worker.onerror = event => reject(new Error(event.message));
@@ -2743,6 +2747,9 @@ function startRoadWorker(createWorker: () => Worker) {
       const timeout = setTimeout(() => fail(new Error("Road worker timed out")), 90_000);
       const data = await geometry;
       clearTimeout(timeout);
+      // The paths are gigabytes, so only their meshes may hold them from here on, and the worker is done.
+      geometry = undefined;
+      worker?.terminate();
       if (!data) return;
       bindPaving(pavement, data);
       return pathGroup(data);
