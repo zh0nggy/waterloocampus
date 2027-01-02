@@ -11,7 +11,7 @@ import { ExplorerControls } from "./controls";
 import { setupSettings } from "./settings";
 import { destinations } from "./walkways";
 import { WalkTrail } from "./walkTrail";
-import { weatherScenery } from "./weatherSurfaces";
+import { weatherScenery } from "./weatherScenery";
 import { areaName, createZoneBorders, STATUS_COLOR, zoneAt } from "./zones";
 import {
   createCampusEnvironmentStore,
@@ -50,6 +50,44 @@ function bindAreaTitle() {
     ], 4000);
   }
   return { update, dismiss: () => fade?.cancel() };
+}
+
+function bindRidePrompt(player: Player, camera: THREE.PerspectiveCamera) {
+  const prompt = document.getElementById("bike-prompt")!;
+  const label = document.getElementById("mount-label")!;
+  const point = new THREE.Vector3();
+  const head = new THREE.Vector3();
+
+  return () => {
+    if (!player.bikeNearby) {
+      if (!prompt.hidden) prompt.hidden = true;
+      return;
+    }
+    const { vehicle, scooter, root } = player.character;
+    const action = scooter.visible ? "Mount scooter" : "Mount bike";
+    if (label.textContent !== action) label.textContent = action;
+
+    // Both models share a point just above the grips. Use the rendered slope and snow lift.
+    point.set(0, 1.26, -0.32).applyMatrix4(vehicle.matrixWorld).project(camera);
+    const x = Math.round((1 + point.x) * innerWidth / 2);
+    let y = (1 - point.y) * innerHeight / 2 - 14;
+
+    // Lift the key clear of the explorer when the camera lines up with the handlebars.
+    if (root.visible) {
+      head.set(0, 1.85, 0).applyMatrix4(root.matrixWorld).project(camera);
+      const gap = Math.abs(x - innerWidth / 2);
+      const headY = (1 - head.y) * innerHeight / 2;
+      y = THREE.MathUtils.lerp(Math.min(y, headY), y, THREE.MathUtils.smoothstep(gap, 36, 72));
+    }
+    y = Math.round(y);
+
+    // If the bars are outside the view, keep the key in the bottom HUD without a pointer.
+    const anchored = Math.abs(point.z) < 1 && x >= 26 && x <= innerWidth - 26 &&
+      y >= 72 && y <= innerHeight - 14;
+    prompt.classList.toggle("anchored", anchored);
+    prompt.style.transform = anchored ? `translate3d(${x}px, ${y}px, 0)` : "";
+    if (prompt.hidden) prompt.hidden = false;
+  };
 }
 
 function bindLocation(collider: FootprintCollider) {
@@ -302,14 +340,16 @@ export async function boot({ revisions, setProgress, finishLoading, showStartPro
   stream?.attachCollider(collider);
   if (!skipOverlay) await yieldFrame();
   const player = new Player(camera, collider, terrain, scene, bounds);
+  player.snow = skyRig.snow;
   if (!skipOverlay) await yieldFrame();
 
   bindCampusInfo(environment);
   const areaTitle = bindAreaTitle();
   const updateLocation = bindLocation(collider);
+  const scooterSpeed = document.getElementById("scooter-speed")!;
+  const speedValue = scooterSpeed.querySelector("span")!;
   const notice = document.getElementById("notice")!;
-  const bikePrompt = document.getElementById("bike-prompt")!;
-  const mountLabel = document.getElementById("mount-label")!;
+  const updateRidePrompt = bindRidePrompt(player, camera);
   let noticeTime = 0;
   function notify(text: string): void {
     notice.textContent = text;
@@ -461,6 +501,11 @@ export async function boot({ revisions, setProgress, finishLoading, showStartPro
     const zone = zoneAt(e, n);
     const area = zone && areaName(zone, e, n);
     updateLocation(area, e, n);
+    scooterSpeed.hidden = !player.riding || player.switchingBike || !player.character.scooter.visible;
+    if (!scooterSpeed.hidden) {
+      const kmh = String(Math.round(player.speed * 3.6));
+      if (speedValue.textContent !== kmh) speedValue.textContent = kmh;
+    }
     if (!paused()) areaTitle.update(zone, area);
     zoneEl.hidden = !showZones || !zone;
     if (showZones && zone) {
@@ -479,9 +524,6 @@ export async function boot({ revisions, setProgress, finishLoading, showStartPro
         (terrain.isFlat ? "" : `, ${terrain.elevationASL(e, n).toFixed(0)} m ASL`);
     }
     jump.disabled = player.riding || player.switchingBike || (import.meta.env.MODE === "test" && player.ghost);
-    bikePrompt.hidden = !player.bikeNearby;
-    const prompt = player.character.scooter.visible ? "Mount scooter" : "Mount bike";
-    if (mountLabel.textContent !== prompt) mountLabel.textContent = prompt;
   }
 
   let boundaryHintTimer = 0, hudTimer = 0;
@@ -514,8 +556,10 @@ export async function boot({ revisions, setProgress, finishLoading, showStartPro
     if ((noticeTime -= dt) <= 0) notice.hidden = true;
     if ((hudTimer -= dt) <= 0) { updateHud(); hudTimer = 0.16; }
     if (updateMap) map.update(east, north, player.yaw);
+    if (dt > 0) skyRig.snow.follow(player);
     skyRig.update(dt, camera);
     renderer.render(scene, camera);
+    updateRidePrompt();
   }
 
   // Position camera & sun, then compile shaders asynchronously on GPU threads (KHR_parallel_shader_compile)

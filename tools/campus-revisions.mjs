@@ -9,7 +9,8 @@ export const RUNTIME_ONLY = new Set([
   "skins.ts", "settings.ts", "poseContinuity.ts", "scooter.ts", "testTools.ts",
   "zones.ts", "zoneStatus.ts", "paths.worker.ts",
   "solarLighting.ts", "weatherData.ts", "environmentStore.ts",
-  "weatherLook.ts", "clouds.ts", "weatherSurfaces.ts", "precipitation.ts",
+  "weatherLook.ts", "clouds.ts", "weatherSurfaces.ts", "precipitation.ts", "skyPalette.ts",
+  "weatherScenery.ts", "deepSnow.ts", "snowTracks.ts",
 ]);
 
 /** Non-landmark files in client/src that do not affect terrain heightfield grading. */

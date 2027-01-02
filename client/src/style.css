@@ -54,13 +54,29 @@ body.loading #hud { visibility: hidden; }
   content: ""; position: absolute; z-index: -1; inset: -4em -6em -4.6em -60%;
   background: radial-gradient(ellipse closest-side at 46% 55%, #15121fc9, #15121f59 60%, transparent);
 }
+#scooter-speed {
+  position: absolute; right: var(--hud-right); bottom: max(var(--hud-gap), 26px, env(safe-area-inset-bottom));
+  color: #fffaf1; font: 600 clamp(13px, 1.24vw, 17px)/1 "Source Sans 3", sans-serif;
+  text-shadow: 0 1px 3px #181222ce, 0 1px 8px #18122299; white-space: nowrap; isolation: isolate;
+}
+#scooter-speed::before {
+  content: ""; position: absolute; z-index: -1; inset: -3em -4em;
+  background: radial-gradient(ellipse closest-side, #15121fb3, transparent);
+}
+#scooter-speed span {
+  font: 700 2em/1 "Campus Fraunces", Georgia, serif; font-variant-numeric: tabular-nums;
+}
 .location-area { color: #fff5dd; font: italic 550 1.33em/1.15 Lora, Georgia, serif; letter-spacing: -.012em; }
 .location-building:empty { display: none; }
 @media (max-width: 900px) {
   #campus-location { max-width: min(32em, 86vw); }
 }
 @media (max-width: 900px) and (pointer: fine) {
-  #campus-location:has(+ .bottom > :not([hidden])) { bottom: 126px; }
+  #scooter-speed:not([hidden]) + #campus-location { max-width: calc(100vw - var(--hud-left) - var(--hud-right) - 110px); }
+  #campus-location:has(+ .bottom > :not([hidden], .anchored)) { bottom: 126px; }
+}
+@media (max-width: 480px) and (pointer: fine) {
+  #scooter-speed:not([hidden]) ~ .bottom { bottom: max(72px, calc(env(safe-area-inset-bottom) + 46px)); }
 }
 @media (pointer: coarse) {
   #campus-location { bottom: calc(max(28px, env(safe-area-inset-bottom)) + 122px); }
@@ -305,11 +321,30 @@ kbd {
   position: absolute; display: flex; align-items: center; flex-direction: column; gap: 10px;
   bottom: max(28px, env(safe-area-inset-bottom)); width: 100%;
 }
-#bike-prompt kbd { background: var(--gold); color: var(--ink); }
-#notice, #bike-prompt {
+#notice {
   padding: 8px 15px; border-radius: 30px; font-size: 13px; font-weight: 550;
   display: flex; align-items: center; justify-content: center; gap: 10px; max-width: 94vw;
 }
+#bike-prompt {
+  display: grid; justify-items: center; color: #fff5dd;
+  filter: drop-shadow(0 2px 4px #211327aa);
+}
+#bike-prompt kbd {
+  width: 43px; height: 43px; padding: 0; border-radius: 50%; border: 2px solid currentColor;
+  background: #251d30; box-shadow: inset 0 0 0 3px #251d30, inset 0 0 0 4px #fff5dd47;
+  font: 650 22px/1 "Campus Fraunces", Georgia, serif;
+}
+#bike-prompt.anchored {
+  position: fixed; top: 0; left: 0; translate: -50% -100%;
+}
+#bike-prompt.anchored::before {
+  content: ""; grid-row: 2; width: 2px; height: 24px; background: currentColor;
+}
+#bike-prompt.anchored::after {
+  content: ""; position: absolute; bottom: -3px; left: 50%; translate: -50% 0;
+  width: 8px; height: 8px; border-radius: 50%; background: var(--gold); border: 1.5px solid #251d30;
+}
+#mount-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 #stick, #jump { display: none; }
 #attribution {
   position: fixed; right: 8px; bottom: 5px; color: white; font-size: 10px; text-shadow: 0 1px 3px #000;

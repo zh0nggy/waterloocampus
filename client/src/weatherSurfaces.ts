@@ -12,7 +12,7 @@ export const ROOF_LAYER = 1;
 
 const SHELTER_SIZE = 1024;
 /** Metres across the depth map. */
-const SHELTER_SPAN = 200;
+export const SHELTER_SPAN = 200;
 const SHELTER_RANGE = 260;
 
 /** Height of the highest roof over a place, from the depth map. */
@@ -219,6 +219,9 @@ function patch(shader: THREE.WebGLProgramParametersWithUniforms, defines: string
     .replace("#include <opaque_fragment>", FINISH + "\n#include <opaque_fragment>");
 }
 
+/** Cloud shadows and nothing else, for a material that looks after its own weather. */
+export const shadeByClouds = (shader: THREE.WebGLProgramParametersWithUniforms): void => patch(shader, "");
+
 const treated = new WeakSet<THREE.Material>();
 
 /** Let rain and snow settle on a material. Call it before the material is first drawn. */
@@ -239,22 +242,9 @@ export function weatherMaterial(material: THREE.Material, surface: Surface = "gr
   material.customProgramCacheKey = () => `${key}|weather-${surface}`;
 }
 
-const KEEPS_NOTHING_OFF = /foliage|grass|glow|water|wire|paint|marking/;
-
-/** Set up everything in a finished piece of the campus. */
-export function weatherScenery(root: THREE.Object3D): void {
-  root.traverse(object => {
-    const mesh = object as THREE.Mesh;
-    if (!mesh.isMesh) return;
-    for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
-      weatherMaterial(material, mesh.name === "water-surface" ? "water" : mesh.name.endsWith("foliage") ? "foliage" : "ground");
-    }
-    if (!KEEPS_NOTHING_OFF.test(mesh.name)) mesh.layers.enable(ROOF_LAYER);
-  });
-  shelterStale = true;
-}
-
 let shelterStale = true;
+/** Look from above again, because the scenery changed. */
+export function shelterChanged(): void { shelterStale = true; }
 /** The ripples of lakes and creeks, which drift slowly. */
 const ripples = new Set<THREE.Texture>();
 let installed = false;
@@ -264,7 +254,7 @@ function shadeEverything(): void {
   if (installed) return;
   installed = true;
   for (const type of [THREE.MeshStandardMaterial, THREE.MeshLambertMaterial]) {
-    type.prototype.onBeforeCompile = shader => patch(shader, "");
+    type.prototype.onBeforeCompile = shadeByClouds;
     type.prototype.customProgramCacheKey = () => "weather-shade";
   }
 }
@@ -308,6 +298,8 @@ export class WeatherSurfaces {
   });
   private depthOnly = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, colorWrite: false });
   private wait = 0;
+  /** How many times the map of roofs has been drawn. */
+  looks = 0;
 
   constructor(private renderer: THREE.WebGLRenderer, private scene: THREE.Scene, clouds: CloudUniforms) {
     shadeEverything();
@@ -316,7 +308,6 @@ export class WeatherSurfaces {
     uniforms.uCloudShade.value = clouds.uCloudShade.value;
     uniforms.uCloudShadeShift.value = clouds.uCloudShadeShift.value;
     this.camera.up.set(0, 0, -1);
-    this.camera.layers.set(ROOF_LAYER);
   }
 
   update(dt: number, ground: GroundCover, rain: number, clouds: CloudUniforms, focus: THREE.Vector3): void {
@@ -331,27 +322,36 @@ export class WeatherSurfaces {
     if (needed && this.wait <= 0 && (moved || shelterStale || !uniforms.uShelterReady.value)) this.lookDown(focus);
   }
 
-  private lookDown(focus: THREE.Vector3): void {
+  /** Draw the meshes on a layer from above, over the same ground as the map of roofs. */
+  drawFromAbove(target: THREE.WebGLRenderTarget, layer: number, material: THREE.Material = this.depthOnly, clear = true): void {
     const { renderer, scene, camera } = this;
+    const before = { target: renderer.getRenderTarget(), shadows: renderer.shadowMap.autoUpdate, clear: renderer.autoClear, material: scene.overrideMaterial, background: scene.background };
+    renderer.shadowMap.autoUpdate = renderer.autoClear = false;
+    scene.overrideMaterial = material;
+    scene.background = null;
+    camera.layers.set(layer);
+    renderer.setRenderTarget(target);
+    if (clear) renderer.clear();
+    renderer.render(scene, camera);
+    renderer.setRenderTarget(before.target);
+    renderer.shadowMap.autoUpdate = before.shadows;
+    renderer.autoClear = before.clear;
+    scene.overrideMaterial = before.material;
+    scene.background = before.background;
+  }
+
+  private lookDown(focus: THREE.Vector3): void {
+    const { camera } = this;
     // Whole texels, so the edges of the shelter stay where they are as the map moves
     const texel = SHELTER_SPAN / SHELTER_SIZE, x = Math.round(focus.x / texel) * texel, z = Math.round(focus.z / texel) * texel;
     const top = Math.round(focus.y) + 140;
     camera.position.set(x, top, z);
     camera.lookAt(x, top - 1, z);
-    const before = { target: renderer.getRenderTarget(), shadows: renderer.shadowMap.autoUpdate, material: scene.overrideMaterial, background: scene.background };
-    renderer.shadowMap.autoUpdate = false;
-    scene.overrideMaterial = this.depthOnly;
-    scene.background = null;
-    renderer.setRenderTarget(this.target);
-    renderer.clear();
-    renderer.render(scene, camera);
-    renderer.setRenderTarget(before.target);
-    renderer.shadowMap.autoUpdate = before.shadows;
-    scene.overrideMaterial = before.material;
-    scene.background = before.background;
+    this.drawFromAbove(this.target, ROOF_LAYER);
     uniforms.uShelterAt.value.set(x, z, top);
     uniforms.uShelterReady.value = 1;
     shelterStale = false;
+    this.looks++;
     this.wait = 0.5;
   }
 }

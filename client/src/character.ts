@@ -262,6 +262,14 @@ export class Character {
   private previousSpeed = 0;
   private drive = 0;
 
+  private steps: { foot: number; x: number; z: number }[] = [];
+  /** Where feet have come down since the last call, for tracks in the snow. */
+  takeSteps(): { foot: number; x: number; z: number }[] {
+    const taken = this.steps;
+    if (taken.length) this.steps = [];
+    return taken;
+  }
+
   resetMotion(): void {
     this.previousSpeed = this.amount = this.runAmount = this.drive = 0;
     this.jumpTime = this.jumpWeight = this.transition = 0;
@@ -516,7 +524,10 @@ export class Character {
         .add(shin.position).applyQuaternion(thigh.quaternion).add(thigh.position)
         .applyQuaternion(this.hipSpace).add(this.correction.copy(hips.position)
           .applyQuaternion(this.root.quaternion)).add(this.root.position);
-      if (!support.active) support.point.copy(ankle);
+      if (!support.active) {
+        support.point.copy(ankle);
+        if (this.steps.length < 4) this.steps.push({ foot: i, x: ankle.x, z: ankle.z });
+      }
       support.active = true;
       support.point.y = this.root.position.y + SOLE_OFFSET;
       const delta = this.correction.subVectors(support.point, ankle);

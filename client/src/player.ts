@@ -55,6 +55,11 @@ export class Player {
   speed = 0;
   speedMultiplier = 1;
   ghost = false;
+  /** Snow on the ground. It carries whoever is on it, while every position stays that of the ground below. */
+  snow?: { readonly depth: number; liftAt(x: number, z: number, ground: number): number | undefined };
+  /** Raised to the top of the snow: the explorer, and the bike and scooter. */
+  private onSnow = { explorer: new THREE.Group(), vehicle: new THREE.Group() };
+  private arrived = true;
   zoom = 3.8;
   private vy = 0;
   private airJumpReady = false;
@@ -77,7 +82,9 @@ export class Player {
     private bounds?: MapBounds,
   ) {
     this.character = new Character();
-    scene.add(this.character.root, this.character.bike, this.character.scooter);
+    this.onSnow.explorer.add(this.character.root);
+    this.onSnow.vehicle.add(this.character.bike, this.character.scooter);
+    scene.add(this.onSnow.explorer, this.onSnow.vehicle);
   }
 
   get ready(): Promise<void> {
@@ -109,6 +116,30 @@ export class Player {
     return Math.atan2(rise, 2 * base);
   }
 
+  /** The same with the snow on top, which slopes up from a path to a lawn. */
+  private snowSlope(point: THREE.Vector3, yaw: number, slope: number, scooter = this.character.scooter.visible): number {
+    const base = scooter ? SCOOTER_HALF_BASE : HALF_WHEELBASE;
+    const lift = (way: number) => {
+      const x = point.x + Math.sin(yaw) * base * way, z = point.z + Math.cos(yaw) * base * way;
+      return this.snow?.liftAt(x, z, this.terrain.surfaceHeightAt(x, -z, point.y)) ?? 0;
+    };
+    return clamp(Math.atan(Math.tan(slope) + (lift(-1) - lift(1)) / (2 * base)), -0.37, 0.37);
+  }
+
+  /** Stand on top of the snow rather than on the ground below it. */
+  private standOnSnow(dt: number): void {
+    if (!this.snow) return;
+    const { explorer, vehicle } = this.onSnow, p = this.position, bike = this.character.vehicle.position;
+    const ease = (from: number, to: number) => this.arrived ? to : damp(from, to, 18, dt);
+    // A lift that isn't known yet stays as it is.
+    vehicle.position.y = ease(vehicle.position.y, this.snow.liftAt(bike.x, bike.z, bike.y) ?? vehicle.position.y);
+    const lift = this.ghost ? 0 : this.riding || this.transfer ? vehicle.position.y
+      : this.snow.liftAt(p.x, p.z, this.terrain.surfaceHeightAt(p.x, -p.z, p.y));
+    if (lift === undefined) return;
+    explorer.position.y = this.riding && !this.transfer ? lift : ease(explorer.position.y, lift);
+    this.arrived = false;
+  }
+
   spawnBike(): boolean { return this.spawnVehicle(false); }
   spawnScooter(): boolean { return this.spawnVehicle(true); }
 
@@ -125,7 +156,7 @@ export class Player {
       const slope = this.bikeSlope(spot, this.yaw, scooter);
       if (Math.abs(slope) > 0.32 || !this.standingPoint(spot, this.yaw, -Math.sign(right), scooter)) continue;
       bike.position.copy(spot);
-      bike.rotation.set(slope, this.yaw, 0, "YXZ");
+      bike.rotation.set(this.snowSlope(spot, this.yaw, slope, scooter), this.yaw, 0, "YXZ");
       this.character.scooter.visible = scooter;
       this.character.bike.visible = !scooter;
       if (scooter) this.character.scooter.pose(0, 0, 0);
@@ -331,6 +362,7 @@ export class Player {
     if (yaw !== undefined) this.yaw = this.facing = yaw;
     this.camY = this.position.y;
     this.camDist = this.zoom;
+    this.arrived = true;
   }
 
   stop(): void {
@@ -443,7 +475,7 @@ export class Player {
     if (this.grounded) { p.y = ground; this.vy = 0; this.airJumpReady = false; }
 
     if (bike) {
-      this.slope = damp(this.slope, clamp(this.bikeSlope(p, this.facing), -0.37, 0.37), 14, dt);
+      this.slope = damp(this.slope, this.snowSlope(p, this.facing, this.bikeSlope(p, this.facing)), 14, dt);
     }
     const c = this.character.root;
     c.position.copy(p);
@@ -457,9 +489,10 @@ export class Player {
   }
 
   private updateCamera(dt: number, bikeWeight = this.riding ? 1 : 0): void {
-    const p = this.position;
+    this.standOnSnow(dt);
+    const p = this.position, stand = p.y + this.onSnow.explorer.position.y;
     if (this.ghost) {
-      this.camY = p.y;
+      this.camY = stand;
       this.pitch = clamp(this.pitch, -1.4, 1.4);
       this.camera.rotation.set(this.pitch, this.yaw, 0, "YXZ");
       if (this.firstPerson) {
@@ -476,7 +509,7 @@ export class Player {
       return;
     }
 
-    this.camY = !dt || Math.abs(p.y - this.camY) > 1.2 ? p.y : damp(this.camY, p.y, this.grounded ? 13 : 30, dt);
+    this.camY = !dt || Math.abs(stand - this.camY) > 1.2 ? stand : damp(this.camY, stand, this.grounded ? 13 : 30, dt);
     this.pitch = clamp(this.pitch, -1.26, this.firstPerson ? 1.3 : 0.62);
     this.camera.rotation.set(this.pitch, this.yaw, 0, "YXZ");
     if (this.firstPerson) {
@@ -492,7 +525,7 @@ export class Player {
     // Pull in immediately at walls. Ease out again when the line of sight clears.
     for (let d = 0.25; d <= allowed + 0.24; d += 0.24) {
       const x = pivot.x - look.x * d, y = pivot.y - look.y * d, z = pivot.z - look.z * d;
-      if (!this.insideBounds(x, -z, 0.24) || y < this.terrain.surfaceHeightAt(x, -z, p.y) + 0.23 ||
+      if (!this.insideBounds(x, -z, 0.24) || y < this.terrain.surfaceHeightAt(x, -z, p.y) + 0.23 + (this.snow?.depth ?? 0) ||
           this.collider.hit(x, -z, 0.19, y, 0.25)) {
         allowed = Math.max(0, d - 0.25);
         break;

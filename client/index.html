@@ -43,13 +43,16 @@
         </div>
       </div>
 
+      <div id="scooter-speed" hidden><span>0</span> km/h</div>
       <div id="campus-location">
         <div class="location-area"></div>
         <div class="location-building"></div>
       </div>
       <div class="bottom">
         <div id="notice" role="status" class="panel" hidden></div>
-        <div id="bike-prompt" role="status" class="panel" hidden><kbd>E</kbd> <span id="mount-label">Mount bike</span></div>
+        <div id="bike-prompt" role="status" aria-atomic="true" hidden>
+          <kbd>E</kbd> <span id="mount-label">Mount bike</span>
+        </div>
       </div>
       <div id="stick" aria-label="Move joystick"><div></div></div>
       <button id="jump" aria-label="Jump"><svg viewBox="0 0 24 24"><path d="M12 18V4M5 11l7-7 7 7M6 21h12"/></svg></button>

@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import type { Building } from "@wc/shared";
-import { weatherScenery } from "./weatherSurfaces";
+import { weatherScenery } from "./weatherScenery";
 import { campusPavingMaterial, CAMPUS_PAVING, type CampusSurface } from "./campusPaving";
 import { ringOnMap } from "./mapEdge";
 import type { FootprintCollider } from "./collision";

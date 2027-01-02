@@ -81,6 +81,10 @@ The sky, rain, snow and wet ground follow the live time and weather in Waterloo.
 [broken cloud](http://localhost:5173/?weather=partly-cloudy&time=13:00). `weather` takes `clear`, `partly-cloudy`,
 `overcast`, `fog`, `drizzle`, `rain`, `freezing-rain`, `snow` and `thunderstorm`.
 
+The sky is storybook blue by day, dusty gold at sunset and sea green at night; its colours are in
+[`skyPalette.ts`](client/src/skyPalette.ts). When snow lies, it drifts about 40 cm deep on lawns, thinner on paths, caps
+trees, roofs and benches, and keeps footprints and wheel tracks until new snow fills them or it melts.
+
 ## Ring Road details
 
 The [model library](docs/ring-road/) includes ten GLB files, a GeoJSON layer of placed sites,
